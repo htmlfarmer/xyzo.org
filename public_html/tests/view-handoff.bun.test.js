@@ -313,7 +313,12 @@ describe("what the globe cannot draw rides home in the back link", () => {
     // and the back link is built from that. Without the carry,
     // `density=`, `wind=` and `rivers=` were gone after ONE visit to 3D.
     expect(globeJs).toMatch(/h \+= flatOnlyParts\(INCOMING_HASH\)/);
-    expect(globeJs).toMatch(/const GLOBE_OWNED_PREFIXES = \["overlay=", "proj=", "iso=", "isoSrc="\]/);
+    // "basins=" joined the list on 2026-11-21: the globe draws the
+    // basins too, so it OWNS the level segment — the globe writes the
+    // level it is actually drawing, and the carried copy of the
+    // segment must not shadow it (or the hash would carry two).
+    expect(globeJs).toMatch(
+      /const GLOBE_OWNED_PREFIXES = \["overlay=", "proj=", "iso=", "isoSrc=", "basins="\]/);
     // and the carried parts must be the ones the globe does NOT write,
     // or a live value could be shadowed by a stale one.
     expect(globeJs).toMatch(/function flatOnlyParts\(raw\)/);

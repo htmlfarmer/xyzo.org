@@ -30,7 +30,7 @@
 (function () {
   "use strict";
 
-  const V = "202611201930";
+  const V = "202611211100";
   const q = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + V;
 
   // field-bake.js owns the canonical Web-Mercator bake and the ramp.
@@ -834,9 +834,34 @@
     }
   }
 
+  // The hydrological basins' DETAIL LEVEL, from a shared link:
+  // `basins=internal`.
+  //
+  // The flat map writes it into the link and the handoff passes the
+  // segment through untouched, so a link that asked for the 281
+  // internally drained basins must open HERE on those basins too — the
+  // same rule the isobar step follows. The two are DIFFERENT
+  // POPULATIONS (235 named drainage regions against 281 endorheic
+  // ones), so this is not a detail: it is a different map.
+  function globeBasinLevel() {
+    try {
+      const raw = (typeof INCOMING_HASH === "string" ? INCOMING_HASH : location.hash) || "";
+      const part = raw.replace(/^#/, "").split("/").find((p) => p.indexOf("basins=") === 0);
+      if (!part) return null;
+      const m = part.slice(7).match(/^([a-z][a-z-]*)/);
+      return m ? m[1] : null;
+    } catch (_) {
+      return null;
+    }
+  }
+  // The level actually in use, so the globe can write it back into the
+  // hash it owns.
+  let basinLevelInUse = null;
+
   async function loadBasins() {
-    // Two detail levels, chosen by the PUBLISHED default — never a
-    // hardcoded filename (that is how the old basins.geojson 404'd).
+    // The detail level: the one a SHARED LINK asked for, else the
+    // PUBLISHED default — never a hardcoded filename (that is how the
+    // old basins.geojson 404'd).
     try {
       const meta = await fetch(q("/data/basins/meta.json"), { cache: "no-cache" })
         .then((r) => {
@@ -844,8 +869,17 @@
           return r.json();
         });
       const levels = Array.isArray(meta.levels) ? meta.levels : [];
-      const def = levels.find((l) => l.id === meta.default_level) || levels[0];
+      const want = globeBasinLevel();
+      // A level this build does not publish falls back to the default,
+      // so a hand-edited link cannot ask for a file that does not exist.
+      const def = (want && levels.find((l) => l.id === want)) ||
+        levels.find((l) => l.id === meta.default_level) || levels[0];
       if (!def || !def.file) return;
+      // Recorded BEFORE the fetch, for the same reason the isobar step
+      // is: the globe's own hash writer runs on the first moveend, which
+      // can beat this fetch, and it must write the level the globe is
+      // actually drawing.
+      basinLevelInUse = def.id;
       const fc = await fetch(q("/data/basins/" + def.file), { cache: "no-cache" })
         .then((r) => {
           if (!r.ok) throw new Error(def.file + " " + r.status);
@@ -2053,7 +2087,7 @@
   // Everything the globe's own writer emits is excluded, so a carried
   // part can never fight a live one: overlay=/proj=/iso=/isoSrc= are the
   // globe's, and the head is its position.
-  const GLOBE_OWNED_PREFIXES = ["overlay=", "proj=", "iso=", "isoSrc="];
+  const GLOBE_OWNED_PREFIXES = ["overlay=", "proj=", "iso=", "isoSrc=", "basins="];
   function flatOnlyParts(raw) {
     const parts = String(raw || "").replace(/^#/, "").split("/").slice(1);
     const out = [];
@@ -2096,6 +2130,16 @@
       }
       // …and the settings this view has no control over, so going home
       // does not cost the reader their own choices.
+      //
+      // The hydrological basins' DETAIL LEVEL is written here too,
+      // because the globe DOES draw basins and the level decides WHICH
+      // POPULATION it draws. The flat map writes `basins=<level>`; this
+      // is the same segment, and "basins=" is in GLOBE_OWNED_PREFIXES
+      // so the carried copy cannot fight the live one.
+      const basinState = overlayState["basins"];
+      if (basinState && basinState.enabled && basinLevelInUse) {
+        h += `/basins=${encodeURIComponent(basinLevelInUse)}`;
+      }
       h += flatOnlyParts(INCOMING_HASH);
       if (location.hash !== h) history.replaceState(null, "", h);
     } catch (_) {}

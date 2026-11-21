@@ -413,7 +413,7 @@ function showQuickFlagDialog(prefill) {
     window.XyzoFlagQuality.showQuickFlagDialog(prefill);
     return;
   }
-  loadChunk('flag-quality.js?v=202611201930').then(() => {
+  loadChunk('flag-quality.js?v=202611211100').then(() => {
     if (window.XyzoFlagQuality && window.XyzoFlagQuality.showQuickFlagDialog) {
       window.XyzoFlagQuality.showQuickFlagDialog(prefill);
     }
@@ -425,7 +425,7 @@ function showReportDialog(pin) {
     window.XyzoFlagQuality.showReportDialog(pin);
     return;
   }
-  loadChunk('flag-quality.js?v=202611201930').then(() => {
+  loadChunk('flag-quality.js?v=202611211100').then(() => {
     if (window.XyzoFlagQuality && window.XyzoFlagQuality.showReportDialog) {
       window.XyzoFlagQuality.showReportDialog(pin);
     }
@@ -437,7 +437,7 @@ function openPinAiChat(pin) {
     window.XyzoAiStoryChat.open(pin);
     return;
   }
-  loadChunk('ai-story-chat.js?v=202611201930').then(() => {
+  loadChunk('ai-story-chat.js?v=202611211100').then(() => {
     if (window.XyzoAiStoryChat && window.XyzoAiStoryChat.open) {
       window.XyzoAiStoryChat.open(pin);
     }
@@ -3166,6 +3166,29 @@ function getMapHash() {
       if (lvl) rivers = `/rivers=${encodeURIComponent(lvl)}`;
     }
   } catch (_) {}
+  // The hydrological basins' DETAIL LEVEL: `basins=internal`.
+  //
+  // The level is part of the picture — "Major basins" (the 235 named
+  // drainage regions) and "Internal" (the 281 internally drained ones)
+  // are DIFFERENT POPULATIONS, not two renderings of one — so a shared
+  // link has to say which one the sender was looking at, for exactly
+  // the reason the isobar step and the river level do.
+  //
+  // It is written ALWAYS when the layer is on, including at the default:
+  // omitting it would leave the READER's stored choice to decide, so a
+  // sender on "Internal" would hand a receiver on "Major basins" a link
+  // that opens at "Major basins" — the same overlay, a different set of
+  // basins. That is the whole complaint: the level was in the map and
+  // not in the link.
+  let basins = "";
+  try {
+    const BL = window.BasinLayer;
+    const basinsOn = BL && typeof BL.isEnabled === "function" && BL.isEnabled();
+    if (basinsOn && BL && typeof BL.getLevel === "function") {
+      const lvl = BL.getLevel();
+      if (lvl) basins = `/basins=${encodeURIComponent(lvl)}`;
+    }
+  } catch (_) {}
   // Include search query in hash when search is active so links are shareable
   const search = (searchActive && searchInput && searchInput.value.trim())
     ? `/search=${encodeURIComponent(searchInput.value.trim())}` : '';
@@ -3173,7 +3196,7 @@ function getMapHash() {
   const time = (timeFilter && timeFilter !== '24h') ? `/time=${timeFilter}` : '';
   // Include density so shared links preserve the pin density setting
   const density = (pinDensity && pinDensity !== 'medium') ? `/density=${pinDensity}` : '';
-  return `#${c.lat.toFixed(4)},${c.lng.toFixed(4)},${map.getZoom()}${time}${density}${search}${pin}${base}${overlays}${iso}${isoSrc}${delta}${wind}${rivers}`;
+  return `#${c.lat.toFixed(4)},${c.lng.toFixed(4)},${map.getZoom()}${time}${density}${search}${pin}${base}${overlays}${iso}${isoSrc}${delta}${wind}${rivers}${basins}`;
 }
 
 function parseMapHash(hash) {
@@ -3289,6 +3312,15 @@ function parseMapHash(hash) {
     // hand-edited link cannot ask for a detail that does not exist.
     const riversMatch = p.match(/^rivers=([a-z]+)/);
     if (riversMatch) res.riversLevel = riversMatch[1];
+
+    // The hydrological basins' DETAIL LEVEL: `basins=internal`.
+    //
+    // FOUR levels, and the ids are hyphenated ("internal-detailed"), so
+    // the pattern allows a hyphen. The layer validates the id against
+    // meta.json's own published list, so a hand-edited link cannot ask
+    // for a level that does not exist.
+    const basinsMatch = p.match(/^basins=([a-z-]+)/);
+    if (basinsMatch) res.basinLevel = basinsMatch[1];
   }
 
   return Object.keys(res).length > 0 ? res : null;
@@ -3471,6 +3503,23 @@ function applyLayersFromParsedHash(parsed) {
         _activeBaseLayerName = "Street";
       }
     }
+  }
+
+  // The hydrological basins' DETAIL LEVEL, the same rule the rivers'
+  // level follows: the level the sender was looking at goes on the map,
+  // and the reader's own stored preference is NOT overwritten — a
+  // shared link is a VIEW, not a settings change.
+  //
+  // IT IS APPLIED BEFORE THE OVERLAY LOOP BELOW, and that ordering is
+  // load-bearing: the level decides WHICH FILE is fetched, so it has to
+  // be in place before the layer is enabled. Applied after, the layer
+  // would fetch the default 6 MB file and then the requested one — two
+  // downloads for one picture. The same rule the isobar step follows.
+  if (parsed.basinLevel && window.BasinLayer &&
+      typeof window.BasinLayer.setLevel === "function") {
+    try {
+      window.BasinLayer.setLevel(parsed.basinLevel, { persist: false });
+    } catch (_) {}
   }
 
   // Apply Weather Overlays if specified. Each entry is {name, opacity};
@@ -3673,6 +3722,12 @@ function captureStyle() {
     riversLevel: (window.FaoRiversLayer &&
       typeof window.FaoRiversLayer.getLevel === "function")
       ? window.FaoRiversLayer.getLevel() : null,
+    // And the hydrological basins' DETAIL LEVEL — for a stronger
+    // reason: "Major basins" and "Internal" are DIFFERENT POPULATIONS
+    // of basin, not two renderings of one.
+    basinLevel: (window.BasinLayer &&
+      typeof window.BasinLayer.getLevel === "function")
+      ? window.BasinLayer.getLevel() : null,
   };
 }
 
@@ -3719,6 +3774,7 @@ function applySavedStyle(style) {
     deltaWindow: style.deltaWindow || undefined,
     wind: style.wind || undefined,
     riversLevel: style.riversLevel || undefined,
+    basinLevel: style.basinLevel || undefined,
   });
 }
 
@@ -3745,6 +3801,7 @@ function captureMapState() {
     deltaWindow: s.deltaWindow,
     wind: s.wind,
     riversLevel: s.riversLevel,
+    basinLevel: s.basinLevel,
   };
 }
 
@@ -3774,6 +3831,7 @@ function applyMapState(state, opts) {
       deltaWindow: state.deltaWindow || undefined,
       wind: state.wind || undefined,
       riversLevel: state.riversLevel || undefined,
+      basinLevel: state.basinLevel || undefined,
     });
   } catch (_) { return false; }
   if (state.density && typeof PIN_DENSITY_MAP !== "undefined" && PIN_DENSITY_MAP[state.density]) {
@@ -4234,6 +4292,28 @@ window.addEventListener('hashchange', () => {
         }
         break;
       }
+    }
+    // The hydrological basins' DETAIL LEVEL, for the same reason the
+    // isobar settings are applied above: a pasted link is a
+    // SAME-DOCUMENT navigation, so the boot-time restore never runs and
+    // this handler is the only thing that can apply it. Without it the
+    // address bar would promise the internal basins while the map drew
+    // the major ones.
+    //
+    // ONLY WHEN THE LAYER IS ACTUALLY ON. This handler does not
+    // re-apply the general overlay list (a separate, pre-existing
+    // limitation), so the basins layer may well be off — and switching
+    // the level of a layer that is not drawn would download a file
+    // nobody is going to look at.
+    //
+    // `persist: false`: a link is a VIEW, not a settings change.
+    if (hashView.basinLevel && window.BasinLayer &&
+        typeof window.BasinLayer.setLevel === "function" &&
+        typeof window.BasinLayer.isEnabled === "function" &&
+        window.BasinLayer.isEnabled()) {
+      try {
+        window.BasinLayer.setLevel(hashView.basinLevel, { persist: false });
+      } catch (_) {}
     }
   }
 });

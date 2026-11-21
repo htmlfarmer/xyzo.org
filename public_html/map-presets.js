@@ -121,6 +121,13 @@
     if (typeof state.riversLevel === "string" && state.riversLevel) {
       out.riversLevel = state.riversLevel;
     }
+    // The hydrological basins' DETAIL LEVEL, the same argument, and for
+    // a stronger one: "Major basins" (the 235 named drainage regions)
+    // and "Internal" (the 281 internally drained ones) are DIFFERENT
+    // POPULATIONS, not two renderings of one.
+    if (typeof state.basinLevel === "string" && state.basinLevel) {
+      out.basinLevel = state.basinLevel;
+    }
     if (Array.isArray(state.overlays)) {
       out.overlays = [];
       for (const ov of state.overlays.slice(0, MAX_OVERLAYS)) {
@@ -224,6 +231,17 @@
       const rivers = p.match(/^rivers=([a-z]+)/);
       if (rivers) {
         try { state.riversLevel = decodeURIComponent(rivers[1]); } catch (_) {}
+      }
+      // `basins=<level>` — the hydrological basins' detail level. The
+      // same grammar, the same reason: "major" and "internal" are
+      // different populations of basins, so a preset that names one
+      // must carry it.
+      //
+      // The pattern allows a hyphen because one of the four published
+      // ids is "internal-detailed".
+      const basins = p.match(/^basins=([a-z-]+)/);
+      if (basins) {
+        try { state.basinLevel = decodeURIComponent(basins[1]); } catch (_) {}
       }
       const overlay = p.match(/^overlay=(.+)$/);
       if (overlay) {

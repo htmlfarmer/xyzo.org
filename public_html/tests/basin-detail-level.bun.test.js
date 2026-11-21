@@ -88,25 +88,38 @@ describe("the basin detail level is a real difference", () => {
     // tolerance and draw the detailed file with the major level's
     // one-pixel simplification — which is exactly the bug.
     //
+    // The repaint lives in its own function (`repaintLevel`, added
+    // 2026-11-21 when the level began travelling in the URL), so the
+    // slice follows the CALLER — setLevel → applyLevel → repaintLevel —
+    // and the assertion is made on the function that does the work.
+    //
     // The function body contains nested braces, so it is sliced by its
     // BOUNDARIES (the next top-level function), not by a lazy brace
     // match — a lazy match stops at the first `}` inside the `if`.
-    const start = basinJs.indexOf("function setLevel(id) {");
+    const start = basinJs.indexOf("function repaintLevel()");
     expect(start).toBeGreaterThan(-1);
-    const end = basinJs.indexOf("function buildLayer()", start);
+    const end = basinJs.indexOf("function ", start + 20);
     expect(end).toBeGreaterThan(start);
-    const setLevel = basinJs.slice(start, end);
+    const repaint = basinJs.slice(start, end);
 
-    expect(setLevel).toMatch(/options\.smoothFactor = levelSmoothFactor\(\)/);
+    expect(repaint).toMatch(/options\.smoothFactor = levelSmoothFactor\(\)/);
     // …and it must happen BEFORE fillLayer() re-adds the polygons.
     // The CALL is matched, not the word: the comment above it also
     // contains "fillLayer()", and matching that would compare against
     // the comment's position rather than the call's.
-    const sf = setLevel.indexOf("options.smoothFactor");
-    const fill = setLevel.search(/if \(state\.enabled\) fillLayer\(\)/);
+    const sf = repaint.indexOf("options.smoothFactor");
+    const fill = repaint.search(/if \(state\.enabled\) fillLayer\(\)/);
     expect(sf).toBeGreaterThan(-1);
     expect(fill).toBeGreaterThan(-1);
     expect(sf).toBeLessThan(fill);
+
+    // AND THE SWITCH MUST ACTUALLY REACH IT: setLevel hands over to
+    // applyLevel, which hands over to repaintLevel. A switch that
+    // reloaded the data without repainting would leave the old
+    // polygons on the map with the new level's label.
+    expect(basinJs).toMatch(/function applyLevel\(persist\)/);
+    expect(basinJs).toMatch(/ensureData\(\)\.then\(\(\) => repaintLevel\(\)\)/);
+    expect(basinJs).toMatch(/state\.loadPromise\.then\(\(\) => repaintLevel\(\)\)/);
   });
 
   test("four levels are published: two populations, two precisions each", () => {

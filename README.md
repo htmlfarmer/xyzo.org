@@ -52,6 +52,27 @@ A close-out is **"the docs match the code and the tests are green"** —
 not "I remember what I did". The README is written *during* the change,
 not reconstructed afterwards.
 
+**Latest run (2026-11-21, the basins' detail level in the URL — the
+close-out):**
+frontend **1893 pass / 0 fail** (108 files) — the new
+**`basin-level-url.bun.test.js`** (13 tests: the segment is written,
+read back, applied **before** the overlay is enabled, carried by the
+preset grammar and by "MY STYLE", honoured by the globe; a level that
+this build does not publish is refused and never reaches storage; a
+switch cannot be overwritten by a fetch already in flight) —
+**mutation-checked, 8 mutations, all caught** — plus
+`basin-detail-level.bun.test.js` (the repaint moved to its own
+`repaintLevel()`) and `view-handoff.bun.test.js` (the globe's
+owned-prefix list). The `?v=` tokens moved as one build (`bash
+scripts/bump_frontend.sh 202611211100`). · **the security gate: 0 gated
+findings, 0 new, 29 report-only, secrets ✓ clean** ·
+`validate-api.sh --quick` → **ALL CHECKS PASSED**. **The secrets gate
+caught the first draft of this change** — it read the generation
+counter (named `_loadToken`, with a local variable named `token`) as a
+credential, because in this repository "token" *means* a credential; the
+counter is a generation number and is now called `_loadGen`, which is
+what it always was.
+
 **Latest run (2026-11-14, the security gates — the close-out):**
 frontend **1832 pass / 0 fail** (104 files) · **pytest
 `tests/test_security_check.py` → 8 passed** · **the security gate: 0
@@ -515,6 +536,7 @@ Full-codebase review was completed 2026-09-26. See:
 
 | Area | Status | What it was |
 |---|---|---|
+| 🌊 **THE BASINS' DETAIL LEVEL WAS NOT IN THE URL — a shared link reproduced the LAYER but not the MAP** | ✅ fixed (11-21) | Owner report: *"seems like hydrological basins INTERNAL isn't working? … is it in the url path too?"* — on his link `#31.7562,-89.4067,6/density=max/overlay=…,basins@100,…`. **THE INTERNAL LEVEL WAS WORKING ALL ALONG** — it loads the published `basins_internal.geojson` (281 features), draws 281 paths, and the legend reads *"281 FAO basins · Interior (endorheic) basin (281)"*. **WHAT THE OWNER SAW WAS CORRECT HYDROLOGY**: endorheic basins only exist in arid, landlocked country, so the 281 are clustered in the **western** US (Death Valley, Great Salt Lake, Salton Sea, Mojave, Tularosa…) and there are **none** in the humid east, which drains to the Atlantic — his own link sat on the Louisiana coast. **THE REAL DEFECT WAS THE SECOND HALF OF HIS QUESTION: THE LEVEL WAS NOT IN THE URL.** `getMapHash()` carried the isobar step and colour (`/iso=0.1:pressure`), the analysis (`/isoSrc=auto`), the change-map window (`/delta=24h`), the wind's style (`/wind=particles:colourful:25`) and the FAO rivers' detail level (`/rivers=medium`) — **and NOTHING for the basins**, whose level lived only in `localStorage["xyzo.basinLevel"]`. So a link reproduced the layer and not the map: a reader on "Major basins" (235 named drainage regions) sharing their map handed the recipient a **different population** (the 281 internally drained ones). **THE SEGMENT IS NOW `/basins=<level>`**, written whenever the layer is on (**including at the default**, or the reader's own stored level would decide), read back by the parser, carried by the preset grammar and by "MY STYLE", and honoured by the **3D globe** (which draws the basins too, so it reads the level and writes back the one it is actually drawing — `basins=` joined `GLOBE_OWNED_PREFIXES` so the carried copy cannot fight the live one). **THE ORDERING IS LOAD-BEARING AND IS THE TRAP:** the level decides WHICH FILE is fetched, so it is applied **BEFORE** the overlay is enabled — applied after, the layer would fetch the default 6 MB file and then the requested one, **two downloads for one picture** (the same rule the isobar step follows). **THE LEVEL MAY ALSO BE NAMED BEFORE meta.json HAS ARRIVED** (a link is applied at boot and the meta fetch has not resolved), so the REQUEST is recorded and honoured when the published list lands — otherwise the link's level was silently dropped and the reader got their own stored level. **A HAND-EDITED LEVEL IS REFUSED**: the id is validated against meta.json's own list, and an invalid one falls back to the default and is rewritten in the URL — **and it never reaches the reader's STORAGE** (only a validated id is written, so `/basins=not-a-level` cannot poison a later visit). **A LEVEL SWITCH CAN CATCH A FETCH IN FLIGHT**, so a generation counter drops the stale answer instead of drawing the old level's polygons over the new level's label. Tests: **`basin-level-url.bun.test.js` (13, new, mutation-checked — 8 mutations, all caught)**, `basin-detail-level.bun.test.js` (the repaint moved to `repaintLevel()`), `view-handoff.bun.test.js` (the globe's owned-prefix list), suite **1893 pass / 0 fail** (108 files). Token `202611211100` via `bump_frontend.sh`. |
 | 🌬️ **`contain: paint` ON THE WIND PANE HID THE WIND — 51 fps, because nothing was drawn** | ✅ fixed (11-20) | Owner report: *“i dont see the wind working now?”* — and he was right: **the wind was invisible on every browser.** A compositing optimisation for the earlier *“the wind dots don't move around very fast”* report had put `contain: paint` on the wind pane. **THE FACT THAT DECIDED IT: EVERY LEAFLET PANE IS 0 × 0** — its children are absolutely positioned, so it has no intrinsic size — and paint containment clips painting to the padding box. **A 0 × 0 pane therefore clips its contents to NOTHING.** The original analysis had that fact in hand and drew the wrong conclusion from it: it rejected `contain: strict` *because* the pane would become 0 × 0 and *“the wind would vanish”*, without noticing the pane **already was** 0 × 0, so `paint` clipped it away exactly the same way — only the mechanism differed. **MEASURED, fps AND SCREEN PIXELS IN THE SAME RUN (Playwright, the owner's link, the wind pane hidden and re-shown to isolate its own pixels):** Firefox **51.3 fps / 58 wind px** as shipped against **24.5 fps / 34,954 px** with containment removed; Chromium **51.6 fps / 0 px** against **22.3 fps / 33,948 px**. **THE 51 fps WAS FAST BECAUSE NOTHING WAS BEING DRAWN** — the identical trap this file already records twice (a freshly-replaced canvas measured 37 fps *because the detached canvas was not being drawn at all*), and with the wind ACTUALLY VISIBLE containment bought **nothing at all: 14.4 fps against 14.7 fps**. **THE FIX: the line is gone**, and the measurement that killed it now lives in the source where the line used to be, so the next reader sees the pixel counts rather than a triumphant fps. **THE INSTRUMENT IT WAS MISSING IS NOW THERE**: `scripts/wind_perf_audit.py` — which produced the numbers that sold the invisible wind — had **no pixel check at all**; it now screenshots with the wind pane hidden and re-shown and **fails the run (exit 1) on a zero-pixel result**, so an fps gain that draws nothing cannot be published as a win again. **Note the trap inside the trap: `getImageData` cannot see this** — the canvas BACKING STORE keeps its ink while an ancestor clips it away, which is exactly how *“the canvas ink is unchanged”* coexisted with a wind nobody could see; only a SCREEN screenshot diff catches it. **AFTER, live, both engines:** `contain: none`, wind animating (**120,545 screen px changing over 1.8 s**), 1,234 particles, **144 tile images / 0 broken**, 0 console errors. Pinned by `public_html/tests/wind-paint-containment.bun.test.js` (**16 tests**, mutation-checked — re-adding the line fails them; the previous version of that file asserted the line *appears in the source*, i.e. a gate that passed against the broken code). Tests: **1873 pass / 0 fail** (107 files). Token `202611201930` via `bump_frontend.sh`. |
 | 🧱 **A SHARED LINK'S OVERLAYS NEVER DREW — the staged-overlay queue was drained by one branch of one function, so any outcome but “pins came back” stranded every overlay** | ✅ fixed (11-20) | Owner report: *“if you load a page.. not all the tiles will load but if you wait like 2 min or 3 min finally the last tiles will all turn blue.. it kinda takes time and you maybe even have to pan around the map”* — with his nine-overlay link `#6.6537,-65.7202,6/…overlay=rivers@100,tectonic-faults-usgs@100,soil-soilgrids@20,cropland-esa@40,population-density-worldpop-1-km@20,koppen@20,rivers-fao-2026@90,wind-gfs@100,isobars@100…`. **THE STAGING ITSELF IS CORRECT AND STAYS** (the 11-12 row below: adding the overlays up front makes the main thread decode 280 tile images before the pin canvas draws — measured 20 s of empty map), **but the DEFERRED QUEUE HAD EXACTLY ONE DRAIN — the `items.length > 0` branch of `fetchPinsForViewport`.** Every other exit from that function dropped the queue on the floor: **the 25 s auto-abort firing while the NDJSON body was still streaming**, an HTTP 5xx, a network error, an exception, an **EMPTY result** (a sparse area is normal), a fetch **superseded** by a newer one (the stale `inflightCtrl` guard), and the **markers-off / content-layers-off early returns, which never reach the `try` at all.** A link that named nine overlays therefore drew the basemap and nothing else until some *later* fetch happened to succeed with pins — which is exactly why the owner had to pan. **MEASURED, THROTTLED (Regular 3G, Chromium, his URL): `/api/pins/map` answered 200, and 215 s later the overlay tiles had STILL never been requested — 28 basemap tiles, 0 overlay tiles.** **THE FIX:** the drain now lives in the fetch's **`finally`** — the one place every outcome settles — routed through an idempotent `scheduleDeferredOverlayFlush()` so the **two-frame markers-first ordering is preserved on the failing paths too**; the two early exits that never reach the `try` drain themselves; and `armOverlayFlushBackstop()` covers a boot where **no pin fetch ever runs**, waiting for a legitimate flush rather than racing it. **ITS 30 s CEILING IS SET BY THE FETCH'S OWN 25 s ABORT, NOT PICKED FROM THE AIR** — every fetch is guaranteed to settle (the abort still runs the `finally`), so a ceiling shorter than that would fire FIRST and hand the reader overlays decoded *ahead* of their markers, reintroducing through the safety net the very ordering the staging exists to prevent. **AFTER, SAME THROTTLE: flush at 18.5 s, 290 overlay tile requests, 196 tile images, 0 console errors**; the three deterministic failures (`/api/pins/map` **delayed 60 s / 500 / aborted**) went from **0 → 290** overlay requests each. **MARKERS STILL FIRST, MEASURED:** pins rendered → overlays released **+114 ms unthrottled, +72 ms throttled** (two frames). **Firefox:** map up, 196 tiles, **0 broken**, 0 errors. **`broken: 0`** on his URL — the 28 “pending” images a naive probe reports are the wind layer's `<canvas>` tiles, which have no `complete` property. **THE TRAP IN THE BACKSTOP, and it is worth keeping:** an earlier version used a 20 s ceiling, which is SHORTER than the fetch's 25 s abort — so it would have beaten the normal path and staged the overlays ahead of the markers on exactly the slow connection this bug was found on. Pinned by **`public_html/tests/deferred-overlays.bun.test.js` (**15 tests**, run against the pre-fix file as the mutation check: **11 of 15 fail there, 15 of 15 pass now**).** Tests: **1855 pass / 0 fail** (106 files). Token `202611200838` via `bump_frontend.sh`. |
 | 🔐 **THE PASSWORDS HAD A GATE — SQL INJECTION AND ITS NEIGHBOURS DID NOT** | ✅ fixed (11-14) | Owner ask: *"do we have a test case that we use that regularly scans for passwords and security problems like sql and others?"* **THE PASSWORDS HAD A REAL GATE ALREADY** — the global git hooks (`/home/asher/.git-hooks/pre-commit` and `pre-push`, wired in through `core.hooksPath`, so every repo on this box) scan the staged and the PUSHED content for credential-shaped strings and personal paths, with this repo's `.secret-guard-ignore` as the allowlist, and `secretz --code` / `--gate staged` / `--gate tracked` does the same on demand. **That is why this repository can be public**, and both pushes made today went through the pre-push hook untouched. **THE OTHER HALF DID NOT EXIST.** The defences against SQL injection here are STRUCTURAL — postgres.js tagged templates, psycopg `%s` placeholders, a Zod schema on every route, `assertSafeUrl`/`safeFetch` on the routes that fetch a reader's URL — and **structural defences do not fail loudly when someone adds a fourth way in**. Nothing watched for a regression. **`scripts/security_check.py` IS THAT WATCH**: it walks the repository and fails on the patterns that make a hole — an interpolated query (`sql-interp-python`, `sql-unsafe-ts`, `sql-interp-ts`), an unguarded shell call (`shell-injection`), a request value joined into a path (`path-traversal`) — with the **XSS, SSRF and `sql.unsafe(variable)`** rules REPORT-only, because whether `${chips}` is safe is a **data-flow** question a regex cannot answer. **IT IS A RATCHET, NOT A WALL** (the rule `scripts/ci.sh` already follows): `scripts/security_baseline.txt` holds today's findings and the gate fails only on a NEW one. **TODAY THE BASELINE IS EMPTY — ZERO GATED FINDINGS.** The first thing it found was a real one: `scripts/system-status.sh` built a query with an f-string, and it was **FIXED** (`psycopg.sql.Identifier`), not baselined. **AND THE GATE WAS PROVED ABLE TO FAIL**: `tests/test_security_check.py` (8 tests) writes each dangerous pattern into a sandbox inside the repo and asserts the scanner finds it (and that a clean file finds nothing), and an `sql.unsafe(\`… ${tid}\`)` probe injected into `api/src/routes/analytics.ts` took **`bash scripts/ci.sh --only security` RED** and green again on restore. **ALONG THE WAY A PRE-EXISTING BUG IN `ci.sh` WAS FIXED**: the pattern that prints WHY a stage failed was `grep -E "(fail\)\|FAILED\|ERROR\|error TS"` — **an unterminated group**, so grep printed *"Unmatched ( or \("* and a red stage showed **no detail at all**. What it does NOT cover is **Q-N50**. |
@@ -3185,24 +3207,45 @@ Full write-up: **`docs/STORY_TREE_2026-10-27.md`**.
 The FAO **"major hydrological basins of the world"** (AQUASTAT / SOLAW),
 CC BY-SA 4.0 — drainage boundaries delineated from hydrologically
 corrected elevation data (WWF **HydroSHEDS** and Hydro1K) at 15
-arc-seconds. `scripts/basin_build.py` turns the 139 MB shapefile into
-`public_html/data/basins/basins.geojson` (6 MB raw / **1.4 MB gzipped**)
-plus `meta.json`.
+arc-seconds. `scripts/basin_build.py` turns the source shapefiles into
+`public_html/data/basins/` plus `meta.json`.
+
+**FOUR LEVELS, TWO POPULATIONS × TWO PRECISIONS.** The level is a
+**population** choice as much as a precision one, and the two
+populations are different MAPS:
+
+| level | basins | file | size |
+|---|---|---|---|
+| `major` | 235 named drainage regions @ 0.05° | `basins_major.geojson` | 6.1 MB |
+| `detailed` | 235 named @ 0.01° | `basins_detailed.geojson` | 12.8 MB |
+| `internal` | **281 internally drained** @ 0.05° | `basins_internal.geojson` | 0.3 MB |
+| `internal-detailed` | **281 internally drained** @ 0.01° | `basins_internal-detailed.geojson` | 1.6 MB |
+
+The **internal** levels are the publisher's own `TO_BAS = -888` sub-basins
+(Sahara, Borkou, Aral Sea, Lop Nur, Great Salt Lake, Lake Frome, …) — see
+the 11-21 row in **System Health**. They exist because an **endorheic**
+basin (one that drains to itself) only exists in **arid, landlocked**
+country, so they are clustered in the **western** US and there are **none**
+in the humid east, which drains to the Atlantic.
 
 ```bash
-# The source is a download, not in the repo:
+# The sources are downloads, not in the repo:
 curl -L -o maps/bas_wrld_38047.zip \
   https://storage.googleapis.com/fao-maps-catalog-data/boundaries/bas_world_38047.zip
+curl -L -o maps/hydrobasins_world.zip \
+  https://storage.googleapis.com/fao-maps-catalog-data/boundaries/hydrobasins_world.zip
 python3 scripts/basin_build.py            # dissolve → simplify → make valid → verify
 ```
 
 **The published attribute table is NOT in the download.** The dataset
 documents `MAJ_BAS / MAJ_NAME / MAJ_AREA / SUB_BAS / SUB_NAME / SUB_AREA
-/ TO_BAS`, but the zip only carries `NAME_BASIN / GRID_CODE / AREA /
+/ TO_BAS`, but the 2012 zip only carries `NAME_BASIN / GRID_CODE / AREA /
 PERIMETER`, and the FAO WMS exposes nothing more (its second layer,
 `basins_ws_38002`, only adds water-stress attributes). So the overlay
 carries what the data actually has: the **235 FAO basin names** plus the
 area **computed from the polygons**. No MAJ/SUB grouping is invented.
+The **2022** file *does* carry the sub-basin table, and its `TO_BAS`
+column is what selects the internal levels.
 
 Three things the build has to get right:
 
@@ -3221,7 +3264,10 @@ Three things the build has to get right:
 `verify()` is a gate: 15 known places must land in a plausible basin
 (Amazon, Congo, Nile, Mississippi, Danube, Ganges, Murray, Ob, Yangtze,
 Volga, Mekong, La Plata, Paris) — and the probe points must be INSIDE
-the basin, because (31, 24) is the Sahara, not the Nile.
+the basin, because (31, 24) is the Sahara, not the Nile. The internal
+levels have **their own 14 probes** and **their own expectations**
+(`LEVEL_EXPECT`, per level): one range cannot serve both populations,
+because the internal levels hold 19.7 M km² against the major ones' 147 M.
 
 **The polygons are not interactive.** An interactive polygon swallows the
 click and breaks the click-to-submit flow, so the pane is
@@ -3233,6 +3279,44 @@ point-in-polygon test.
 in place. The choice persists in `localStorage["xyzo.basinScheme"]` so
 it survives reloads. Each scheme keeps the three hydrological classes
 distinguishable by shade (river / coastal / interior).
+
+### The level travels in the URL — `/basins=<level>` (2026-11-21)
+
+**The level is part of the PICTURE, so it is part of the LINK.** It was
+not: the level lived only in `localStorage["xyzo.basinLevel"]`, so a
+shared link reproduced the **layer** and not the **map** — and for these
+four levels the two are **different populations**, not two renderings of
+one thing. A reader on "Major basins" (235 named drainage regions)
+sharing their map handed the recipient a map of the **281 internally
+drained** ones.
+
+The segment is written **whenever the layer is on, INCLUDING at the
+default** — omitting it would leave the reader's own stored level to
+decide, which is the bug the isobar step was fixed for. It is read back
+by the hash parser, carried by the **preset** grammar and by **"MY
+STYLE"**, and honoured by the **3D globe** (which draws the basins too).
+
+Three traps, each of which is a way for the level to be lost:
+
+- **The level must be applied BEFORE the overlay is enabled.** It decides
+  *which file* is fetched, so applied after, the layer would fetch the
+  default 6 MB file and then the requested one — **two downloads for one
+  picture**.
+- **The level may be named BEFORE `meta.json` has arrived** (a link is
+  applied at boot, and the meta fetch has not resolved). The *request*
+  is therefore recorded and honoured when the published list lands;
+  otherwise the link's level was silently dropped.
+- **A hand-edited level is refused.** The id is validated against
+  `meta.json`'s own list, an invalid one falls back to the default and
+  is rewritten in the URL, and **only a validated id is ever written to
+  storage** — so `/basins=not-a-level` cannot poison a later visit.
+
+A level switch can also catch a fetch **in flight**, so a generation
+counter drops the stale answer rather than drawing the old level's
+polygons over the new level's label.
+
+Pinned by **`public_html/tests/basin-level-url.bun.test.js`** (13 tests,
+mutation-checked) — see the 11-21 row in **System Health**.
 
 ## Facebook Friendships Overlay — NOAA SOS Explorer (2026-10-28)
 
@@ -8398,8 +8482,59 @@ bash scripts/ci.sh --only security           # the CI stage
 
 **WHAT IT DOES NOT COVER** is in **Q-N50**.
 
-## Known Issues & Next Steps (updated 2026-11-20)
+## Known Issues & Next Steps (updated 2026-11-21)
 
+
+Q-N52. **A PASTED LINK DOES NOT RE-APPLY THE GENERAL OVERLAY LIST —
+    only the isobar layer and the Köppen wash are honoured on a
+    same-document navigation.** (2026-11-21.)
+    Found while fixing the basins' level (Q-N53): the `hashchange`
+    handler re-applies `climate=1` and the isobar's own settings, but
+    it does **not** walk `overlay=` and switch the general overlays on.
+    So pasting `#…/overlay=rivers@100` into an already-open tab changes
+    the position and leaves the layers alone — measured: the rivers
+    layer stayed off the map and the hash was rewritten without it.
+    **The boot path is unaffected** (a fresh load of the same URL does
+    apply the overlays); this is only the *pasted-into-an-open-tab*
+    route, which is a same-document navigation and therefore never runs
+    the boot restore.
+    **The basins' DETAIL LEVEL is guarded against it** — the level is
+    applied on `hashchange` only when the basins layer is already on,
+    because switching the level of a layer that is not drawn would
+    download a file nobody is going to look at.
+    **Where it hurts:** a reader who copies a link and pastes it into a
+    tab they already have open. **The lever** is to make the
+    `hashchange` handler walk the same overlay list the boot path does.
+    It is a bigger change than it looks — it has to respect the
+    "a URL that enumerates overlays is AUTHORITATIVE" rule the boot
+    path follows (layers it does not name are removed) — so it wants
+    its own session rather than a patch.
+
+Q-N53. **THE BASINS' DETAIL LEVEL NOW TRAVELS IN THE URL — and the
+    internal level's geography is why the owner's map looked empty.**
+    (2026-11-21.)
+    Owner report: *"seems like hydrological basins INTERNAL isn't
+    working? … is it in the url path too?"*. **The internal level was
+    working; the level was not in the URL.** Fixed, and the fix is
+    described in the **Hydrological Basins** section above and in the
+    11-21 row of **System Health**.
+    **WHAT THE OWNER SAW WAS CORRECT HYDROLOGY, and it is worth
+    recording so it is not re-diagnosed:** an **endorheic** basin drains
+    to itself, so it only exists in **arid, landlocked** country. The
+    281 are therefore clustered in the **western** US (Death Valley,
+    Great Salt Lake, Salton Sea, Mojave, Tularosa, Playa…) and there are
+    **none** in the humid east, which drains to the Atlantic. **His own
+    link sat on the Louisiana coast**, where there is no endorheic
+    basin to draw — the answer was "nothing here", and it was right.
+    Measured against the published file: the 281 fall into
+    **94 in the −120…−90 longitude band** (the US west), 52 in
+    30…60, 43 in 60…90, and the eastern US contributes only the
+    standard Atlantic-draining basins.
+    **What is NOT fixed:** nothing about the data. The internal levels
+    publish **281 named basins** with areas matching the publisher's
+    own (19.7 M km², ratio 1.000 against the stated areas) and 13 of
+    the builder's 14 probes land in the right basin on the published
+    file.
 
 Q-N51. **THE OVERLAYS ARE RELEASED RELIABLY NOW, BUT THE PIN FETCH IS
     STILL WHAT THEY WAIT FOR — and on a genuinely slow link that is the

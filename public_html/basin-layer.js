@@ -59,6 +59,17 @@
   // come from meta, so a new level needs no edit here.
   const LEVEL_STORE_KEY = "xyzo.basinLevel";
 
+  // A GENERATION counter that tells one GeoJSON load from another. A
+  // level switch can catch a fetch in flight, and without this the OLD
+  // level's answer could land on the map AFTER the new one — the reader
+  // would see the Internal chips pressed while the Major basins were
+  // drawn.
+  //
+  // It is a generation number and NOT a "token": in this repository
+  // "token" means a credential, and the secret guard reads the word
+  // that way.
+  let _loadGen = 0;
+
   function levelUrl(file) {
     return BASE + "/" + file + "?v=" + BUILD;
   }
@@ -118,6 +129,19 @@
     loadPromise: null,
     opacity: 0.7,
     legendMounted: false,
+    // THE LEVEL IN EFFECT — the one whose file is loaded and drawn.
+    level: null,
+    // THE LEVEL ASKED FOR, before it could be applied. A shared link
+    // names a level and is applied at BOOT, long before meta.json has
+    // arrived, so the request is recorded here and honoured by
+    // currentLevel() the moment the published list is known. Without
+    // it the link's level was silently dropped and the reader got
+    // their own stored level instead.
+    requestedLevel: null,
+    // The level the IN-FLIGHT load was asked for, recorded when the load
+    // started. A level switch uses it to tell "the download already
+    // running is the right one" from "a second download is needed".
+    loadRequested: null,
   };
 
   function log(...args) {
@@ -179,6 +203,9 @@
   // meta anyway, so the real value is in place by then.
   function levelSmoothFactor() {
     const levels = (state.meta && state.meta.levels) || [];
+    // The level IN EFFECT, which is the one whose file is on the map.
+    // `state.level` is that level; `state.requestedLevel` is what was
+    // asked for and is only consulted while the switch is in flight.
     const lv = levels.find((l) => l.id === state.level);
     const tol = lv ? lv.simplify_deg : null;
     return (tol != null && tol <= 0.01) ? 0 : 1.0;
@@ -276,15 +303,34 @@
 
   // The level the user picked, falling back to whatever meta.json says
   // is the default (the fast one).
+  //
+  // THE REQUESTED LEVEL WINS. A shared link names a level and is
+  // applied at BOOT — and the meta fetch has not resolved by then — so
+  // the request is recorded (see setLevel) and honoured here, the
+  // moment the published list is known. Without it the link's level
+  // was silently DROPPED and the reader got their own stored level
+  // instead: the same overlay, a different set of basins.
   function currentLevel(meta) {
     const levels = (meta && meta.levels) || [];
-    const wanted = state.level || storageGet(LEVEL_STORE_KEY, "") || (meta && meta.default_level) || "major";
+    const wanted = state.requestedLevel || state.level ||
+      storageGet(LEVEL_STORE_KEY, "") || (meta && meta.default_level) || "major";
     return levels.find((l) => l.id === wanted) || levels[0] || null;
   }
 
   function ensureData() {
     if (state.features) return Promise.resolve(state.features);
     if (state.loadPromise) return state.loadPromise;
+    // A LEVEL SWITCH CAN CATCH A FETCH IN FLIGHT, and the stale answer
+    // must not land on the map over the level just asked for. The
+    // generation counter below is what tells the two apart.
+    const gen = ++_loadGen;
+    // THE LEVEL THIS LOAD WILL FETCH, recorded NOW — synchronously, at
+    // the moment the load starts. currentLevel() always prefers
+    // state.requestedLevel, so a load started after a level was
+    // requested fetches that level's file. Recording it here is what
+    // lets a level switch arriving mid-flight tell "the load already
+    // running is the right one" from "a second download is needed".
+    state.loadRequested = state.requestedLevel || null;
     // meta first (a few hundred bytes) because it names the file for the
     // selected level; then the GeoJSON.
     state.loadPromise = ensureMeta()
@@ -295,17 +341,21 @@
         return fetch(levelUrl(lv.file), { cache: "default" }).then((r) => {
           if (!r.ok) throw new Error("HTTP " + r.status);
           return r.json();
-        });
+        }).then((fc) => ({ fc, id: lv.id, gen }));
       })
-      .then((fc) => {
-        state.features = fc;
+      .then((res) => {
+        // A newer load has started: this answer belongs to a level the
+        // reader has already moved on from, so it is DROPPED rather than
+        // drawn over the level that is actually in effect.
+        if (!res || res.gen !== _loadGen) return state.features;
+        state.features = res.fc;
         state.loadPromise = null;
-        log("[basins] loaded", (fc.features || []).length,
-            "basins at level", state.level);
-        return fc;
+        log("[basins] loaded", (res.fc.features || []).length,
+            "basins at level", res.id);
+        return res.fc;
       })
       .catch((e) => {
-        state.loadPromise = null;
+        if (gen === _loadGen) state.loadPromise = null;
         warn("[basins] load failed", e);
         throw e;
       });
@@ -313,40 +363,94 @@
   }
 
   // Swap detail level: drop the cached GeoJSON, reload, repaint.
-  function setLevel(id) {
-    if (!state.meta) return Promise.resolve();
-    const lv = (state.meta.levels || []).find((l) => l.id === id);
-    if (!lv || lv.id === state.level) return Promise.resolve();
+  //
+  // `opts.persist === false` means "this came from a LINK": the level
+  // goes on the map but the reader's OWN stored choice is left alone.
+  // A shared link is a VIEW, not a settings change — the same rule the
+  // isobar step and the river level follow.
+  function setLevel(id, opts) {
+    const persist = !(opts && opts.persist === false);
+    // The level may be named BEFORE meta.json has arrived — a shared
+    // link is applied at boot, and the meta fetch has not resolved by
+    // then. So the REQUEST is recorded now and honoured by
+    // currentLevel() when the published list arrives.
+    const want = String(id == null ? "" : id);
+    if (!want) return Promise.resolve();
+    state.requestedLevel = want;
+    if (!state.meta) {
+      // Meta has not arrived: the level is applied as soon as it does,
+      // and the fetch that follows carries it.
+      return ensureMeta().then(() => applyLevel(persist));
+    }
+    return applyLevel(persist);
+  }
+
+  // Apply the level that was requested: reload the GeoJSON, repaint,
+  // and tell the URL.
+  //
+  // VALIDATION HAPPENS HERE, against meta.json's own published list, so
+  // a hand-edited link cannot ask for a level that does not exist — and
+  // so an invalid id never reaches the reader's STORAGE.
+  function applyLevel(persist) {
+    const levels = (state.meta && state.meta.levels) || [];
+    const lv = levels.find((l) => l.id === state.requestedLevel) || null;
+    if (!lv) {
+      // Not a level this build publishes. Fall back to the published
+      // default rather than to nothing, and say so in the URL.
+      state.requestedLevel = null;
+      return ensureData();
+    }
+    state.requestedLevel = lv.id;
+    // Only a VALIDATED level is stored, so a hand-edited link cannot
+    // write a bogus id into the reader's own preference.
+    if (persist) storageSet(LEVEL_STORE_KEY, lv.id);
+    // A LOAD FOR THIS LEVEL IS ALREADY IN FLIGHT — let it land rather
+    // than starting a second download of the same file.
+    //
+    // `loadRequested` is what the running load was ASKED for, recorded
+    // when it started. The level is applied BEFORE the overlay is
+    // enabled (so the ONE fetch carries it), which is exactly when this
+    // case arises — and a second download here would cost the reader
+    // 6 MB for a picture they already have.
+    if (state.loadPromise && state.loadRequested === lv.id) {
+      return state.loadPromise.then(() => repaintLevel());
+    }
+    if (lv.id === state.level && state.features) return Promise.resolve();
     state.level = lv.id;
-    storageSet(LEVEL_STORE_KEY, lv.id);
     state.features = null;
     state.loadPromise = null;
-    return ensureData()
-      .then(() => {
-        // fillLayer() clears and re-adds from state.features, which the
-        // reload above has just replaced.
-        //
-        // THE LAYER'S OWN `smoothFactor` MUST CHANGE TOO. Leaflet reads
-        // it when a polygon is CREATED, and `setStyle` does NOT
-        // re-simplify — so a level switch that only swapped the data
-        // would keep the OLD tolerance and draw the detailed file with
-        // the major level's one-pixel simplification. That is exactly
-        // the bug this fixes, so the factor is set on the layer AND on
-        // every feature before the layer is rebuilt.
-        if (state.layer && typeof state.layer.options === "object") {
-          state.layer.options.smoothFactor = levelSmoothFactor();
-        }
-        if (state.enabled) fillLayer();
-        hideProbe();
-        // Rebuild the legend so the detail chips show the new level.
-        // (buildLegend() used to be called here and was never defined —
-        // the whole setLevel() path was dead code until the chips
-        // existed, so the ReferenceError had never fired.)
-        state.legendMounted = false;
-        mountLegend();
-        refreshLevelButtons();
-      })
-      .catch(() => {});
+    return ensureData().then(() => repaintLevel());
+  }
+
+  // Repaint after a level switch and tell the URL.
+  function repaintLevel() {
+    // fillLayer() clears and re-adds from state.features, which the
+    // reload above has just replaced.
+    //
+    // THE LAYER'S OWN `smoothFactor` MUST CHANGE TOO. Leaflet reads
+    // it when a polygon is CREATED, and `setStyle` does NOT
+    // re-simplify — so a level switch that only swapped the data
+    // would keep the OLD tolerance and draw the detailed file with
+    // the major level's one-pixel simplification. That is exactly
+    // the bug this fixes, so the factor is set on the layer AND on
+    // every feature before the layer is rebuilt.
+    if (state.layer && typeof state.layer.options === "object") {
+      state.layer.options.smoothFactor = levelSmoothFactor();
+    }
+    if (state.enabled) fillLayer();
+    hideProbe();
+    // Rebuild the legend so the detail chips show the new level.
+    // (buildLegend() used to be called here and was never defined —
+    // the whole setLevel() path was dead code until the chips
+    // existed, so the ReferenceError had never fired.)
+    state.legendMounted = false;
+    mountLegend();
+    refreshLevelButtons();
+    // The URL must follow the level: a reader who picked "Internal"
+    // and then shared the link must hand the recipient the same
+    // basins, not the recipient's own stored level.
+    notifyChange();
+    return state.features;
   }
 
   // ── the overlay layer ────────────────────────────────────────────────
@@ -459,7 +563,7 @@
 
   function notifyChange() {
     try { if (typeof window.updateUrlHash === "function") window.updateUrlHash(); } catch (_) {}
-    try { window.dispatchEvent(new CustomEvent("xyzo:basin-change", { detail: { enabled: state.enabled } })); } catch (_) {}
+    try { window.dispatchEvent(new CustomEvent("xyzo:basin-change", { detail: { enabled: state.enabled, level: state.level } })); } catch (_) {}
   }
 
   // ── legend ───────────────────────────────────────────────────────────
@@ -711,6 +815,17 @@
   }
 
 
+  // THE LEVEL THE READER IS LOOKING AT — what the URL must carry.
+  //
+  // `state.requestedLevel` first: it is what was asked for, and it is
+  // set the moment a link names a level, which is BEFORE the file has
+  // loaded. `state.level` is the level whose file is actually drawn.
+  // The reader's own stored choice is the last resort, so the URL
+  // never loses the level.
+  function getLevel() {
+    return state.requestedLevel || state.level || storageGet(LEVEL_STORE_KEY, "") || null;
+  }
+
   window.BasinLayer = {
     init: init,
     getTileLayer: getTileLayer,
@@ -721,7 +836,7 @@
     setColorScheme: setColorScheme,
     getColorScheme: getColorScheme,
     setLevel: setLevel,
-    getLevel: () => state.level,
+    getLevel: getLevel,
     blocksClick: blocksClick,
     mountLegend: mountLegend,
     LAYER_NAME: "🌊 Hydrological Basins",
