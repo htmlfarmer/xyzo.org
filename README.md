@@ -52,6 +52,20 @@ A close-out is **"the docs match the code and the tests are green"** —
 not "I remember what I did". The README is written *during* the change,
 not reconstructed afterwards.
 
+**Latest run (2026-11-22, the basins' key must follow the level — the
+close-out):**
+frontend **1898 pass / 0 fail** (109 files) — the new
+**`basin-legend-level.bun.test.js`** (5 tests) is **behavioural**: the
+module is loaded into a stub DOM and driven, and the test asserts that
+the key describes the file that is on the map. The last test is a
+**mutation**: the pre-fix code (the one-shot `state.legendMounted` guard,
+no re-sync when the file lands, the chips comparing against a level that
+is not known yet) is asserted to **fail** the gate — so the gate bites.
+Only `basin-layer.js` moved, so only its `?v=` token moved
+(`bash scripts/bump_asset_token.sh basin-layer.js` → `202611220242`); the
+rest of the page's cache is untouched. · **the security gate: 0 gated
+findings, 0 new** · `validate-api.sh --quick` → **ALL CHECKS PASSED**.
+
 **Latest run (2026-11-21, the basins' detail level in the URL — the
 close-out):**
 frontend **1893 pass / 0 fail** (108 files) — the new
@@ -536,6 +550,7 @@ Full-codebase review was completed 2026-09-26. See:
 
 | Area | Status | What it was |
 |---|---|---|
+| 🌊 **THE BASINS' KEY DESCRIBED A DIFFERENT MAP — "235 FAO basins" over the 281 endorheic ones, and NO level chip pressed at all** | ✅ fixed (11-22) | Owner report (2026-11-21), on his link `#4.5436,44.3848,6/density=max/overlay=rivers@100,…,basins@100,isobars@100/iso=0.1:pressure/isoSrc=auto/wind=particles:colourful:25/rivers=medium/basins=internal`, with the basin legend open: *"notice i click on this 'internal' basin map and it doesn't show up on the map only for some places in africa but now the entire conenent — are we loading these ourselves from xyzo.org?"*. **THE MAP WAS RIGHT; THE KEY WAS LYING.** Measured in the browser (Playwright, his own localStorage — the basins layer on, the level stored as `internal`): **`paths=281 drawn=15`** (the internal file WAS on the map) while the legend beside it read **"235 FAO basins"** and listed river (146) / coastal (81) / interior (8) — the **major** level's numbers — and **all four level chips showed `aria-pressed="false"`**, so the reader could not tell which level was in effect. **THE CAUSE: THE LEGEND IS MOUNTED ONCE, AND IT IS MOUNTED TOO EARLY.** `mountLegend()` began with `if (state.legendMounted) return true;` and it is first called when **`meta.json` arrives — BEFORE the GeoJSON load has named the level** — so the first build described the published **default** (235) and **nothing ever rebuilt it**: `ensureData()` set `state.level` when the file landed but never touched the key, and `applyLevel()` **skipped `repaintLevel()` entirely** when the level was already in effect (`if (lv.id === state.level && state.features) return Promise.resolve();`) — which is exactly the path a shared link takes when it names the level already on the map. The chips compared against `state.level`, which was still **null** at that moment, so **every chip came out unpressed**. **THE FIX: THE GUARD IS LEVEL-AWARE** — the key is rebuilt whenever the level it describes is no longer the level in effect (`state.legendLevel`); the chips mark **the level the key describes** rather than a level that may not be known yet; and the key is re-synced when the file lands and when a link names the level already in effect. **AFTER (live, Playwright, the same localStorage): `paths=281 drawn=15`, foot "281 FAO basins", rows ["Interior (endorheic) basin (281)"], chips `internal=true`** — the key describes the picture. **AND YES — WE LOAD THEM OURSELVES**: the basins are **our own static files** under `/data/basins/` (`basins_major.geojson` 6.1 MB, `basins_internal.geojson` 287 KB, `basins_detailed.geojson` 12.8 MB, `basins_internal-detailed.geojson` 1.6 MB), built by `scripts/basin_build.py` from the FAO AQUASTAT "Hydrological basins of the world" (HydroSHEDS-derived, **CC BY-SA 4.0**). The publisher's WMS is **not** used at runtime — the browser asks `xyzo.org` for the file and for nothing else. Pinned by **`public_html/tests/basin-legend-level.bun.test.js`** (5 tests, **behavioural**: the module is driven in a stub DOM, and a **mutation** that restores the pre-fix code is asserted to fail the gate). |
 | 🌊 **THE BASINS' DETAIL LEVEL WAS NOT IN THE URL — a shared link reproduced the LAYER but not the MAP** | ✅ fixed (11-21) | Owner report: *"seems like hydrological basins INTERNAL isn't working? … is it in the url path too?"* — on his link `#31.7562,-89.4067,6/density=max/overlay=…,basins@100,…`. **THE INTERNAL LEVEL WAS WORKING ALL ALONG** — it loads the published `basins_internal.geojson` (281 features), draws 281 paths, and the legend reads *"281 FAO basins · Interior (endorheic) basin (281)"*. **WHAT THE OWNER SAW WAS CORRECT HYDROLOGY**: endorheic basins only exist in arid, landlocked country, so the 281 are clustered in the **western** US (Death Valley, Great Salt Lake, Salton Sea, Mojave, Tularosa…) and there are **none** in the humid east, which drains to the Atlantic — his own link sat on the Louisiana coast. **THE REAL DEFECT WAS THE SECOND HALF OF HIS QUESTION: THE LEVEL WAS NOT IN THE URL.** `getMapHash()` carried the isobar step and colour (`/iso=0.1:pressure`), the analysis (`/isoSrc=auto`), the change-map window (`/delta=24h`), the wind's style (`/wind=particles:colourful:25`) and the FAO rivers' detail level (`/rivers=medium`) — **and NOTHING for the basins**, whose level lived only in `localStorage["xyzo.basinLevel"]`. So a link reproduced the layer and not the map: a reader on "Major basins" (235 named drainage regions) sharing their map handed the recipient a **different population** (the 281 internally drained ones). **THE SEGMENT IS NOW `/basins=<level>`**, written whenever the layer is on (**including at the default**, or the reader's own stored level would decide), read back by the parser, carried by the preset grammar and by "MY STYLE", and honoured by the **3D globe** (which draws the basins too, so it reads the level and writes back the one it is actually drawing — `basins=` joined `GLOBE_OWNED_PREFIXES` so the carried copy cannot fight the live one). **THE ORDERING IS LOAD-BEARING AND IS THE TRAP:** the level decides WHICH FILE is fetched, so it is applied **BEFORE** the overlay is enabled — applied after, the layer would fetch the default 6 MB file and then the requested one, **two downloads for one picture** (the same rule the isobar step follows). **THE LEVEL MAY ALSO BE NAMED BEFORE meta.json HAS ARRIVED** (a link is applied at boot and the meta fetch has not resolved), so the REQUEST is recorded and honoured when the published list lands — otherwise the link's level was silently dropped and the reader got their own stored level. **A HAND-EDITED LEVEL IS REFUSED**: the id is validated against meta.json's own list, and an invalid one falls back to the default and is rewritten in the URL — **and it never reaches the reader's STORAGE** (only a validated id is written, so `/basins=not-a-level` cannot poison a later visit). **A LEVEL SWITCH CAN CATCH A FETCH IN FLIGHT**, so a generation counter drops the stale answer instead of drawing the old level's polygons over the new level's label. Tests: **`basin-level-url.bun.test.js` (13, new, mutation-checked — 8 mutations, all caught)**, `basin-detail-level.bun.test.js` (the repaint moved to `repaintLevel()`), `view-handoff.bun.test.js` (the globe's owned-prefix list), suite **1893 pass / 0 fail** (108 files). Token `202611211100` via `bump_frontend.sh`. |
 | 🌬️ **`contain: paint` ON THE WIND PANE HID THE WIND — 51 fps, because nothing was drawn** | ✅ fixed (11-20) | Owner report: *“i dont see the wind working now?”* — and he was right: **the wind was invisible on every browser.** A compositing optimisation for the earlier *“the wind dots don't move around very fast”* report had put `contain: paint` on the wind pane. **THE FACT THAT DECIDED IT: EVERY LEAFLET PANE IS 0 × 0** — its children are absolutely positioned, so it has no intrinsic size — and paint containment clips painting to the padding box. **A 0 × 0 pane therefore clips its contents to NOTHING.** The original analysis had that fact in hand and drew the wrong conclusion from it: it rejected `contain: strict` *because* the pane would become 0 × 0 and *“the wind would vanish”*, without noticing the pane **already was** 0 × 0, so `paint` clipped it away exactly the same way — only the mechanism differed. **MEASURED, fps AND SCREEN PIXELS IN THE SAME RUN (Playwright, the owner's link, the wind pane hidden and re-shown to isolate its own pixels):** Firefox **51.3 fps / 58 wind px** as shipped against **24.5 fps / 34,954 px** with containment removed; Chromium **51.6 fps / 0 px** against **22.3 fps / 33,948 px**. **THE 51 fps WAS FAST BECAUSE NOTHING WAS BEING DRAWN** — the identical trap this file already records twice (a freshly-replaced canvas measured 37 fps *because the detached canvas was not being drawn at all*), and with the wind ACTUALLY VISIBLE containment bought **nothing at all: 14.4 fps against 14.7 fps**. **THE FIX: the line is gone**, and the measurement that killed it now lives in the source where the line used to be, so the next reader sees the pixel counts rather than a triumphant fps. **THE INSTRUMENT IT WAS MISSING IS NOW THERE**: `scripts/wind_perf_audit.py` — which produced the numbers that sold the invisible wind — had **no pixel check at all**; it now screenshots with the wind pane hidden and re-shown and **fails the run (exit 1) on a zero-pixel result**, so an fps gain that draws nothing cannot be published as a win again. **Note the trap inside the trap: `getImageData` cannot see this** — the canvas BACKING STORE keeps its ink while an ancestor clips it away, which is exactly how *“the canvas ink is unchanged”* coexisted with a wind nobody could see; only a SCREEN screenshot diff catches it. **AFTER, live, both engines:** `contain: none`, wind animating (**120,545 screen px changing over 1.8 s**), 1,234 particles, **144 tile images / 0 broken**, 0 console errors. Pinned by `public_html/tests/wind-paint-containment.bun.test.js` (**16 tests**, mutation-checked — re-adding the line fails them; the previous version of that file asserted the line *appears in the source*, i.e. a gate that passed against the broken code). Tests: **1873 pass / 0 fail** (107 files). Token `202611201930` via `bump_frontend.sh`. |
 | 🧱 **A SHARED LINK'S OVERLAYS NEVER DREW — the staged-overlay queue was drained by one branch of one function, so any outcome but “pins came back” stranded every overlay** | ✅ fixed (11-20) | Owner report: *“if you load a page.. not all the tiles will load but if you wait like 2 min or 3 min finally the last tiles will all turn blue.. it kinda takes time and you maybe even have to pan around the map”* — with his nine-overlay link `#6.6537,-65.7202,6/…overlay=rivers@100,tectonic-faults-usgs@100,soil-soilgrids@20,cropland-esa@40,population-density-worldpop-1-km@20,koppen@20,rivers-fao-2026@90,wind-gfs@100,isobars@100…`. **THE STAGING ITSELF IS CORRECT AND STAYS** (the 11-12 row below: adding the overlays up front makes the main thread decode 280 tile images before the pin canvas draws — measured 20 s of empty map), **but the DEFERRED QUEUE HAD EXACTLY ONE DRAIN — the `items.length > 0` branch of `fetchPinsForViewport`.** Every other exit from that function dropped the queue on the floor: **the 25 s auto-abort firing while the NDJSON body was still streaming**, an HTTP 5xx, a network error, an exception, an **EMPTY result** (a sparse area is normal), a fetch **superseded** by a newer one (the stale `inflightCtrl` guard), and the **markers-off / content-layers-off early returns, which never reach the `try` at all.** A link that named nine overlays therefore drew the basemap and nothing else until some *later* fetch happened to succeed with pins — which is exactly why the owner had to pan. **MEASURED, THROTTLED (Regular 3G, Chromium, his URL): `/api/pins/map` answered 200, and 215 s later the overlay tiles had STILL never been requested — 28 basemap tiles, 0 overlay tiles.** **THE FIX:** the drain now lives in the fetch's **`finally`** — the one place every outcome settles — routed through an idempotent `scheduleDeferredOverlayFlush()` so the **two-frame markers-first ordering is preserved on the failing paths too**; the two early exits that never reach the `try` drain themselves; and `armOverlayFlushBackstop()` covers a boot where **no pin fetch ever runs**, waiting for a legitimate flush rather than racing it. **ITS 30 s CEILING IS SET BY THE FETCH'S OWN 25 s ABORT, NOT PICKED FROM THE AIR** — every fetch is guaranteed to settle (the abort still runs the `finally`), so a ceiling shorter than that would fire FIRST and hand the reader overlays decoded *ahead* of their markers, reintroducing through the safety net the very ordering the staging exists to prevent. **AFTER, SAME THROTTLE: flush at 18.5 s, 290 overlay tile requests, 196 tile images, 0 console errors**; the three deterministic failures (`/api/pins/map` **delayed 60 s / 500 / aborted**) went from **0 → 290** overlay requests each. **MARKERS STILL FIRST, MEASURED:** pins rendered → overlays released **+114 ms unthrottled, +72 ms throttled** (two frames). **Firefox:** map up, 196 tiles, **0 broken**, 0 errors. **`broken: 0`** on his URL — the 28 “pending” images a naive probe reports are the wind layer's `<canvas>` tiles, which have no `complete` property. **THE TRAP IN THE BACKSTOP, and it is worth keeping:** an earlier version used a 20 s ceiling, which is SHORTER than the fetch's 25 s abort — so it would have beaten the normal path and staged the overlays ahead of the markers on exactly the slow connection this bug was found on. Pinned by **`public_html/tests/deferred-overlays.bun.test.js` (**15 tests**, run against the pre-fix file as the mutation check: **11 of 15 fail there, 15 of 15 pass now**).** Tests: **1855 pass / 0 fail** (106 files). Token `202611200838` via `bump_frontend.sh`. |
@@ -3317,6 +3332,48 @@ polygons over the new level's label.
 
 Pinned by **`public_html/tests/basin-level-url.bun.test.js`** (13 tests,
 mutation-checked) — see the 11-21 row in **System Health**.
+
+### The key must follow the level (2026-11-22)
+
+**A key that describes a different picture than the one it sits beside is
+worse than no key.** The level is not only a *file* — it is a
+**population** (235 named drainage regions, or the 281 internally drained
+ones) and a **precision**, and the legend beside it is the reader's only
+way of knowing which one is on the map.
+
+The legend was mounted **once**, when `meta.json` arrived — which is
+**before the GeoJSON load has named the level** — so the first build
+described the published **default** (235 basins; river 146 / coastal 81 /
+interior 8) and **nothing ever rebuilt it**: `ensureData()` set
+`state.level` when the file landed but never touched the key, and
+`applyLevel()` returned early (skipping `repaintLevel()`) whenever the
+level was already in effect — which is exactly what a shared link does
+when it names the level already on the map. The chips compared against
+`state.level`, still `null` at that moment, so **every chip came out
+unpressed**.
+
+Measured in the browser on the owner's own link, with his own
+localStorage (the basins layer on, the level stored as `internal`):
+
+| | before | after |
+|---|---|---|
+| paths in the basin pane | 281 | 281 |
+| polygons in view | 15 | 15 |
+| the legend's foot | "**235** FAO basins" | "**281** FAO basins" |
+| the legend's kind rows | river (146) / coastal (81) / interior (8) | interior (endorheic) basin (281) |
+| the level chip pressed | **none** | `internal` |
+
+The fix is one rule with three parts: the guard is **level-aware** (the
+key is rebuilt whenever the level it describes is no longer the level in
+effect), the chips mark **the level the key describes** (so the row
+always shows exactly one pressed chip, even before the file has landed),
+and the key is re-synced **when the file lands** and **when a link names
+the level already in effect**.
+
+Pinned by **`public_html/tests/basin-legend-level.bun.test.js`** (5
+tests) — a **behavioural** gate: the module is loaded into a stub DOM and
+driven, and the last test is a **mutation** that restores the pre-fix
+code and asserts that it **fails** the gate.
 
 ## Facebook Friendships Overlay — NOAA SOS Explorer (2026-10-28)
 
@@ -8482,7 +8539,7 @@ bash scripts/ci.sh --only security           # the CI stage
 
 **WHAT IT DOES NOT COVER** is in **Q-N50**.
 
-## Known Issues & Next Steps (updated 2026-11-21)
+## Known Issues & Next Steps (updated 2026-11-22)
 
 
 Q-N52. **A PASTED LINK DOES NOT RE-APPLY THE GENERAL OVERLAY LIST —
@@ -8535,6 +8592,29 @@ Q-N53. **THE BASINS' DETAIL LEVEL NOW TRAVELS IN THE URL — and the
     own (19.7 M km², ratio 1.000 against the stated areas) and 13 of
     the builder's 14 probes land in the right basin on the published
     file.
+    **THE SECOND HALF OF THE SAME REPORT (2026-11-22) WAS A DIFFERENT
+    DEFECT — THE KEY WAS LYING.** On his next link,
+    `#4.5436,44.3848,6/…/basins=internal` (the Horn of Africa), the
+    map drew the internal basins while the legend beside it said
+    *"235 FAO basins"* and **no level chip was pressed at all**. That
+    was the one-shot `state.legendMounted` guard: the legend is mounted
+    when `meta.json` arrives, before the load has named the level, and
+    nothing rebuilt it. **Fixed** — the guard is level-aware now, and
+    the key is re-synced when the file lands (the 11-22 row of
+    **System Health**).
+    **WHAT IS STILL TRUE, AND IS NOT A BUG:** **an endorheic basin is
+    rare on the map.** At his second view (4.54 °N, 44.38 °E — Somalia
+    and Ethiopia) there is **no endorheic basin to draw at all**, so
+    the internal level correctly looks empty there; the endorheic
+    basins are in the **Sahara, the Makgadikgadi, Lake Chad, the Aral,
+    the Great Salt Lake, the Gobi and the Lop Nur**. The key now says
+    *"281 FAO basins · Interior (endorheic) basin (281)"*, so the
+    reader can tell an empty region from a broken layer.
+    **THE OTHER ROUTE IS STILL OPEN — Q-N52:** pasting a link into an
+    already-open tab re-applies the position and the isobar's own
+    settings, but **not** the general `overlay=` list, so a pasted
+    link can arrive with the basins layer off. The level itself is
+    honoured on that route, but only when the layer is already on.
 
 Q-N51. **THE OVERLAYS ARE RELEASED RELIABLY NOW, BUT THE PIN FETCH IS
     STILL WHAT THEY WAIT FOR — and on a genuinely slow link that is the

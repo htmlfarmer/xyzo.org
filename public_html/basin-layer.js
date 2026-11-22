@@ -142,6 +142,12 @@
     // started. A level switch uses it to tell "the download already
     // running is the right one" from "a second download is needed".
     loadRequested: null,
+    // The level the LEGEND describes. The legend is mounted when
+    // meta.json arrives — which is BEFORE the GeoJSON load has named
+    // the level — so it can describe a different level from the one on
+    // the map. This records which one the key is about, so the key and
+    // the map can be compared and kept in step.
+    legendLevel: null,
   };
 
   function log(...args) {
@@ -352,6 +358,12 @@
         state.loadPromise = null;
         log("[basins] loaded", (res.fc.features || []).length,
             "basins at level", res.id);
+        // THE KEY MUST FOLLOW THE FILE THAT JUST LANDED. The legend was
+        // mounted when meta.json arrived — before this load named the
+        // level — so it described the published default (235 basins)
+        // while the map drew the 281 endorheic ones. mountLegend() is
+        // level-aware, so it rebuilds the key when the level changed.
+        mountLegend();
         return res.fc;
       })
       .catch((e) => {
@@ -415,7 +427,15 @@
     if (state.loadPromise && state.loadRequested === lv.id) {
       return state.loadPromise.then(() => repaintLevel());
     }
-    if (lv.id === state.level && state.features) return Promise.resolve();
+    // ALREADY AT THIS LEVEL — but the KEY may still describe another
+    // one: the legend is mounted before the level is known, and a link
+    // that names the level already in effect must still leave the key
+    // describing the picture on the map. So the key is re-synced even
+    // though no file is fetched.
+    if (lv.id === state.level && state.features) {
+      mountLegend();
+      return Promise.resolve();
+    }
     state.level = lv.id;
     state.features = null;
     state.loadPromise = null;
@@ -443,7 +463,11 @@
     // (buildLegend() used to be called here and was never defined —
     // the whole setLevel() path was dead code until the chips
     // existed, so the ReferenceError had never fired.)
-    state.legendMounted = false;
+    //
+    // mountLegend() is LEVEL-AWARE: it rebuilds the key when the level
+    // it describes is no longer the level in effect, so there is ONE
+    // rule — "the key describes the level on the map" — and not a
+    // second one that resets a flag.
     mountLegend();
     refreshLevelButtons();
     // The URL must follow the level: a reader who picked "Internal"
@@ -581,7 +605,24 @@
   }
 
   function mountLegend() {
-    if (state.legendMounted) return true;
+    // THE LEGEND IS MOUNTED ONCE — BUT IT DESCRIBES A LEVEL, AND THE
+    // LEVEL CAN CHANGE UNDER IT.
+    //
+    // It is first mounted when meta.json arrives, which is BEFORE the
+    // GeoJSON load has named the level: the first build therefore
+    // described the published DEFAULT (235 basins — river, coastal and
+    // interior) while the map went on to draw the 281 endorheic ones.
+    // The key then sat there for the whole session, and the chip row
+    // showed NO pressed button at all, because the chips compared
+    // against `state.level` — which was still null when the legend was
+    // built. A key that describes a different picture than the one it
+    // sits beside is worse than no key.
+    //
+    // So the guard is LEVEL-AWARE: the legend is rebuilt whenever the
+    // level it describes is no longer the level in effect.
+    const lv = activeLevel();
+    const want = lv ? lv.id : null;
+    if (state.legendMounted && state.legendLevel === want) return true;
     const list = document.querySelector(".leaflet-control-layers-list");
     if (!list) return false;
     const old = document.getElementById("basin-legend");
@@ -592,7 +633,6 @@
     host.className = "basin-legend leaflet-control-layers-basin";
     const colors = kindColors();
     const labels = kindLabels();
-    const lv = activeLevel();
     // THE KIND ROWS AND THE COUNT FOLLOW THE ACTIVE LEVEL.
     //
     // The legend used to print the top-level `basin_count` (235) and
@@ -628,10 +668,15 @@
     // It used to have no UI at all — and setLevel() called a
     // refreshLevelButtons() that was never defined, so the first click
     // would have thrown a ReferenceError.
+    // The chips mark the level the LEGEND IS ABOUT — not `state.level`,
+    // which is null until the GeoJSON load has named the level, and
+    // which left every chip unpressed (no way for the reader to tell
+    // which level was on the map). `want` is the level this key
+    // describes, so the row always shows exactly one pressed chip.
     const levels = (state.meta && state.meta.levels) || [];
     const levelBtns = levels.map((lv) => `
-      <button type="button" class="basin-level-btn soil-prop-btn${lv.id === state.level ? " active" : ""}" ` +
-      `data-level="${lv.id}" aria-pressed="${lv.id === state.level}" ` +
+      <button type="button" class="basin-level-btn soil-prop-btn${lv.id === want ? " active" : ""}" ` +
+      `data-level="${lv.id}" aria-pressed="${lv.id === want}" ` +
       `title="${lv.label || lv.id}">${lv.label || lv.id}</button>`).join("");
     host.innerHTML =
       '<div class="basin-legend-title"><span>Hydrological basins</span>' +
@@ -654,6 +699,9 @@
       list.appendChild(host);
     }
     state.legendMounted = true;
+    // The level this key describes — so the chips and the key can be
+    // compared with the level in effect, and rebuilt when it changes.
+    state.legendLevel = want;
 
     const probeBtn = host.querySelector("#ctrl-basin-probe-toggle");
     if (probeBtn) {
@@ -692,8 +740,11 @@
     if (!state.legendMounted) return;
     const host = document.getElementById("basin-legend");
     if (!host) return;
+    // The SAME level the legend describes — the chips must never
+    // contradict the key they sit in.
+    const want = state.legendLevel || null;
     host.querySelectorAll(".basin-level-btn").forEach((btn) => {
-      const on = (btn.getAttribute("data-level") || "") === state.level;
+      const on = (btn.getAttribute("data-level") || "") === want;
       btn.classList.toggle("active", on);
       btn.setAttribute("aria-pressed", on ? "true" : "false");
     });
