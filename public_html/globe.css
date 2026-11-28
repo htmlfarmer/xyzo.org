@@ -167,6 +167,19 @@ html, body {
   color: #041016;
   font-weight: 700;
 }
+/* The basin COLOUR dots ride inside a .globe-ov-props chip. The flat
+   map styles .basin-scheme-dot in styles.css, which this page never
+   loads — without this rule the dot has no size and the three colour
+   choices render as three empty buttons with no way to tell them
+   apart. Same 10 px dot, given a dark-theme edge instead of a light
+   one so it reads against the chip. */
+.globe-ov-props .basin-scheme-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
 
 .globe-popup-title {
   font-size: 14px;

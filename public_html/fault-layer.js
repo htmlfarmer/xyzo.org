@@ -465,6 +465,42 @@
       if (x !== raw) { setLng(p, x); touched = true; }
       prev = x;
     }
+
+    // …then re-anchor the FINISHED trace by whole turns, so a line that
+    // anchoring the start pushed a full turn away comes back.
+    //
+    // MEASURED on the isobars (the same algorithm): a contour whose raw
+    // span is [-180, 180] anchored its start at +180 → -180 and the
+    // chaining walked the whole line to [-540, -180] — one turn west of
+    // where it belongs, outside the viewport, so Leaflet's clip emptied
+    // its `_parts` and it was never drawn. 38 of 38 globe-wrapping
+    // lines were lost that way; 0 after this. See isobar-layer.js for
+    // the full measurement.
+    //
+    // A UNIFORM shift, so the chaining above is untouched — moving every
+    // vertex by the same whole number of turns preserves the adjacency
+    // that the chaining exists to create. It only fires when the line
+    // ends up more than 180° from the centre, i.e. exactly a turn away.
+    {
+      let lo = Infinity, hi = -Infinity;
+      for (let i = 0; i < n; i++) {
+        const v = getLng(pts[i]);
+        if (typeof v !== "number") continue;
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+      if (isFinite(lo)) {
+        const turns = Math.round((centreLng - (lo + hi) / 2) / 360);
+        if (turns !== 0) {
+          const delta = turns * 360;
+          for (let i = 0; i < n; i++) {
+            const v = getLng(pts[i]);
+            if (typeof v === "number") setLng(pts[i], v + delta);
+          }
+          touched = true;
+        }
+      }
+    }
     return touched;
   }
 

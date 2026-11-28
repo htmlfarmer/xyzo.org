@@ -1072,6 +1072,58 @@
       if (x !== raw) { setLng(p, x); touched = true; }
       prev = x;
     }
+
+    // ── RE-ANCHOR THE FINISHED LINE BY WHOLE TURNS ──────────────────────
+    //
+    // ANCHORING THE START IS NOT ENOUGH, AND FOR THE LONGEST LINES IT IS
+    // ACTIVELY WRONG. Owner, 2026-11-21: *"some of the lines just stop or
+    // dont show up at all in this area"* — measured on his own link.
+    //
+    // A contour that wraps the globe arrives from the API with a raw span
+    // of [-180, +180]. Step 1 anchors its FIRST point to the centre, and
+    // if that first point sits at +180 it becomes -180; the chaining loop
+    // then walks every later vertex along with it, so the whole line ends
+    // up at **[-540, -180]** — one full turn WEST of where it belongs, and
+    // entirely outside the viewport. Leaflet's `_clipPoints()` empties
+    // `_parts` for a line outside the renderer's bounds, so it is not
+    // drawn at all.
+    //
+    // MEASURED on `#1.7246,-28.8062,6/…/iso=0.1` (144 lines returned):
+    //
+    //     global lines (raw span > 300°):  38 dropped,  0 drawn
+    //     local lines:                     35 dropped, 71 drawn
+    //
+    // — a perfect predictor. Those 38 are the LONG lines that cross the
+    // whole view, so losing every one of them is exactly what *"lines
+    // just stop"* looks like: what remains are short local loops with
+    // gaps between them.
+    //
+    // THE FIX IS A UNIFORM SHIFT, so the chaining above is untouched —
+    // moving every vertex by the same whole number of turns preserves
+    // continuity, which is the entire reason the chaining loop exists.
+    // It only fires when the line is more than 180° from the centre,
+    // i.e. exactly when it has ended up a turn away.
+    {
+      let lo = Infinity, hi = -Infinity;
+      for (let i = 0; i < n; i++) {
+        const v = getLng(pts[i]);
+        if (typeof v !== "number") continue;
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+      if (isFinite(lo)) {
+        const mid = (lo + hi) / 2;
+        const turns = Math.round((centreLng - mid) / 360);
+        if (turns !== 0) {
+          const delta = turns * 360;
+          for (let i = 0; i < n; i++) {
+            const v = getLng(pts[i]);
+            if (typeof v === "number") setLng(pts[i], v + delta);
+          }
+          touched = true;
+        }
+      }
+    }
     return touched;
   }
 

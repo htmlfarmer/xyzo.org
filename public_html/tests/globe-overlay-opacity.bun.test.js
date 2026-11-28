@@ -28,6 +28,7 @@ import { join } from "path";
 const root = join(import.meta.dir, "..");
 const globeJs = readFileSync(join(root, "globe.js"), "utf8");
 const basinLayerJs = readFileSync(join(root, "basin-layer.js"), "utf8");
+const globeCss = readFileSync(join(root, "globe.css"), "utf8");
 
 // The slider value in the overlay spec, and the paint opacity it must
 // combine with. Both read from the OVERLAYS array in the shipped file so
@@ -73,7 +74,11 @@ describe("globe overlay opacity is a product, not a replacement", () => {
     // their OWN base, and both must still scale with the slider.
     const id = globeJs.indexOf('id: o.key + "-line"');
     expect(id).toBeGreaterThan(-1);
-    const block = globeJs.slice(id, id + 900);
+    // 1500, not 900: the branch now also carries the reader's chosen
+    // stroke width and the comment saying why it is read from the
+    // overlay's own paint, and a fixed window that a COMMENT can push
+    // an assertion out of is a window sized to the old comments.
+    const block = globeJs.slice(id, id + 1500);
     expect(block).toMatch(
       /"line-opacity":\s*baseOpacity\(o,\s*"line-opacity"\)\s*\*\s*startOpacity/);
     expect(block,
@@ -162,5 +167,84 @@ describe("the flat map's basins opacity is the reference", () => {
     // The globe must agree with this, not invent its own scale.
     expect(basinLayerJs).toMatch(/fillOpacity:\s*0\.16\s*\*\s*state\.opacity/);
     expect(basinLayerJs).toMatch(/opacity:\s*0\.85\s*\*\s*state\.opacity/);
+  });
+});
+
+describe("the basin OUTLINE is the same map in both views", () => {
+  test("the four widths and the default are the flat map's, exactly", () => {
+    // The globe hardcoded a 0.8 px stroke — a number that is neither
+    // the flat map's DEFAULT (1) nor any of its CHOICES [1,3,5,10] —
+    // so a reader who thickened the basins in 2D came back to a
+    // hairline in 3D with no way to change it from there. The list is
+    // mirrored (the flat module needs a Leaflet map to load), so the
+    // two are asserted identical rather than merely similar: a second
+    // source of truth nothing checks is how they drift.
+    const flatChoices = basinLayerJs.match(/WEIGHT_CHOICES\s*=\s*\[([^\]]+)\]/);
+    const globeChoices = globeJs.match(/BASIN_WEIGHTS\s*=\s*\[([^\]]+)\]/);
+    expect(flatChoices).not.toBeNull();
+    expect(globeChoices).not.toBeNull();
+    const norm = (s) => s.split(",").map((x) => x.trim()).join(",");
+    expect(norm(globeChoices[1])).toBe(norm(flatChoices[1]));
+
+    const flatDefault = basinLayerJs.match(/DEFAULT_WEIGHT\s*=\s*(\d+)/);
+    const globeDefault = globeJs.match(/BASIN_DEFAULT_WEIGHT\s*=\s*(\d+)/);
+    expect(flatDefault).not.toBeNull();
+    expect(globeDefault).not.toBeNull();
+    expect(globeDefault[1]).toBe(flatDefault[1]);
+  });
+
+  test("the globe READS and WRITES the flat map's own weight store", () => {
+    // xyzo.basinWeight is basin-layer.js's key. Reading it is what
+    // makes a width chosen in 2D the width 3D draws; writing it is
+    // what makes a width chosen in 3D the width 2D draws on the way
+    // back. The setting is shared — only the STYLE differs between the
+    // views, which is the whole contract of switching between them.
+    expect(globeJs).toMatch(/localStorage\.getItem\("xyzo\.basinWeight"\)/);
+    expect(globeJs).toMatch(/localStorage\.setItem\("xyzo\.basinWeight"/);
+    // And the same pair for the COLOUR, which the globe read but could
+    // never set — there was no selector at all.
+    expect(globeJs).toMatch(/localStorage\.setItem\("xyzo\.basinScheme"/);
+  });
+
+  test("the stroke width comes from the overlay's paint, not a literal", () => {
+    // The fill branch shared by basins AND language regions used to
+    // hardcode "line-width": 0.8. It now reads the overlay's own
+    // declared width, falling back to that hairline for an overlay
+    // that declares none — so the basins can be 1/3/5/10 px without
+    // changing the language regions.
+    const id = globeJs.indexOf('id: o.key + "-line"');
+    expect(id).toBeGreaterThan(-1);
+    const block = globeJs.slice(id, id + 1500);
+    expect(block).toMatch(/"line-width":\s*typeof o\.paint\["line-width"\]\s*===\s*"number"/);
+    expect(block).toMatch(/\? o\.paint\["line-width"\]\s*:\s*0\.8/);
+    // basinPaint() is what puts the reader's choice into that paint.
+    const paint = globeJs.slice(globeJs.indexOf("function basinPaint"),
+                                globeJs.indexOf("function basinPaint") + 900);
+    expect(paint).toMatch(/"line-width":\s*basinWeight\(\)/);
+  });
+
+  test("the globe offers the colour dots and the width chips", () => {
+    // A setting you cannot reach is a setting that only exists in one
+    // view. The globe read xyzo.basinScheme but had no selector, and
+    // had no width control at all — so the two legends diverged by
+    // construction. Both now sit under the basins row, in the flat
+    // map's own order (colours first, then widths).
+    expect(globeJs).toMatch(/if \(o\.key === "basins"\)/);
+    expect(globeJs).toMatch(/data-basin-scheme/);
+    expect(globeJs).toMatch(/data-basin-weight/);
+    // The dot is styled in styles.css, which globe.html never loads —
+    // without a copy here the three colour choices render as three
+    // empty buttons you cannot tell apart.
+    expect(globeCss).toMatch(/\.globe-ov-props \.basin-scheme-dot/);
+  });
+
+  test("a chip click repaints the LIVE layers, not just storage", () => {
+    // basinPaint() runs ONCE at module load, so writing localStorage
+    // alone changes nothing until the next page load — the reader
+    // clicks, nothing happens, and they assume it is broken.
+    const fn = globeJs.slice(globeJs.indexOf("const repaintBasins"),
+                             globeJs.indexOf("const repaintBasins") + 700);
+    expect(fn).toMatch(/setPaintProperty\("basins", "fill-color"/);
+    expect(fn).toMatch(/setPaintProperty\("basins-line", "line-width"/);
   });
 });

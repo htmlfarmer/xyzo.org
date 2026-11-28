@@ -245,6 +245,68 @@ def _ambiguous_country_hint(location_text: str, country_hint: str | None) -> str
     cc = (country_hint or "").strip().upper()
     return cc.lower() if cc in allowed else None
 
+# ── The query-side gate ───────────────────────────────────────────────────
+#
+# Nominatim answers ANY string, so an unvalidated query is a lie waiting to
+# happen: measured 2026-11-28, "AI" → Anguilla (AI is its ISO country code),
+# "AFP" → Anson County Airport NC, "CNN" → Cunene Province Angola,
+# "Getty Images" → an office in London — and geocode_one() reported
+# confidence 1.0 for every one of them. That is the literal source of the
+# "100% confident" pin on a story about Apache Airflow.
+#
+# THE ANSWER-SIDE CHECK WAS MEASURED AND REJECTED. Requiring the geocoder
+# answer to share a token with the query looked obvious, but over the
+# population it would actually apply to (unknown, ASCII, bare queries) it
+# scored 22 KEEP / 5 REJECT — an 18.5% false-positive rate — and it still
+# let through "Warum" (German for "why"), "Girlfriend", "Fidelity". A false
+# reject is worse than a false keep here: geocode_one() returning None marks
+# the article status='unlocated', which is a TERMINAL state nothing resets
+# (see the FIX_NOTES 1.5 note above). So the check gates the QUERY instead,
+# before any network call, and only for words proven never to be a place.
+#
+# Every word below was cleared against FOUR independent checks:
+#   1. not an ISO 3166-1 alpha-2 country code  (else "my"/"it"/"is"/"no")
+#   2. not a real city in world_cities          (else "most"/"much"/"say")
+#   3. not a COUNTRY_CAPITALS or CITY_ALIASES key (those short-circuit first)
+#   4. the corpus never uses it to MEAN the country it resolves to.
+#
+# Check 4 is the one that earns its place. "us"/"uk"/"eu"/"un" ARE used
+# legitimately — "US proposes Ukraine cede territory", "UN says 25 seafarers
+# killed" — so they are excluded and still resolve normally. But "ai" is
+# used to mean Anguilla in 0 of 530 articles, "my" in 0 of 112, "it" in 1
+# of 97, "no" in 1 of 203: those are grammar and acronyms wearing a country
+# code, so they are gated.
+#
+# A qualified form ("Most, CZ") is a deliberate claim and always passes —
+# the gate only fires on a bare, unqualified token, which is exactly what
+# _regex_fallback and the extractor emit when they have found nothing.
+NON_PLACE_WORDS: frozenset[str] = frozenset({
+    "afp", "again", "ai", "all", "also", "any", "ap", "api", "app",
+    "apps", "are", "aws", "bbc", "ceo", "cia", "cnn", "could", "cpu",
+    "cve", "did", "do", "does", "each", "even", "every", "fbi", "fed",
+    "gdp", "get", "git", "go", "got", "gpu", "had", "has", "have", "he",
+    "her", "his", "how", "i", "is", "it", "its", "just", "know", "make",
+    "many", "may", "me", "might", "mlb", "more", "must", "my", "nba",
+    "need", "nfl", "nhl", "no", "not", "now", "oil", "only", "other",
+    "our", "pdf", "pm", "re", "said", "see", "she", "should", "some",
+    "sql", "still", "take", "that", "their", "them", "then", "these",
+    "they", "think", "this", "those", "ufc", "usb", "use", "used", "want",
+    "was", "web", "well", "were", "what", "when", "where", "which", "who",
+    "whom", "whose", "why", "will", "would", "yes", "you", "your",
+})
+
+
+def _names_nothing(location_text: str) -> bool:
+    """True when the query is grammar or acronyms rather than a place.
+
+    Checked BEFORE the Nominatim call so a junk query costs no network and
+    cannot come back with a confident-looking wrong answer. Qualified forms
+    (a comma) are deliberate claims and always pass through.
+    """
+    norm = _normalize_place(location_text)
+    if not norm or "," in norm:
+        return False
+    return norm in NON_PLACE_WORDS
 
 def geocode_one(client: httpx.Client, location_text: str,
                 country_hint: str | None = None) -> dict | None:
@@ -277,6 +339,17 @@ def geocode_one(client: httpx.Client, location_text: str,
             "osm_id": None,
             "osm_type": None,
         }
+
+    # Gate the query before spending a Nominatim call on it. Returning None
+    # here is the SAME outcome as Nominatim answering with no rows — the
+    # caller marks the article unlocated — which is correct: "How" and
+    # "ChatGPT Wallet" are equally not places. The difference is that
+    # Nominatim does not answer "ChatGPT Wallet" with a confident wrong
+    # answer, while it happily answers "AI" with Anguilla.
+    if _names_nothing(location_text):
+        log.info("geocode: %r names no place — not querying Nominatim",
+                 location_text)
+        return None
 
     params = {
         "q": location_text,
@@ -456,6 +529,17 @@ def _geocode_one_target(
             "osm_id": None,
             "osm_type": None,
         }
+
+    # Gate the query before spending a Nominatim call on it. Returning None
+    # here is the SAME outcome as Nominatim answering with no rows — the
+    # caller marks the article unlocated — which is correct: "How" and
+    # "ChatGPT Wallet" are equally not places. The difference is that
+    # Nominatim does not answer "ChatGPT Wallet" with a confident wrong
+    # answer, while it happily answers "AI" with Anguilla.
+    if _names_nothing(location_text):
+        log.info("geocode: %r names no place — not querying Nominatim",
+                 location_text)
+        return None
 
     params = {
         "q": location_text,

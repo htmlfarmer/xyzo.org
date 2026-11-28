@@ -792,6 +792,48 @@ _RAW_ENTRIES: dict[str, dict] = {
             r"\bwhitefish\b", r"\bcolumbia\s+falls\b",
         ],
     },
+    # ── Jinja: Uganda town on the Nile vs the Jinja2 template engine ──
+    # Programming sources say "templates Jinja", "jinja2", "import jinja"
+    # constantly. The fast path matched the bare word against world_cities
+    # (Jinja, UG — pop 279k, over the 250k "medium" floor) and pinned
+    # software stories to East Africa. Measured 2026-11-27: 74 articles sat
+    # on location_id 702, 53 of them from dev.to.
+    #
+    # This entry is the ONLY defence that fires for a global source: dev.to
+    # carries country='', and every cross-country guard in auto_categorize
+    # and extract begins with `if src_country and …`, so an empty source
+    # country short-circuits all of them. The watchlist does not look at
+    # the source, so it still runs.
+    #
+    # A false reject costs a correct pin and falls back to source-HQ/AI —
+    # benign. A false keep puts a story in the wrong country. So the
+    # reject patterns are kept specific to the template engine, and the
+    # keep patterns are real Ugandan context.
+    "jinja": {
+        "label": "Jinja (Uganda)",
+        "reject_patterns": [
+            # the package and the frameworks that ship it
+            r"\bjinja\s*2\b", r"\bairflow\b", r"\btaskflow\b",
+            r"\bpyrefly\b", r"\bflask\b", r"\bdjango\b",
+            r"\bpip\b", r"\bpypi\b", r"\bconda\b",
+            # "templates Jinja" / "Jinja template(s)"
+            r"\btemplates?\s+jinja\b", r"\bjinja\s+templates?\b",
+            r"\b(?:import|from)\s+jinja\b",
+            # a source file assigning a module/class/framework list
+            r"\b(?:module|class|framework)s?\s*=\s*\[",
+            r"\bdecorators?\b", r"\bmacros?\b",
+        ],
+        "patterns": [
+            r"\buganda\b", r"\bkampala\b", r"\bnile\b",
+            r"\beastern\s+region\b", r"\bmukono\b", r"\bigin\b",
+            r"\bjinja,\s*ug\b", r"\bsource\s+(?:nile|river)\b",
+            # Real towns within 60 km of Jinja, from world_cities — these
+            # are what a genuine Jinja story names alongside it.
+            r"\bnjeru\b", r"\bbugembe\b", r"\bkakira\b",
+            r"\biganga\b", r"\bkamuli\b", r"\bbuwenge\b",
+            r"\bmayuge\b", r"\bkayunga\b", r"\blugazi\b",
+        ],
+    },
     # ── Lima: Peru vs Lima, Ohio
     "lima": {
         "label": "Lima (PE or OH)",

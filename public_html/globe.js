@@ -30,7 +30,7 @@
 (function () {
   "use strict";
 
-  const V = "202611211100";
+  const V = "202611281044";
   const q = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + V;
 
   // field-bake.js owns the canonical Web-Mercator bake and the ramp.
@@ -111,13 +111,63 @@
   // over it are two different jobs.
   const BASIN_LINE_OPACITY = 0.85;
 
-  function basinColors() {
+  // ── the OUTLINE'S WIDTH — the same four choices as the flat map ────
+  //
+  // basin-layer.js ships WEIGHT_CHOICES = [1, 3, 5, 10] px with
+  // DEFAULT_WEIGHT = 1, persisted in "xyzo.basinWeight". The globe had
+  // NONE of it: the stroke was hardcoded to 0.8 px in the fill branch,
+  // the store was never read, and there was no chip to change it — so a
+  // reader who thickened the basins in 2D came back to a 0.8 px hairline
+  // in 3D, and could not fix it from here.
+  //
+  // The list and the default are MIRRORED from basin-layer.js rather
+  // than imported (the flat module needs a Leaflet map to load), so a
+  // test asserts the two stay identical — a second source of truth that
+  // nothing checks is how they drift.
+  const BASIN_WEIGHTS = [1, 3, 5, 10];
+  const BASIN_DEFAULT_WEIGHT = 1;
+
+  // Set from a SHARED LINK at boot, and never from localStorage: a
+  // link is a VIEW, so opening someone else's map must not overwrite
+  // the reader's own stored choice (the same rule every layer
+  // preference follows). null means "no link said anything" and the
+  // stored choice stands.
+  let linkBasinScheme = null;
+  let linkBasinWeight = null;
+
+  function basinWeight() {
+    // A link that named a weight wins for this view; otherwise the
+    // reader's own stored weight.
+    if (linkBasinWeight != null) return linkBasinWeight;
+    let raw = null;
+    try { raw = localStorage.getItem("xyzo.basinWeight"); } catch (_) { /* private mode */ }
+    const n = Number(raw);
+    // Same validation setWeight() uses on the flat side: an unknown
+    // value (hand-edited storage, a future caller) falls back rather
+    // than painting a 0 px outline that vanishes silently.
+    return BASIN_WEIGHTS.indexOf(n) >= 0 ? n : BASIN_DEFAULT_WEIGHT;
+  }
+
+  // The scheme NAME (not its colours) — the hash writer needs the
+  // token, because the link must carry `blue`/`red`/`black`, not the
+  // hex values they resolve to. basinColors() is built on it so the
+  // two can never disagree about which scheme is in effect.
+  function basinSchemeName() {
+    // A link that named a scheme wins for this view (see
+    // linkBasinWeight above for why it does not touch storage).
+    if (linkBasinScheme && Object.prototype.hasOwnProperty.call(BASIN_SCHEMES, linkBasinScheme)) {
+      return linkBasinScheme;
+    }
     let name = "blue";
     try {
       const v = localStorage.getItem("xyzo.basinScheme");
       if (v && Object.prototype.hasOwnProperty.call(BASIN_SCHEMES, v)) name = v;
     } catch (_) { /* private mode: the default stands */ }
-    return BASIN_SCHEMES[name] || BASIN_KIND_COLORS;
+    return name;
+  }
+
+  function basinColors() {
+    return BASIN_SCHEMES[basinSchemeName()] || BASIN_KIND_COLORS;
   }
 
   // A MapLibre `match` on the feature's own `kind`, so one toggle still
@@ -137,6 +187,10 @@
       "fill-opacity": 0.16,
       "fill-outline-color": rgb,
       "line-opacity": BASIN_LINE_OPACITY,
+      // The reader's chosen stroke, from the SAME store the flat map
+      // writes. The fill branch below used to hardcode 0.8 here, which
+      // is neither the flat map's default (1) nor any of its choices.
+      "line-width": basinWeight(),
     };
   }
 
@@ -155,14 +209,20 @@
       key: "soil",
       label: "🟫 Soil",
       type: "raster",
-      tiles: [q("/data/soil/texture/tiles/{z}/{x}/{y}.png")],
+      // wrb, NOT texture. The flat map's defaultProp() is "wrb"
+      // (soil-layer.js), and the globe used to hardcode the texture
+      // pyramid here — so the SAME link opened on two different soil
+      // maps, and a fresh profile saw "Soil texture" in 3D and
+      // "Soil groups (WRB)" in 2D. See soilPropFor().
+      tiles: [q("/data/soil/wrb/tiles/{z}/{x}/{y}.png")],
       maxzoom: 6,
       opacity: 0.55,
       // TEN property pyramids; the switcher below swaps which one the
-      // single "soil" checkbox controls. Same set as the flat map —
-      // panel-parity pins the label, and a missing chip would be a
-      // silent 2D/3D divergence.
-      props: ["texture", "wrb", "usda", "clay", "sand", "silt", "phh2o", "soc", "bdod", "cec"],
+      // single "soil" checkbox controls. The ORDER IS THE FLAT MAP'S
+      // PROP_ORDER verbatim, because props[0] is the fallback default —
+      // with texture first, this array was the second of the two places
+      // the wrong default was written.
+      props: ["wrb", "usda", "texture", "clay", "sand", "silt", "phh2o", "soc", "bdod", "cec"],
     },
     {
       key: "cropland",
@@ -523,6 +583,31 @@
     return [o.key];
   }
 
+  // ── which SOIL PROPERTY is in effect ────────────────────────────────
+  //
+  // THE TWO VIEWS MUST AGREE, and they did not. The flat map persists
+  // the property in "xyzo.soilProp" (soil-layer.js::defaultProp, default
+  // "wrb"); the globe persisted it ONLY in its own
+  // xyzo.globe.settings.overlays.soil.prop, so the two stores could
+  // never see each other — a reader who set WRB in 2D opened 3D on
+  // texture, and the globe's hardcoded default tiles were texture too.
+  //
+  // "xyzo.soilProp" is the source of truth: it is the key the flat map
+  // writes, so reading it here is what makes a property chosen in
+  // either view the property BOTH draw. The globe's own copy is the
+  // fallback for a reader who has only ever used 3D, and "wrb" is the
+  // flat map's own default — one number, declared in one place.
+  function soilPropFor(o, savedGlobeProp) {
+    if (!o || !o.props || !o.props.length) return null;
+    let stored = null;
+    try { stored = localStorage.getItem("xyzo.soilProp"); } catch (_) { /* private mode */ }
+    const order = [stored, savedGlobeProp, o.props[0]];
+    for (let i = 0; i < order.length; i++) {
+      if (order[i] && o.props.indexOf(order[i]) >= 0) return order[i];
+    }
+    return o.props[0];
+  }
+
   function addOverlay(o) {
     const saved = (settings.overlays && settings.overlays[o.key]) || {};
     const startOpacity = typeof saved.opacity === "number" ? saved.opacity : o.opacity;
@@ -530,11 +615,13 @@
     overlayState[o.key] = { enabled: startEnabled, opacity: startOpacity, def: o };
 
     if (o.type === "raster") {
-      // A multi-property overlay (soil) restores the saved property's
-      // tiles, not the hardcoded default.
+      // A multi-property overlay (soil) restores the property the
+      // READER'S STORE NAMES — the flat map's xyzo.soilProp first —
+      // not the hardcoded default.
       let tiles = o.tiles;
-      if (o.props && saved.prop && o.props.indexOf(saved.prop) !== -1) {
-        tiles = [q("/data/soil/" + saved.prop + "/tiles/{z}/{x}/{y}.png")];
+      const prop = soilPropFor(o, saved.prop);
+      if (o.props && prop) {
+        tiles = [q("/data/soil/" + prop + "/tiles/{z}/{x}/{y}.png")];
       }
       map.addSource(o.key, {
         type: "raster",
@@ -581,7 +668,11 @@
           // fill above gets, so the hairline outlines the shape it
           // belongs to instead of one flat hue.
           "line-color": o.paint["fill-outline-color"] || "#38bdf8",
-          "line-width": 0.8,
+          // The overlay's OWN declared width (the basins carry the
+          // reader's chosen 1/3/5/10 px). An overlay that declares
+          // none — language regions — keeps the old hairline.
+          "line-width": typeof o.paint["line-width"] === "number"
+            ? o.paint["line-width"] : 0.8,
           // The OUTLINE's own base, not the fill's. It was reading
           // baseOpacity(o, "fill-opacity") = 0.16, so a 0.8 px hairline
           // was painted at a sixth of the flat map's 0.85 and the owner
@@ -843,13 +934,34 @@
   // same rule the isobar step follows. The two are DIFFERENT
   // POPULATIONS (235 named drainage regions against 281 endorheic
   // ones), so this is not a detail: it is a different map.
+  //
+  // THREE fields now — basins=<level>:<scheme>:<weight> — and the
+  // scheme and weight are CAPTURED HERE, at boot, into the link*
+  // overrides. That is what makes a shared link mean the same thing in
+  // both views: without it the globe drew the sender's LEVEL with the
+  // reader's own stored colour and thickness, which is a different map
+  // under a link that promised an exact one.
+  //
+  // Everything after the level is optional, so a link written before
+  // this change (basins=internal) still parses and simply leaves the
+  // reader's own scheme and weight in force.
   function globeBasinLevel() {
     try {
       const raw = (typeof INCOMING_HASH === "string" ? INCOMING_HASH : location.hash) || "";
       const part = raw.replace(/^#/, "").split("/").find((p) => p.indexOf("basins=") === 0);
       if (!part) return null;
-      const m = part.slice(7).match(/^([a-z][a-z-]*)/);
-      return m ? m[1] : null;
+      const m = part.slice(7).match(/^([a-z][a-z-]*)(?::([a-z]+))?(?::(\d+))?/);
+      if (!m) return null;
+      if (m[2] && Object.prototype.hasOwnProperty.call(BASIN_SCHEMES, m[2])) {
+        linkBasinScheme = m[2];
+      }
+      if (m[3]) {
+        const w = Number(m[3]);
+        // The flat map's own choice set, so the two views agree about
+        // what a legal weight is.
+        if (BASIN_WEIGHTS.indexOf(w) >= 0) linkBasinWeight = w;
+      }
+      return m[1];
     } catch (_) {
       return null;
     }
@@ -1832,8 +1944,12 @@
         chips.className = "globe-ov-props";
         chips.setAttribute("role", "group");
         chips.setAttribute("aria-label", "Soil property");
-        const activeProp = (settings.overlays && settings.overlays[o.key] &&
-          settings.overlays[o.key].prop) || o.props[0];
+        // The SAME resolver addOverlay() used, so the pressed chip is
+        // the property the map is actually drawing — reading only the
+        // globe's own store here highlighted "texture" while the tiles
+        // below came from the flat map's xyzo.soilProp.
+        const activeProp = soilPropFor(o, settings.overlays && settings.overlays[o.key] &&
+          settings.overlays[o.key].prop);
         for (const p of o.props) {
           const b = document.createElement("button");
           b.type = "button";
@@ -1867,6 +1983,12 @@
             if (!settings.overlays[o.key]) settings.overlays[o.key] = {};
             settings.overlays[o.key].prop = p;
             saveSettings(settings);
+            // AND the flat map's key. xyzo.soilProp is what soil-layer.js
+            // reads, so a property chosen in 3D is the property 2D draws
+            // on the way back — the setting is shared, only the STYLE
+            // changes between the views. Writing only the globe's own
+            // store is what let the two views drift in the first place.
+            try { localStorage.setItem("xyzo.soilProp", p); } catch (_) {}
           });
           chips.appendChild(b);
         }
@@ -1909,6 +2031,100 @@
               other.classList.toggle("active", other === b);
             }
             loadGeoOverlay("earthquakes", q("/data/earthquakes/" + id + ".geojson"));
+          });
+          wrap.appendChild(b);
+        }
+        row.insertAdjacentElement("afterend", wrap);
+      }
+
+      // Basins get a COLOUR and a WIDTH switcher — the two settings
+      // the flat map's legend offers (basin-layer.js), under the same
+      // single checkbox. Both write the FLAT MAP's own store keys, so
+      // a choice made in 3D is the map 2D draws on the way back: the
+      // setting is shared, only the STYLE differs between the views.
+      if (o.key === "basins") {
+        const wrap = document.createElement("div");
+        wrap.className = "globe-ov-props";
+        wrap.setAttribute("role", "group");
+        wrap.setAttribute("aria-label", "Basin colour and outline");
+
+        // Repaint what is already on the globe. The paint is built ONCE
+        // in basinPaint() at module load, so a chip click has to push
+        // the new values onto the live layers itself.
+        const repaintBasins = () => {
+          const rgb = basinKindColor(basinColors());
+          if (map.getLayer("basins")) {
+            map.setPaintProperty("basins", "fill-color", rgb);
+            map.setPaintProperty("basins", "fill-outline-color", rgb);
+          }
+          if (map.getLayer("basins-line")) {
+            map.setPaintProperty("basins-line", "line-color", rgb);
+            map.setPaintProperty("basins-line", "line-width", basinWeight());
+          }
+        };
+
+        let storedScheme = "blue";
+        try {
+          const v = localStorage.getItem("xyzo.basinScheme");
+          if (v && Object.prototype.hasOwnProperty.call(BASIN_SCHEMES, v)) storedScheme = v;
+        } catch (_) { /* private mode */ }
+        const storedWeight = basinWeight();
+
+        // Colour dots first, then the four widths — in the flat map's
+        // own order, so the two legends read the same way.
+        for (const name of Object.keys(BASIN_SCHEMES)) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.dataset.basinScheme = name;
+          b.title = name.charAt(0).toUpperCase() + name.slice(1);
+          b.setAttribute("aria-label", "Basin colour " + b.title);
+          b.setAttribute("aria-pressed", String(name === storedScheme));
+          b.className = name === storedScheme ? "active" : "";
+          const dot = document.createElement("span");
+          dot.className = "basin-scheme-dot";
+          const swatch = BASIN_SCHEMES[name] || BASIN_KIND_COLORS;
+          dot.style.background = swatch.river;
+          b.appendChild(dot);
+          b.addEventListener("click", () => {
+            try { localStorage.setItem("xyzo.basinScheme", name); } catch (_) {}
+            // A LINK'S SCHEME IS A VIEW — but the moment the reader
+            // picks one themselves, the choice is theirs and the link
+            // must stop overriding it, or this chip would repaint and
+            // then read back the sender's colour on the next frame.
+            linkBasinScheme = name;
+            for (const other of wrap.querySelectorAll("[data-basin-scheme]")) {
+              const on = other === b;
+              other.classList.toggle("active", on);
+              other.setAttribute("aria-pressed", String(on));
+            }
+            repaintBasins();
+          });
+          wrap.appendChild(b);
+        }
+
+        for (const w of BASIN_WEIGHTS) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.dataset.basinWeight = String(w);
+          b.title = "Outline " + w + " px";
+          b.textContent = w + " px";
+          b.setAttribute("aria-pressed", String(w === storedWeight));
+          b.className = w === storedWeight ? "active" : "";
+          b.addEventListener("click", () => {
+            // The SAME validation setWeight() uses on the flat side, so
+            // the two views can never disagree about what is legal.
+            const n = Number(w);
+            const valid = BASIN_WEIGHTS.indexOf(n) >= 0 ? n : BASIN_DEFAULT_WEIGHT;
+            try { localStorage.setItem("xyzo.basinWeight", String(valid)); } catch (_) {}
+            // Same rule as the colour dots above: the reader's own
+            // click ends the link's override for this view.
+            linkBasinWeight = valid;
+            for (const other of wrap.querySelectorAll("[data-basin-weight]")) {
+              const on = other === b;
+              other.classList.toggle("active", on);
+              other.setAttribute("aria-pressed", String(on));
+            }
+            repaintBasins();
           });
           wrap.appendChild(b);
         }
@@ -2138,7 +2354,23 @@
       // so the carried copy cannot fight the live one.
       const basinState = overlayState["basins"];
       if (basinState && basinState.enabled && basinLevelInUse) {
-        h += `/basins=${encodeURIComponent(basinLevelInUse)}`;
+        // The SCHEME and the WEIGHT ride the same segment as on the
+        // flat map (basins=<level>:<scheme>:<weight>), so going home
+        // does not cost the reader them. Both are read back through
+        // the same accessors the paint uses, so the link says what
+        // this view is actually drawing — not what it wishes it were.
+        //
+        // Written only when BOTH are known, because a half-filled
+        // segment (`basins=internal:5`) would make the third field
+        // parse as the scheme. The flat map always has both, so this
+        // is not a restriction in practice.
+        let seg = `/basins=${encodeURIComponent(basinLevelInUse)}`;
+        const sch = basinSchemeName();
+        const wt = basinWeight();
+        if (sch && wt != null) {
+          seg += `:${encodeURIComponent(sch)}:${wt}`;
+        }
+        h += seg;
       }
       h += flatOnlyParts(INCOMING_HASH);
       if (location.hash !== h) history.replaceState(null, "", h);

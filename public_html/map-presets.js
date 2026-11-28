@@ -128,6 +128,17 @@
     if (typeof state.basinLevel === "string" && state.basinLevel) {
       out.basinLevel = state.basinLevel;
     }
+    // …and the scheme and the weight, on the same segment
+    // (basins=<level>:<scheme>:<weight>) — a preset is the exact
+    // picture too, and black-5px against blue-1px is a different map
+    // of the same basins. A preset written before this change simply
+    // omits them, and the reader's own choice stands.
+    if (typeof state.basinScheme === "string" && state.basinScheme) {
+      out.basinScheme = state.basinScheme;
+    }
+    if (Number.isFinite(state.basinWeight)) {
+      out.basinWeight = state.basinWeight;
+    }
     if (Array.isArray(state.overlays)) {
       out.overlays = [];
       for (const ov of state.overlays.slice(0, MAX_OVERLAYS)) {
@@ -239,9 +250,19 @@
       //
       // The pattern allows a hyphen because one of the four published
       // ids is "internal-detailed".
-      const basins = p.match(/^basins=([a-z-]+)/);
+      // THREE fields, and the regex is EXTENDED rather than replaced:
+      // an older `basins=internal` must keep parsing, while
+      // `basins=internal:black:5` carries the scheme and the weight.
+      // Everything after the level is optional — a preset that predates
+      // them has nothing to say, so the reader's own choice stands.
+      const basins = p.match(/^basins=([a-z-]+)(?::([a-z]+))?(?::(\d+))?/);
       if (basins) {
         try { state.basinLevel = decodeURIComponent(basins[1]); } catch (_) {}
+        if (basins[2]) state.basinScheme = basins[2];
+        if (basins[3]) {
+          const bw = Number(basins[3]);
+          if (Number.isFinite(bw)) state.basinWeight = bw;
+        }
       }
       const overlay = p.match(/^overlay=(.+)$/);
       if (overlay) {

@@ -136,6 +136,17 @@ def slim(payload: dict) -> dict:
     The popup fetches its keywords on demand from /api/pins/:id/words,
     and the browser-side saved-searches store already stores the slimmed
     shape and paints it through the same renderPins().
+
+    EVERY OTHER TOP-LEVEL KEY IS CARRIED THROUGH, and that is the point.
+    This function used to rebuild the payload from an ALLOW-LIST of three
+    fields (pins / next_cursor / has_more), so when /api/pins gained
+    `match_mode` and `terms` the pre-index kept answering without them —
+    and a BROAD match served from here read as a strict one, which is the
+    exact lie the field exists to prevent. A storer that enumerates the
+    contract drops the next field added to it, silently, and only for the
+    readers who happen to hit the fast path. So: copy the payload, replace
+    `pins`, and delete nothing else. `word_freq` lives INSIDE each pin, so
+    it is removed per-pin below and never comes back at the top level.
     """
     pins = payload.get("pins") or []
     out = []
@@ -143,11 +154,9 @@ def slim(payload: dict) -> dict:
         if isinstance(p, dict) and "word_freq" in p:
             p = {k: v for k, v in p.items() if k != "word_freq"}
         out.append(p)
-    return {
-        "pins": out,
-        "next_cursor": payload.get("next_cursor"),
-        "has_more": payload.get("has_more", False),
-    }
+    carried = {k: v for k, v in payload.items() if k != "pins"}
+    carried["pins"] = out
+    return carried
 
 
 def query_key(query: str, window: str, tag: str, limit: int) -> str:

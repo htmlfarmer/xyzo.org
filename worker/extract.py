@@ -453,10 +453,45 @@ EVENT_TYPES = {
     "maritime", "cyclone", "sea_level", "coral_reef",
 }
 
+#
+# Words that are NEVER a place. `_regex_fallback` grabs the first
+# CAPITALIZED_PHRASE in the headline when the model output is unusable,
+# and without a real stop list it returned the headline's own grammar:
+# measured 2026-11-27, "How" was the location of 1,210 articles, "What"
+# of 454, "Why" of 384, "AI" of 530 — every one of them then sent to
+# Nominatim, which answers ANY query ("AI" → Anguilla, because AI is
+# Anguilla's ISO country code) and geocode_one() reported confidence 1.0.
+#
+# A stop word alone is not enough: skipping "How" just advances the
+# regex to the next capitalized run ("How to Route Cloudflare…" →
+# "Route Cloudflare Workers Through"). The geocoder answer-validation
+# in geocode.py is what closes that hole; this list is the cheap first
+# filter that keeps obvious grammar out of the query log.
 IGNORE_LOCATION_WORDS = {
     "the", "a", "an", "in", "on", "at", "by", "for", "with", "from", "to", "of",
     "strong", "major", "breaking", "new", "huge", "deadly", "massive", "global",
     "local", "latest", "top", "update", "alert", "report", "one", "two", "three",
+    # ── question words (the single biggest source of junk) ──
+    "how", "what", "why", "when", "where", "which", "who", "whom", "whose",
+    # ── pronouns and determiners ──
+    "we", "our", "us", "you", "your", "i", "my", "me", "he", "she",
+    "his", "her", "they", "them", "their", "it", "its", "this", "that",
+    "these", "those", "there", "here", "some", "any", "all", "each",
+    "every", "other", "another", "much", "many", "more", "most", "few",
+    # ── auxiliaries and modals ──
+    "is", "are", "was", "were", "be", "been", "being", "am",
+    "do", "does", "did", "has", "have", "had", "can", "could",
+    "will", "would", "shall", "should", "may", "might", "must",
+    "not", "no", "yes", "get", "got", "make", "made", "take", "taken",
+    "say", "said", "go", "going", "know", "think", "see", "want",
+    "need", "use", "used", "also", "only", "even", "still", "again",
+    "just", "well", "now", "then", "here", "why",
+    # ── acronyms and org shorthand that are not places ──
+    # ("AI" is the worst of them: Nominatim resolves it to Anguilla)
+    "ai", "app", "apps", "web", "api", "ceo", "cfo", "cto", "pm",
+    "gdp", "cpu", "gpu", "usb", "fbi", "cia", "nfl", "nba", "mlb",
+    "nhl", "uk", "eu", "un", "pdf", "sql", "git", "aws", "cve",
+    "ufc", "oil", "fed", "re", "ap", "afp", "bbc", "cnn",
 }
 
 

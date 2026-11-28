@@ -106,6 +106,58 @@ describe("basin-layer module", () => {
     expect(basinJs).toMatch(/refreshLegendSwatches/);
   });
 
+  test("offers a line-weight control, persisted, and it drives styleFor()", () => {
+    // Owner, 2026-11-28: "its only about 1 pixel it might be nice to
+    // have the ability to control thickness maybe even 3 px 5 px or
+    // 10 px". The outline shipped at a hard-coded 0.8 px with no way
+    // to change it.
+    //
+    // The weight must reach the POLYGON STYLE — a chip row that only
+    // moves the legend's own numbers would be a control lying about
+    // what is on screen (the same trap as a scheme that did not feed
+    // kindColors()).
+    const style = basinJs.match(/function styleFor\(feature\) \{[\s\S]*?\n  \}/);
+    expect(style, "styleFor() not found").toBeTruthy();
+    expect(style[0]).toMatch(/weight: state\.weight/);
+    // The old hard-coded hairline must be gone, or the chips would
+    // change nothing at all.
+    expect(style[0]).not.toMatch(/weight: 0\.8/);
+
+    expect(basinJs).toMatch(/WEIGHT_CHOICES\s*=\s*\[1, 3, 5, 10\]/);
+    expect(basinJs).toMatch(/xyzo\.basinWeight/);
+    expect(basinJs).toMatch(/function setWeight\(/);
+    expect(basinJs).toMatch(/function getWeight\(/);
+    expect(basinJs).toMatch(/setWeight: setWeight/);
+
+    // The chips are in the legend, wired by delegation from the host
+    // (the legend is REBUILT on a level change, so a listener bound to
+    // a chip dies with the old node — the popup-close rule).
+    expect(basinJs).toMatch(/basin-weight-btn/);
+    expect(basinJs).toMatch(/basin-weight-row/);
+    expect(basinJs).toMatch(/host\.querySelectorAll\("\.basin-weight-btn"\)\.forEach/);
+
+    // setWeight() must repaint the polygons, not just remember the
+    // choice for the next rebuild.
+    // The signature is (v, opts) — opts carries `persist: false` for
+    // a link, so the slice has to match the two-argument form.
+    const setW = basinJs.match(/function setWeight\(v, opts\) \{[\s\S]*?\n  \}/);
+    expect(setW, "setWeight() not found").toBeTruthy();
+    expect(setW[0]).toMatch(/restyle\(\)/);
+    // A link's weight is a VIEW: it must not overwrite the reader's
+    // own stored choice (the rule every layer preference follows).
+    expect(setW[0]).toMatch(/if \(persist\) storageSet\(WEIGHT_STORE_KEY/);
+    // …and the scheme follows the same rule, or a shared map would
+    // silently rewrite the reader's colour preference.
+    const setS = basinJs.match(/function setColorScheme\(name, opts\) \{[\s\S]*?\n  \}/);
+    expect(setS, "setColorScheme() not found").toBeTruthy();
+    expect(setS[0]).toMatch(/if \(persist\) storageSet\(SCHEME_STORE_KEY/);
+
+    // A stored value outside the choice set (a hand-edited localStorage)
+    // falls back to the default instead of painting a 0 px outline.
+    expect(setW[0]).toMatch(/WEIGHT_CHOICES\.indexOf/);
+    expect(basinJs).toMatch(/WEIGHT_CHOICES\.indexOf\(storedWeight\)/);
+  });
+
   test("loads before app.js and is stamped", () => {
     const basinAt = indexHtml.indexOf("basin-layer.js");
     const appAt = indexHtml.indexOf("app.js?");

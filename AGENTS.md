@@ -443,6 +443,163 @@ The corroboration rule above is what tells them apart.
 Pinned by `api/tests/pins-search-wordmatch.test.ts` (mutation-checked: it
 fails against the pre-fix code).
 
+## A Search That Fails Falls Back to Its OWN Words — and Says So (2026-11-28)
+
+Owner: *"if the search fails let them see the best 'or' match"*, and
+*"explain to them its not a mix of all the terms … like the AND was"* —
+after reporting *"it says there are 74 stories but the map shows nothing
+… i even click [Show All 74] but it doesn't work.. says.. No pins in view
+for all."*
+
+### 1. NEVER AND AN EXPANSION TERM
+
+`understood.expansion_terms` are SYNONYMS. Their whole purpose is to
+broaden a query, and the code AND'd them with the reader's words — so
+requiring one *narrowed* the search instead.
+
+**MEASURED:** `searchTerms = [...queryWords, ...expansions]` made
+"tech jinja uganda" demand
+`tech AND jinja AND uganda AND innovation AND startup AND semiconductor AND chip`
+in one article. Live corpus: **`jinja AND uganda` = 5 articles,
+`+ tech` = 0** — and the expansions made sure nothing could ever rescue
+it, so the strict pass could never return and there was no fallback at
+all.
+
+**An expansion may join the OR pass. It may never gate the strict one.**
+
+### 2. STRICT FIRST, OR ONLY AS A FALLBACK — AND NEVER ACROSS A CURSOR
+
+The query runs **twice**, and three gates decide whether the second run
+happens. Each is load-bearing:
+
+| gate | what breaks without it |
+|---|---|
+| **multi-word only** | one word's strict leg already *is* the OR of its own terms — "falling back" re-runs the identical query for the identical answer and burns a round trip |
+| **strict returned NOTHING** | the moment an exact answer exists it *is* the answer; a loose-form-first design quietly hands a working query partial matches it never asked for |
+| **not across a cursor (`q.before`)** | page 2 answering "any word" beneath a page-1 "all words" splices two different searches into one list |
+
+The swap is **one element of each WHERE array**, recorded by index when
+it was pushed — never a second copy of the predicate logic. A second
+implementation is a second source of truth, and the one nobody checks is
+the one that drifts.
+
+### 3. RANK THE OR PASS, OR "BEST" MEANS NOTHING
+
+Without a rank the broad results arrive in freshness order and a story
+that says "tech" once outranks one about Jinja **and** Uganda. The score
+is **how many of the reader's own words are in the headline**, at weight
+**100000** — above every other signal in that expression combined (they
+sum to ~3,300).
+
+**Count `title`, not title+summary: it is the one column BOTH legs of the
+UNION expose**, so the pins leg and the articles leg rank by the same
+rule. A story matching only in its summary scores 0 and sorts last — it
+matched, but its headline does not say so, and the headline is what a
+reader scans. (Threading `term_hits` through the inner subquery would fix
+that; see README Q-N57.)
+
+### 4. THE PAYLOAD MUST SAY WHICH PASS ANSWERED — AND THE STATUS MUST SPEND IT
+
+`/api/pins` returns `match_mode: "all" | "any"` plus `terms`, and the
+status line renders it:
+
+```
+534 matches · matching any of: tech, jinja, uganda — none have all of them
+```
+
+**A bare count is a LIE the moment the search was relaxed** — that is
+precisely the reported bug, with `74 stories` in place of `534`. The
+helpers are `searchModeNote()` and `placeCountText()`; both are sliced
+out of `app.js` and driven by `public_html/tests/search-honest-count.bun.test.js`,
+because a source-shape assertion passes against code that computes the
+wrong string.
+
+**Defaulting to silence is correct** for a payload with no `match_mode`
+(an older cached or pre-indexed answer): it reads as strict, which is
+what those payloads are. Never default it to `"any"`.
+
+### 5. THE PLACE COUNT IS THE PLACE'S, NEVER THE SEARCH'S
+
+`/api/locations/search` counts every article tagged to that location
+over **90 days** and **never reads the query**. Rendered as
+`Jinja, UG · 74 stories` beside the match count it reads as 74 *results*.
+`placeCountText()` phrases it as a fact about the place
+(`Jinja, UG has 74 stories`) — and returns **`""` for a MISSING count**,
+because printing `0` for a number nobody fetched is still a false claim.
+
+### 6. `renderEvents()` IS DIFF-AND-REPLACE — NEVER HAND IT A SUBSET
+
+Anything not in the array you pass is **removed from the map**. A second
+call carrying only the location's events therefore deletes the search's.
+**MEASURED (Playwright, DOM sampling): 30 markers painted at t+1.3 s, 0
+at t+4.1 s**, while the status line went on saying "30 new events".
+
+Two things made it fire every time: the fetch asked for the row's own
+name — `"Jinja, UG"` becomes the regex `\mJinja, UG\M`, which no headline
+contains (**`?q=Jinja` → 3 events, `?q=Jinja, UG` → 0**) — and an empty
+second call is exactly what does the wiping. **Send the bare place name
+and pass the UNION.**
+
+### 7. A STORER MUST NOT ENUMERATE THE PAYLOAD CONTRACT
+
+`worker/search_preindex.py::slim()` rebuilt each stored answer from an
+**allow-list of three keys**, so the moment `/api/pins` gained
+`match_mode` the fast path silently dropped it — and a **broad** match
+served from the pre-index read as **strict**, reintroducing the lie one
+layer above the code that removed it. It is selective (only cached
+readers hit it) and nothing fails loudly.
+
+**Rule: copy the payload, remove only what you mean to remove.** A
+storer that enumerates the contract drops the next field added to it.
+
+### 8. A BUTTON MUST DO WHAT ITS LABEL SAYS
+
+`Show All 74` only ever widened the **time window for the text query** —
+which cannot deliver 74 of anything, because the 74 is the place's
+standing total. It is `Search All Time` now, and it **re-runs the search**
+(`searchWithTime`): `setTimeFilter` alone leaves the status line quoting
+the window it just left, and clears the event markers on a comment
+promising *"they'll come back if the user re-submits"* — which that
+button did not do.
+
+A re-run passes **`noFrame`** so the map does not move (search results
+are global — the view never changes *what* is fetched) and re-applies the
+hash that `runSearch`'s `replaceState` deliberately drops, which the
+missing `moveend` would otherwise never restore.
+
+**Two smaller lies on the same line, both fixed:** `tfName` had no
+`"all"` key, so the banner read *"No pins in view for all."*; and the
+empty-state banner offered **"Switch to Past Year"** to a reader already
+on the widest window — `timeFilter !== "365d"` is *true* for `"all"`, so
+the guard suggested **narrowing**. Never suggest a window that is not
+wider than the one in effect.
+
+### 9. THE OR PASS'S `ts_rank_cd` IS DEAD BY CONSTRUCTION
+
+`plainto_tsquery` **ANDs** its terms, and the broad pass only runs
+because the strict pass came back empty — so **no row reaching that sort
+can score**, while the expression still costs a `to_tsvector()` per
+candidate row. **Measured 4,230 ms → 3,215 ms (−24 %)** by dropping it
+in OR mode only (the `web_discovered` ILIKE leg stays — different column,
+can genuinely match). The strict pass keeps it.
+
+**COST AND SCOPE.** The broad pass is the slowest thing `/api/pins`
+does — **2.3–4.9 s** live against **0.26–0.46 s** strict — but it runs
+only on the failure path and is **index-served** (`BitmapOr` on the
+trigram indexes, no seq scan: verified with `EXPLAIN ANALYZE`, so it is
+NOT the 37 s generic-plan trap). Recorded as README **Q-N55**.
+
+**NOT FIXED, ON PURPOSE:** `POST /api/events/search` still ORs its terms
+(README **Q-N56**) — measured returning Jakarta / Athens / Rio / Dublin
+events for "tech jinja uganda". It wants the same strict→OR shape, and
+`search.ts` already imports `wordBoundaryPattern`. Changing two search
+semantics in one session makes a regression impossible to attribute.
+
+Pinned by `api/tests/pins-search-fallback.test.ts` (6),
+`public_html/tests/search-honest-count.bun.test.js` (13),
+`worker/tests/test_search_preindex_slim.py` (7, mutation-checked: the old
+allow-list takes it to 3 pass / 4 fail).
+
 ## The Chip Bar Must Not Offer a Word That Names Nothing (2026-11-09)
 
 **THE EXTRACTOR'S PROMPT SHOWED A COPYABLE EXAMPLE.** It read:
@@ -1458,6 +1615,13 @@ its checkbox, so an enabled layer can be dialled independently.
 - **Filter short fragments on CONNECTIVITY, never on length alone.** A contour arrives as several pieces wherever the field grazes a level, so `filter_short_chains()` drops a short piece only when it has **fewer than two neighbouring chains of the same level** (see `BRIDGE_TOL_DEG`). Two neighbours = it bridges a break in an isobar and must stay; one = a hair off the line; zero = a speck. A plain "keep lines longer than 2°" rule removed the bridging pieces and made the isobars visibly stop and start — 197 confirmed breaks from 4,342 dropped fragments.
 - **Resolve the marching-squares saddle cells with the asymptotic decider** (the value at the cell centre). Picking one pairing blindly makes the contour cross itself — a visible "lightning bolt".
 - **Contour on a torus** (two copies of the grid side by side) and clip to the window afterwards. Rolling the grid and duplicating one column instead leaves a seam, and a line that crosses the antimeridian is cut in two.
+
+- **`wrapLine()` MUST RE-ANCHOR THE FINISHED LINE BY WHOLE TURNS — ANCHORING THE START ALONE PUSHES A GLOBE-WRAPPING CONTOUR A FULL TURN OFF THE MAP.** Owner, 2026-11-21: *"some of the lines just stop or dont show up at all in this area"* (`#1.7246,-28.8062,6/…/iso=0.1`). **MEASURED (Playwright, capturing the page's OWN response and sampling the canvas ALONG each projected line):** the API returned **144** lines and the layer created **144** polylines, yet only **23.3 %** of the points along them had ink and **44 of 97** lines crossing the screen were below 30 % painted, many at **exactly 0 %**.
+  - **THE PREDICTOR WAS EXACT.** Split by raw longitude span: **global (span > 300°): 38 dropped, 0 drawn · local: 35 dropped, 71 drawn.** Every contour that wraps the globe was lost — and those are the LONG lines crossing the whole view, so what stayed were short local loops with gaps: precisely *"lines just stop"*.
+  - **CAUSE:** `wrapLine()` anchors the line's **first** vertex to the centre, then chains every later vertex along with it (that chaining is what keeps a dateline-crossing line in one piece rather than two halves a world apart). A contour with raw span `[-180, +180]` whose first point is `+180` has that start moved to `-180`, and the chaining walks the **whole line to `[-540, -180]`** — one turn west, outside the viewport. Leaflet's `_clipPoints()` then empties `_parts` for a line outside the renderer's bounds, so it is **never drawn**. Verified per line: stored `-540..-180` against raw `-180..180`, `emptyParts: 73 of 144`.
+  - **THE FIX IS A UNIFORM SHIFT BY WHOLE TURNS, AFTER THE CHAINING.** Moving every vertex by the same multiple of 360 preserves the adjacency the chaining exists to create; it fires only when the line ends up more than 180° from the centre — i.e. exactly when it has been pushed a turn away. **AFTER: global lines 38 dropped → 0 dropped, 38 drawn · drawable geometry 71 → 138 of 144 · ink along the lines 23.3 % → 65.6 % · lines below 30 % painted 44 → 0 · canvas ink 8,545 → 21,331.**
+  - **`fault-layer.js` CARRIES ITS OWN COPY**, and `isobar-layer.bun.test.js` runs the SAME input through both — so the fix has to go in both, or the parity test catches it (it did: reverting only the isobar copy fails *"the two copies of this algorithm agree"*).
+  - **THE MEASUREMENT TRAP, because it cost time:** the first check reported *"the canvas has ink across its whole bbox, so nothing is clipped"* — true and useless, because the ink that IS there comes from the 71 lines that did render. **Total ink proves nothing; only sampling the canvas ALONG the API's own geometry found the missing lines.** The same rule as the wind: a pixel/geometry check beside the aggregate number. Pinned by `isobar-layer.bun.test.js` (35, +2, mutation-checked).
 - **Drop the polar rows before contouring** (|lat| > 85°). Every longitude on a pole row shares one latitude, so a contour that lands there becomes a perfectly straight line along the pole.
 - **The stitch must follow the geometry.** At a branch point several segments share a node; taking any free segment teleports the line across the map. Pick the candidate whose direction continues the line (cosine similarity).
 - **The clip must cut at the side the line went out of.** Picking the wrong boundary produced a wildly interpolated point (a latitude of -168 when its neighbours were at -45) and a line that shot across the map.

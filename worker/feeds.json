@@ -20616,6 +20616,24 @@
       "region": "unknown",
       "enabled": true,
       "homepage_url": "http://congoplanet.com"
+    },
+    {
+      "name": "Jamal News",
+      "feed_url": "https://jamalnews.com/feed",
+      "country": "RU",
+      "language": "en",
+      "region": "unknown",
+      "enabled": true,
+      "homepage_url": "https://jamalnews.com"
+    },
+    {
+      "name": "Moscow Times",
+      "feed_url": "https://www.themoscowtimes.com/rss",
+      "country": "RU",
+      "language": "en",
+      "region": "europe",
+      "enabled": true,
+      "homepage_url": "https://www.themoscowtimes.com/news"
     }
   ]
 }

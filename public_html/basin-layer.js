@@ -80,6 +80,17 @@
   const STORE_KEY = "xyzo.basinLayer";
   const PROBE_STORE_KEY = "xyzo.basinProbe";
   const SCHEME_STORE_KEY = "xyzo.basinScheme";
+  // LINE WEIGHT. The outlines shipped at a hard-coded 0.8 px — one
+  // screen pixel — and there was no way to change it. The reader asked
+  // for thickness control (owner, 2026-11-28: "its only about 1 pixel
+  // it might be nice to have the ability to control thickness maybe
+  // even 3 px 5 px or 10 px").
+  //
+  // It is a VIEW setting like the colour scheme, not a URL segment:
+  // the scheme has never ridden in the hash either. localStorage only.
+  const WEIGHT_STORE_KEY = "xyzo.basinWeight";
+  const WEIGHT_CHOICES = [1, 3, 5, 10];
+  const DEFAULT_WEIGHT = 1;
 
   const FALLBACK_KIND_COLORS = {
     river: "#38bdf8",
@@ -124,6 +135,9 @@
     enabled: false,
     probeMode: false,
     scheme: "blue",
+    // Stroke width in PIXELS, from WEIGHT_CHOICES. 1 replaces the
+    // old hard-coded 0.8 — the same hairline, now a stated choice.
+    weight: DEFAULT_WEIGHT,
     meta: null,
     features: null,
     loadPromise: null,
@@ -223,7 +237,7 @@
     const base = kindColors()[kind] || FALLBACK_KIND_COLORS.river;
     return {
       color: base,
-      weight: 0.8,
+      weight: state.weight,
       opacity: 0.85 * state.opacity,
       fillColor: base,
       fillOpacity: 0.16 * state.opacity,
@@ -576,14 +590,34 @@
   }
   function getOpacity() { return state.opacity; }
 
-  function setColorScheme(name) {
+  // `opts.persist === false` means "this came from a LINK": the choice
+  // goes on the map but the reader's OWN stored scheme is left alone.
+  // A shared link is a VIEW, not a settings change — the same rule the
+  // level, the isobar step and the river level follow.
+  function setColorScheme(name, opts) {
+    const persist = !(opts && opts.persist === false);
     if (!Object.prototype.hasOwnProperty.call(SCHEMES, name)) name = "blue";
     state.scheme = name;
-    storageSet(SCHEME_STORE_KEY, name);
+    if (persist) storageSet(SCHEME_STORE_KEY, name);
     restyle();
     refreshLegendSwatches();
   }
   function getColorScheme() { return state.scheme; }
+
+  // A line weight is only honest if every choice is a real number of
+  // pixels the renderer can draw, so an unknown value (a hand-edited
+  // localStorage, a future caller) falls back to the default rather
+  // than painting a 0 px or NaN outline that vanishes silently.
+  function setWeight(v, opts) {
+    const persist = !(opts && opts.persist === false);
+    const n = Number(v);
+    const w = WEIGHT_CHOICES.indexOf(n) >= 0 ? n : DEFAULT_WEIGHT;
+    state.weight = w;
+    if (persist) storageSet(WEIGHT_STORE_KEY, w);
+    restyle();
+    refreshWeightButtons();
+  }
+  function getWeight() { return state.weight; }
 
   function notifyChange() {
     try { if (typeof window.updateUrlHash === "function") window.updateUrlHash(); } catch (_) {}
@@ -678,12 +712,22 @@
       <button type="button" class="basin-level-btn soil-prop-btn${lv.id === want ? " active" : ""}" ` +
       `data-level="${lv.id}" aria-pressed="${lv.id === want}" ` +
       `title="${lv.label || lv.id}">${lv.label || lv.id}</button>`).join("");
+    // LINE WEIGHT chips, right under the colour dots. The outline
+    // shipped at a fixed 0.8 px and the reader asked for thickness
+    // control (2026-11-28) — the same chip-row shape as the detail
+    // levels, so there is a second way to read it: the pressed chip IS
+    // the weight the map is drawing.
+    const weightBtns = WEIGHT_CHOICES.map((w) => `
+      <button type="button" class="basin-weight-btn soil-prop-btn${w === state.weight ? " active" : ""}" ` +
+      `data-weight="${w}" aria-pressed="${w === state.weight}" ` +
+      `title="Outline ${w} px">${w} px</button>`).join("");
     host.innerHTML =
       '<div class="basin-legend-title"><span>Hydrological basins</span>' +
       '<button type="button" class="basin-probe-toggle" id="ctrl-basin-probe-toggle" ' +
       'aria-pressed="false">Probe</button></div>' +
       (levelBtns ? `<div class="basin-level-row" role="group" aria-label="Basin detail level">${levelBtns}</div>` : "") +
       `<div class="basin-scheme-row" role="group" aria-label="Basin colour">${schemeBtns}</div>` +
+      `<div class="basin-weight-row" role="group" aria-label="Basin outline thickness">${weightBtns}</div>` +
       `<div class="basin-legend-rows">${rows}</div>` +
       `<div class="basin-legend-foot">${n} FAO basins · tap to read the basin under the cursor</div>`;
 
@@ -720,6 +764,13 @@
         e.preventDefault();
         e.stopPropagation();
         setColorScheme(btn.getAttribute("data-scheme") || "blue");
+      });
+    });
+    host.querySelectorAll(".basin-weight-btn").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setWeight(btn.getAttribute("data-weight"));
       });
     });
     host.querySelectorAll(".basin-level-btn").forEach((btn) => {
@@ -764,6 +815,20 @@
       btn.classList.toggle("active", on);
       btn.setAttribute("aria-pressed", on ? "true" : "false");
     });
+    refreshWeightButtons();
+  }
+
+  // Mark the weight chip that is in effect — the same contract as the
+  // level chips: the row always shows exactly one pressed button, so a
+  // reader can tell what the map is drawing.
+  function refreshWeightButtons() {
+    const host = document.getElementById("basin-legend");
+    if (!host) return;
+    host.querySelectorAll(".basin-weight-btn").forEach((btn) => {
+      const on = Number(btn.getAttribute("data-weight")) === state.weight;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
   }
 
   // ── probe ────────────────────────────────────────────────────────────
@@ -803,6 +868,11 @@
     state.probeMode = storageGet(PROBE_STORE_KEY, "0") === "1";
     state.scheme = storageGet(SCHEME_STORE_KEY, "blue");
     if (!Object.prototype.hasOwnProperty.call(SCHEMES, state.scheme)) state.scheme = "blue";
+    // The stored weight, through the same validation setWeight() uses —
+    // so a stale or hand-edited value cannot put a 0 px outline on the
+    // map and leave the reader wondering where the basins went.
+    const storedWeight = Number(storageGet(WEIGHT_STORE_KEY, DEFAULT_WEIGHT));
+    state.weight = WEIGHT_CHOICES.indexOf(storedWeight) >= 0 ? storedWeight : DEFAULT_WEIGHT;
     ensureMeta();
 
     map.on("overlayadd", (e) => {
@@ -886,6 +956,8 @@
     getOpacity: getOpacity,
     setColorScheme: setColorScheme,
     getColorScheme: getColorScheme,
+    setWeight: setWeight,
+    getWeight: getWeight,
     setLevel: setLevel,
     getLevel: getLevel,
     blocksClick: blocksClick,

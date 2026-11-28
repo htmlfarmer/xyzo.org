@@ -146,13 +146,44 @@ describe("3D globe view", () => {
   });
 
   test("soil has a property switcher with the same ten properties", () => {
-    expect(globeJs).toMatch(/props:\s*\["texture"/);
+    expect(globeJs).toMatch(/props:\s*\["wrb"/);
     for (const p of ["wrb", "usda", "clay", "sand", "silt", "phh2o", "soc", "bdod", "cec"]) {
       expect(globeJs).toContain('"' + p + '"');
     }
     // The switcher swaps the source's tiles in place (no setTiles API).
     expect(globeJs).toMatch(/removeSource\(o\.key\)/);
     expect(globeJs).toMatch(/globe-ov-props/);
+  });
+
+  test("BOTH views open soil on the same property — wrb, not texture", () => {
+    // The globe used to hardcode the TEXTURE pyramid as its default
+    // tiles and list texture first in props[], while the flat map's
+    // defaultProp() is "wrb" — so the same link opened on two different
+    // soil maps, and a fresh profile saw "Soil texture" in 3D beside
+    // "Soil groups (WRB)" in 2D. This is the parity the owner asked for:
+    // one default, read from the flat map's own store.
+    const soilJs = readFileSync(join(root, "soil-layer.js"), "utf8");
+
+    // 1. The flat map's default is wrb.
+    expect(soilJs).toMatch(/storageGet\(PROP_STORE_KEY,\s*"wrb"\)/);
+    // 2. The globe's default tiles are wrb, not texture.
+    expect(globeJs).not.toMatch(/\/data\/soil\/texture\/tiles/);
+    expect(globeJs).toMatch(/\/data\/soil\/wrb\/tiles/);
+    // 3. props[0] — the fallback default — matches the flat map's
+    //    PROP_ORDER exactly, in order, so the two cannot drift.
+    const order = (src, re) => {
+      const m = src.match(re);
+      return m ? m[1].split(",").map((s) => s.trim().replace(/^"|"$/g, "")) : null;
+    };
+    const flatOrder = order(soilJs, /PROP_ORDER\s*=\s*\[([^\]]+)\]/);
+    const globeOrder = order(globeJs, /props:\s*\[([^\]]+)\]/);
+    expect(flatOrder).not.toBeNull();
+    expect(globeOrder).toEqual(flatOrder);
+    // 4. The globe READS the flat map's store, so a property chosen in
+    //    either view is the property both draw.
+    expect(globeJs).toMatch(/localStorage\.getItem\("xyzo\.soilProp"\)/);
+    // 5. …and WRITES it, so a choice made in 3D survives the trip home.
+    expect(globeJs).toMatch(/localStorage\.setItem\("xyzo\.soilProp",\s*p\)/);
   });
 
   test("the pins come from the same API the flat map uses", () => {

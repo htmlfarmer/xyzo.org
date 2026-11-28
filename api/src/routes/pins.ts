@@ -348,6 +348,20 @@ pinsRoute.get("/pins", zValidator("query", ListPinsQuerySchema), async (c) => {
     pinsWhere.push(sql`COALESCE(p.published_at, p.created_at) <= ${new Date(q.until)}`);
     articlesWhere.push(sql`COALESCE(a.published_at, a.fetched_at) <= ${new Date(q.until)}`);
   }
+
+  // Text-search state, declared OUTSIDE the `if (q.q)` block because the
+  // two-pass driver below lives after it: the strict pass runs first, and
+  // only if that finds NOTHING does the same query re-run with the words
+  // OR'd together. Two passes rather than one permanently looser predicate
+  // — a search that CAN satisfy every word must never quietly settle for
+  // one of them.
+  let searchTextTerms: string[] = [];
+  let pinsTextIdx = -1;
+  let articlesTextIdx = -1;
+  let orPinsText: any = null;
+  let orArticlesText: any = null;
+  let matchMode: "all" | "any" = "all";
+
   if (q.q) {
     // ── Query Understanding ────────────────────────────────────────────
     // Run lightweight query parser to extract entities, domain, intent.
@@ -357,11 +371,34 @@ pinsRoute.get("/pins", zValidator("query", ListPinsQuerySchema), async (c) => {
     // Split query into individual words for AND matching - "insurance property"
     // should find articles containing BOTH words, not just the exact phrase.
     const queryWords = q.q.split(/\s+/).filter(w => w.length > 1);
-    const searchTerms = [...queryWords, ...understood.expansion_terms];
+    // ONLY THE READER'S OWN WORDS ARE ANDed — NEVER THE EXPANSIONS.
+    //
+    // The expansion terms used to be appended to this list and then AND'd
+    // in with the query words. That inverts what an expansion is FOR: it is
+    // a synonym meant to BROADEN the search, and requiring it NARROWED the
+    // search to nothing. MEASURED 2026-11-27: "tech jinja uganda" expands
+    // to ["innovation","startup","semiconductor","chip"], so the strict
+    // leg demanded all seven words in one article — zero rows — while the
+    // status line quoted the location's own 74-story count and the map was
+    // empty. "jinja uganda" on its own matches 5 articles; adding "tech"
+    // took it to 0, and the expansions made sure nothing could ever rescue
+    // it. An expansion may join the OR pass below; it may not gate the
+    // strict one.
+    const searchTerms = queryWords.length ? queryWords : [q.q];
+    searchTextTerms = searchTerms;
 
     // The pins-table leg. The SAME short-term rule as the articles leg:
     // "ai" as a substring is inside "said", "rain", "detail"…
+    pinsTextIdx = pinsWhere.length;
     pinsWhere.push(termCondition(q.q, ["p.title"]));
+    // …and the same leg OR'd, for the fallback pass. Built here so both
+    // legs of the UNION swap together — searching articles loosely and
+    // pins strictly would answer two different questions at once.
+    if (searchTerms.length > 1) {
+      orPinsText = searchTerms
+        .map((t) => termCondition(t, ["p.title"]))
+        .reduce((acc: any, cond: any, i: number) => i === 0 ? sql`${cond}` : sql`${acc} OR ${cond}`, sql`FALSE`);
+    }
 
     // ── City-based geographic filter ───────────────────────────────────
     // "mental health in Las Vegas" → filter to Las Vegas metro area.
@@ -439,6 +476,13 @@ pinsRoute.get("/pins", zValidator("query", ListPinsQuerySchema), async (c) => {
     const discoveryQueryMatch = sql`(a.source_kind = 'web_discovered' AND a.discovery_query IS NOT NULL AND a.discovery_query ILIKE ${"%" + q.q + "%"} ESCAPE '\\')`;
     const termMatches = searchTerms.map(singleTermMatch);
     let textMatch: any;
+    // The SAME match, OR'd instead of AND'd. This is the fallback the
+    // reader asked for: when not one story carries every word they typed,
+    // show the stories that carry the MOST of them rather than an empty
+    // map. Null when there is nothing to fall back to — a single-word
+    // query's strict leg already IS the OR of its terms, and falling back
+    // to it would be an infinite no-op.
+    let textMatchOr: any = null;
     if (searchTerms.length === 1) {
       textMatch = sql`(${singleTermMatch(searchTerms[0])}) OR (${discoveryQueryMatch})`;
     } else {
@@ -450,11 +494,14 @@ pinsRoute.get("/pins", zValidator("query", ListPinsQuerySchema), async (c) => {
       const queryPhraseMatch = termCondition(q.q, ["a.title", "a.summary"]);
       const allTermsMatch = termMatches.reduce((acc: any, cond: any, i: number) => i === 0 ? sql`${cond}` : sql`${acc} AND ${cond}`, sql`TRUE`);
       textMatch = sql`(${queryPhraseMatch}) OR (${allTermsMatch})`;
+      const anyTermMatch = termMatches.reduce((acc: any, cond: any, i: number) => i === 0 ? sql`${cond}` : sql`${acc} OR ${cond}`, sql`FALSE`);
+      textMatchOr = sql`(${anyTermMatch}) OR (${discoveryQueryMatch})`;
     }
 
     // Entity-based location search: known companies carry implicit location context.
     // e.g. "NXP Semiconductors" → search Eindhoven area even without explicit city name.
     const locationTerms: string[] = [];
+    let locIdList: number[] = [];
     for (const entity of understood.entities) {
       const known = KNOWN_COMPANIES.get(entity.toLowerCase());
       if (known?.location) {
@@ -464,7 +511,6 @@ pinsRoute.get("/pins", zValidator("query", ListPinsQuerySchema), async (c) => {
       }
     }
 
-    let articlesCondition: any = textMatch;
     if (locationTerms.length > 0) {
       // THE LOCATION BRANCH IS A LOCATION ID, NOT A TEXT MATCH ON THE
       // ARTICLE.
@@ -494,16 +540,42 @@ pinsRoute.get("/pins", zValidator("query", ListPinsQuerySchema), async (c) => {
         } catch { /* a failed lookup must not fail the search */ }
       }
       if (locIds.length > 0) {
-        articlesCondition = sql`(${articlesCondition}) OR (a.location_id = ANY(${locIds}))`;
+        locIdList = locIds;
       }
     }
+
+    // BOTH predicates get the SAME wrappers. The entity-location OR and the
+    // city bbox AND are orthogonal to how the words are combined — wrapping
+    // only the strict one would let the OR pass escape the bbox the reader
+    // asked for, and wrapping only the OR one would make the fallback a
+    // different query rather than a looser form of the same one.
+    //
+    // THIS MUST STAY SYNCHRONOUS. A postgres.js fragment is thenable, so
+    // `return cond` from an async function ADOPTS it as the returned
+    // promise — which EXECUTES the bare predicate as its own statement.
+    // Measured 2026-11-28: "tech jinja uganda" shipped
+    // `((a.title ~* $1 OR a.summary ~* $2)) OR (…)` to Postgres as a
+    // complete query and got `syntax error at or near "a"` (position 3 =
+    // the `a`). Await only the lookup above, never a fragment.
+    const wrapArticles = (base: any) => {
+      let cond = base;
+      if (locIdList.length > 0) {
+        cond = sql`(${cond}) OR (a.location_id = ANY(${locIdList}))`;
+      }
+      return cond;
+    };
     if (cityBbox) {
       const [minLng, minLat, maxLng, maxLat] = cityBbox;
       const bboxCondition = sql`a.extracted_lat IS NOT NULL AND a.extracted_lat != 0 AND a.extracted_lng BETWEEN ${minLng} AND ${maxLng} AND a.extracted_lat BETWEEN ${minLat} AND ${maxLat}`;
-      articlesCondition = sql`(${articlesCondition}) AND (${bboxCondition})`;
+      const withBbox = (base: any) => sql`(${base}) AND (${bboxCondition})`;
+      articlesTextIdx = articlesWhere.length;
+      articlesWhere.push(withBbox(wrapArticles(textMatch)));
+      if (textMatchOr) orArticlesText = withBbox(wrapArticles(textMatchOr));
+    } else {
+      articlesTextIdx = articlesWhere.length;
+      articlesWhere.push(wrapArticles(textMatch));
+      if (textMatchOr) orArticlesText = wrapArticles(textMatchOr);
     }
-
-    articlesWhere.push(articlesCondition);
     // Exclude articles with lat=0 (null island) from text search results.
     // These are unlocated articles that would appear off Africa's coast.
     articlesWhere.push(sql`(COALESCE(NULLIF(a.extracted_lat, 0), l.lat) IS NOT NULL AND COALESCE(NULLIF(a.extracted_lat, 0), l.lat) != 0)`);
@@ -520,8 +592,13 @@ pinsRoute.get("/pins", zValidator("query", ListPinsQuerySchema), async (c) => {
     articlesWhere.push(sql`COALESCE(a.location_confidence, 1.0) >= ${q.min_confidence}`);
   }
 
-  const pinsWhereSql = pinsWhere.reduce((acc, w, i) => i === 0 ? sql`${w}` : sql`${acc} AND ${w}`, sql`TRUE`);
-  const articlesWhereSql = articlesWhere.reduce((acc, w, i) => i === 0 ? sql`${w}` : sql`${acc} AND ${w}`, sql`TRUE`);
+  // The WHERE lists are reduced here rather than at each call site so the
+  // SAME statement can be built twice — once strict, once with the words
+  // OR'd — without a second copy of the predicate logic drifting from the
+  // first. A second implementation is a second source of truth, and the
+  // one nobody checks is the one that drifts.
+  const reduceWhere = (arr: any[]) =>
+    arr.reduce((acc, w, i) => (i === 0 ? sql`${w}` : sql`${acc} AND ${w}`), sql`TRUE`);
 
   // THE WORD-SIMILARITY THRESHOLD IS SET ON THE CONNECTION THAT RUNS
   // THE QUERY. The `%>` operator reads pg_trgm.word_similarity_threshold
@@ -541,117 +618,204 @@ pinsRoute.get("/pins", zValidator("query", ListPinsQuerySchema), async (c) => {
   // 3.8 M-row table. MEASURED 2026-11-11: the same statement ran in
   // 718 ms under a custom plan and 37,679 ms under the generic one.
   // force_custom_plan makes every execution plan with the real values.
-  const rows = await sql.begin(async (tx) => {
-    await tx`SELECT set_config('pg_trgm.word_similarity_threshold', ${String(WORD_SIMILARITY_THRESHOLD)}, true)`;
-    await tx`SELECT set_config('plan_cache_mode', 'force_custom_plan', true)`;
-    return tx<any[]>`
-    SELECT id, article_id, source_type, title, lat, lng, location_precision, confidence_score, status, category, published_at, created_at, updated_at, canonical_url, image_url, word_freq, source_count, event_id, is_top_story, auto_categorize_method, auto_categorize_confidence, source_kind, discovery_query
-    FROM (
-      SELECT p.id, NULL::bigint AS article_id, p.source_type, p.title,
-             ST_Y(p.location::geometry) AS lat, ST_X(p.location::geometry) AS lng,
-             p.location_precision, p.confidence_score, p.status, p.category,
-             p.published_at, p.created_at, p.updated_at,
-             ed.canonical_url AS canonical_url,
-             ed.image_url AS image_url,
-             NULL::jsonb AS word_freq,
-             1 AS source_count,
-             NULL::bigint AS event_id,
-             FALSE AS is_top_story,
-             NULL::text AS auto_categorize_method,
-             NULL::text AS auto_categorize_confidence,
-             NULL::text AS source_kind,
-             NULL::text AS discovery_query
-      FROM pins p
-      LEFT JOIN editorial_details ed ON ed.pin_id = p.id
-      WHERE ${pinsWhereSql}
-      UNION ALL
-       SELECT a.id, a.id AS article_id, 'rss' AS source_type, a.title,
-              a.lat, a.lng,
-              a.location_precision,
-              COALESCE(a.location_confidence, 1.0) AS confidence_score,
-              'published' AS status,
-              COALESCE(a.event_type, 'other') AS category,
-              COALESCE(a.published_at, a.fetched_at) AS published_at,
-              a.fetched_at AS created_at,
-               a.fetched_at AS updated_at,
-               a.url AS canonical_url,
-               a.image_url,
-               a.word_freq,
-               COALESCE(ev.source_count, 1) AS source_count,
-                ev.event_id,
-                (COALESCE(ev.source_count, 1) >= 20) AS is_top_story,
-                a.auto_categorize_method,
-                a.auto_categorize_confidence,
-                a.source_kind,
-                a.discovery_query
-          FROM (
-             SELECT a.id, a.title, a.status, a.event_type, a.published_at, a.fetched_at, a.url, a.image_url, a.word_freq, a.location_confidence, a.auto_categorize_method, a.auto_categorize_confidence, a.source_kind, a.discovery_query,
-                   a.extracted_lat, a.extracted_lng,
-                   COALESCE(NULLIF(a.extracted_lat, 0), l.lat) AS lat,
-                   COALESCE(NULLIF(a.extracted_lng, 0), l.lng) AS lng,
-                  CASE WHEN a.extracted_lat IS NOT NULL AND a.extracted_lat != 0 THEN 'article' ELSE l.precision END AS location_precision,
-                 nes.event_id AS article_event_id,
-                  ROW_NUMBER() OVER (
-                    PARTITION BY (
-                      CASE 
-                        WHEN a.source_kind = 'web_discovered' THEN a.id
-                        ELSE COALESCE(nes.event_id, a.location_id)
-                      END
-                    )
-                    ORDER BY a.fetched_at DESC
-                  ) AS event_rank
-           FROM news_articles a
-           LEFT JOIN news_locations l ON l.id = a.location_id
-          LEFT JOIN news_event_sources nes ON nes.article_id = a.id
-          WHERE ${articlesWhereSql}
-        ) a
-       LEFT JOIN LATERAL (
-         SELECT nes.event_id, ne.source_count
-         FROM news_event_sources nes
-         JOIN news_events ne ON ne.id = nes.event_id
-         WHERE nes.article_id = a.id
-         ORDER BY ne.source_count DESC
-         LIMIT 1
-       ) ev ON TRUE
-        WHERE a.event_rank = 1
-      ) combined
-      -- FIX_NOTES 4.16: the feedback bonus used to be a correlated scalar
-      -- subquery RE-EXECUTED FOR EVERY ROW of the sorted set (against an
-      -- empty nn_feedback table). Same semantics now: one tiny pre-
-      -- aggregated join, computed once.
-      LEFT JOIN (
-        SELECT DISTINCT ON (feedback_target_id)
-               feedback_target_id AS fb_target,
-               CASE kind WHEN 'positive' THEN 300
-                         WHEN 'negative' THEN -500
-                         WHEN 'override' THEN 200
-                         WHEN 'observed' THEN 100
-                         ELSE 0 END AS fb_bonus
-        FROM nn_feedback
-        WHERE feedback_target_type = 'article' AND valid_until > NOW()
-        ORDER BY feedback_target_id, created_at DESC
-      ) fb ON fb.fb_target = combined.id
-        ORDER BY
-        ${q.q
-          ? sql`COALESCE(ts_rank_cd(to_tsvector('english', title), plainto_tsquery('english', ${q.q})), 0) * 10000 + (CASE WHEN source_kind = 'web_discovered' AND discovery_query ILIKE ${"%" + q.q + "%"} THEN 2000 ELSE 0 END) +`
-          : sql`0 +`}
-        (CASE WHEN is_top_story THEN 100 ELSE 0 END) +
-        LEAST((COALESCE(source_count, 1) * 5), 500) +
-        (CASE
-          WHEN auto_categorize_method IN ('nn_word_freq', 'ai_study') AND auto_categorize_confidence = 'high' THEN 2000
-          WHEN auto_categorize_method IN ('nn_word_freq', 'ai_study') AND auto_categorize_confidence = 'medium' THEN 1500
-          WHEN auto_categorize_method IN ('nn_word_freq', 'ai_study') AND auto_categorize_confidence = 'low' THEN 800
-          WHEN auto_categorize_method IN ('nn_word_freq', 'ai_study') THEN 1000
-          WHEN auto_categorize_confidence = 'high' THEN 300
-          ELSE 0
-         END) +
-         GREATEST(0, 100 - EXTRACT(EPOCH FROM (NOW() - COALESCE(created_at, NOW()))) / 3600) +
-         COALESCE(fb.fb_bonus, 0)
-         DESC NULLS LAST,
-        created_at DESC, id DESC
-    LIMIT ${limit + 1}
-  `;
-  });
+  // THE QUERY IS A FUNCTION, NOT A RESULT — because it may have to run
+  // TWICE. Pass 1 is strict: every word the reader typed must be present.
+  // Pass 2 runs ONLY if pass 1 found nothing, and ORs those same words
+  // together. That ordering is the whole point — a reader who typed
+  // three words gets an exact answer when one exists, and the "closest"
+  // answer only when the exact one is empty. Running the loose form
+  // first (or only) would quietly hand a working query a bag of partial
+  // matches it never asked for.
+  // `orMode` changes ONLY the leading ORDER BY term. Everything downstream
+  // of it — the same LIMIT, the same window, the same dedup — is untouched,
+  // so the broad pass is the strict pass with a different sort key.
+  const runQuery = async (pinsWhereSql: any, articlesWhereSql: any, orMode: boolean) => {
+    // RANKING THE BROAD PASS IS WHAT MAKES IT A "BEST" MATCH.
+    //
+    // Without this the OR results arrive in whatever order the rest of the
+    // sort key picks — freshness and editorial bonuses — so a story that
+    // says "tech" once outranks one about Jinja AND Uganda. The score below
+    // is simply HOW MANY of the reader's own words are in the headline,
+    // weighted so that it outranks every other signal in this expression
+    // combined (the rest sum to ~3,300).
+    //
+    // It counts `title` rather than title+summary on purpose: `title` is
+    // the one column BOTH legs of the UNION expose, so the pins leg and the
+    // articles leg are ranked by the same rule. A story matching only in
+    // its summary scores 0 and sorts last — it matched, but its headline
+    // does not say so, and the headline is what the reader will scan.
+    const broadRank = orMode && searchTextTerms.length > 1
+      ? sql`((${searchTextTerms
+          .map((t) => sql`(CASE WHEN ${termCondition(t, ["title"])} THEN 1 ELSE 0 END)`)
+          .reduce((acc: any, cond: any, i: number) => (i === 0 ? sql`${cond}` : sql`${acc} + ${cond}`), sql`0`)})) * 100000 +`
+      : sql`0 +`;
+    return await sql.begin(async (tx) => {
+      await tx`SELECT set_config('pg_trgm.word_similarity_threshold', ${String(WORD_SIMILARITY_THRESHOLD)}, true)`;
+      await tx`SELECT set_config('plan_cache_mode', 'force_custom_plan', true)`;
+      return tx<any[]>`
+      SELECT id, article_id, source_type, title, lat, lng, location_precision, confidence_score, status, category, published_at, created_at, updated_at, canonical_url, image_url, word_freq, source_count, event_id, is_top_story, auto_categorize_method, auto_categorize_confidence, source_kind, discovery_query
+      FROM (
+        SELECT p.id, NULL::bigint AS article_id, p.source_type, p.title,
+               ST_Y(p.location::geometry) AS lat, ST_X(p.location::geometry) AS lng,
+               p.location_precision, p.confidence_score, p.status, p.category,
+               p.published_at, p.created_at, p.updated_at,
+               ed.canonical_url AS canonical_url,
+               ed.image_url AS image_url,
+               NULL::jsonb AS word_freq,
+               1 AS source_count,
+               NULL::bigint AS event_id,
+               FALSE AS is_top_story,
+               NULL::text AS auto_categorize_method,
+               NULL::text AS auto_categorize_confidence,
+               NULL::text AS source_kind,
+               NULL::text AS discovery_query
+        FROM pins p
+        LEFT JOIN editorial_details ed ON ed.pin_id = p.id
+        WHERE ${pinsWhereSql}
+        UNION ALL
+         SELECT a.id, a.id AS article_id, 'rss' AS source_type, a.title,
+                a.lat, a.lng,
+                a.location_precision,
+                COALESCE(a.location_confidence, 1.0) AS confidence_score,
+                'published' AS status,
+                COALESCE(a.event_type, 'other') AS category,
+                COALESCE(a.published_at, a.fetched_at) AS published_at,
+                a.fetched_at AS created_at,
+                 a.fetched_at AS updated_at,
+                 a.url AS canonical_url,
+                 a.image_url,
+                 a.word_freq,
+                 COALESCE(ev.source_count, 1) AS source_count,
+                  ev.event_id,
+                  (COALESCE(ev.source_count, 1) >= 20) AS is_top_story,
+                  a.auto_categorize_method,
+                  a.auto_categorize_confidence,
+                  a.source_kind,
+                  a.discovery_query
+            FROM (
+               SELECT a.id, a.title, a.status, a.event_type, a.published_at, a.fetched_at, a.url, a.image_url, a.word_freq, a.location_confidence, a.auto_categorize_method, a.auto_categorize_confidence, a.source_kind, a.discovery_query,
+                     a.extracted_lat, a.extracted_lng,
+                     COALESCE(NULLIF(a.extracted_lat, 0), l.lat) AS lat,
+                     COALESCE(NULLIF(a.extracted_lng, 0), l.lng) AS lng,
+                    CASE WHEN a.extracted_lat IS NOT NULL AND a.extracted_lat != 0 THEN 'article' ELSE l.precision END AS location_precision,
+                   nes.event_id AS article_event_id,
+                    ROW_NUMBER() OVER (
+                      PARTITION BY (
+                        CASE 
+                          WHEN a.source_kind = 'web_discovered' THEN a.id
+                          ELSE COALESCE(nes.event_id, a.location_id)
+                        END
+                      )
+                      ORDER BY a.fetched_at DESC
+                    ) AS event_rank
+             FROM news_articles a
+             LEFT JOIN news_locations l ON l.id = a.location_id
+            LEFT JOIN news_event_sources nes ON nes.article_id = a.id
+            WHERE ${articlesWhereSql}
+          ) a
+         LEFT JOIN LATERAL (
+           SELECT nes.event_id, ne.source_count
+           FROM news_event_sources nes
+           JOIN news_events ne ON ne.id = nes.event_id
+           WHERE nes.article_id = a.id
+           ORDER BY ne.source_count DESC
+           LIMIT 1
+         ) ev ON TRUE
+          WHERE a.event_rank = 1
+        ) combined
+        -- FIX_NOTES 4.16: the feedback bonus used to be a correlated scalar
+        -- subquery RE-EXECUTED FOR EVERY ROW of the sorted set (against an
+        -- empty nn_feedback table). Same semantics now: one tiny pre-
+        -- aggregated join, computed once.
+        LEFT JOIN (
+          SELECT DISTINCT ON (feedback_target_id)
+                 feedback_target_id AS fb_target,
+                 CASE kind WHEN 'positive' THEN 300
+                           WHEN 'negative' THEN -500
+                           WHEN 'override' THEN 200
+                           WHEN 'observed' THEN 100
+                           ELSE 0 END AS fb_bonus
+          FROM nn_feedback
+          WHERE feedback_target_type = 'article' AND valid_until > NOW()
+          ORDER BY feedback_target_id, created_at DESC
+        ) fb ON fb.fb_target = combined.id
+            ORDER BY
+            ${broadRank}
+            ${q.q && !orMode
+            ? sql`COALESCE(ts_rank_cd(to_tsvector('english', title), plainto_tsquery('english', ${q.q})), 0) * 10000 + (CASE WHEN source_kind = 'web_discovered' AND discovery_query ILIKE ${"%" + q.q + "%"} THEN 2000 ELSE 0 END) +`
+            : (orMode
+                // THE OR PASS DROPS ts_rank_cd, AND IT IS DEAD WEIGHT BY
+                // CONSTRUCTION — not merely unfashionable.
+                //
+                // plainto_tsquery ANDs: it scores a title only when EVERY
+                // word of the query is lexed in it. The broad pass runs
+                // ONLY because the strict pass — which requires exactly
+                // that, phrase OR all-terms-present — came back empty. So
+                // no row reaching this sort can score above ~0, and the
+                // expression still costs a to_tsvector() PER CANDIDATE
+                // ROW. MEASURED 2026-11-28 on the 160k-row match set for
+                // "quantum breakthrough lab result": 4,230 ms → 3,215 ms
+                // for the pass (−24 %), with the term-count rank below
+                // carrying the ordering instead.
+                //
+                // The web_discovered leg STAYS: it is an ILIKE on a
+                // different column, so it can genuinely match here.
+              ? sql`(CASE WHEN source_kind = 'web_discovered' AND discovery_query ILIKE ${"%" + q.q + "%"} THEN 2000 ELSE 0 END) +`
+                : sql`0 +`)}
+          (CASE WHEN is_top_story THEN 100 ELSE 0 END) +
+          LEAST((COALESCE(source_count, 1) * 5), 500) +
+          (CASE
+            WHEN auto_categorize_method IN ('nn_word_freq', 'ai_study') AND auto_categorize_confidence = 'high' THEN 2000
+            WHEN auto_categorize_method IN ('nn_word_freq', 'ai_study') AND auto_categorize_confidence = 'medium' THEN 1500
+            WHEN auto_categorize_method IN ('nn_word_freq', 'ai_study') AND auto_categorize_confidence = 'low' THEN 800
+            WHEN auto_categorize_method IN ('nn_word_freq', 'ai_study') THEN 1000
+            WHEN auto_categorize_confidence = 'high' THEN 300
+            ELSE 0
+           END) +
+           GREATEST(0, 100 - EXTRACT(EPOCH FROM (NOW() - COALESCE(created_at, NOW()))) / 3600) +
+           COALESCE(fb.fb_bonus, 0)
+           DESC NULLS LAST,
+          created_at DESC, id DESC
+      LIMIT ${limit + 1}
+    `;
+    });
+  };
+
+  // ── PASS 1 (strict) → PASS 2 (any word) ────────────────────────────
+  //
+  // Pass 2 is gated on THREE things, each of them load-bearing:
+  //
+  //   * `orPinsText`/`orArticlesText` exist — they are only built for a
+  //     multi-word query. A single word's strict leg already is the OR
+  //     of its own terms, so "falling back" to it would re-run the same
+  //     query and burn a round trip to reach the same answer.
+  //   * pass 1 returned NOTHING. The moment a strict answer exists it is
+  //     the answer; the reader did not ask us to guess.
+  //   * `!q.before` — a paginated continuation must not switch meaning
+  //     under the cursor. Page 2 answering "any word" while page 1
+  //     answered "all words" would splice two different searches into
+  //     one list.
+  //
+  // The WHERE lists are MUTATED, not rebuilt: the swap is one element of
+  // each array (the text condition), recorded by index when it was
+  // pushed. Everything else — bbox, window, tag, cursor, confidence — is
+  // deliberately identical between the two passes, so pass 2 is a looser
+  // form of the SAME question rather than a different question.
+  let rows = await runQuery(reduceWhere(pinsWhere), reduceWhere(articlesWhere), false);
+  if (
+    isTextSearch &&
+    rows.length === 0 &&
+    !q.before &&
+    orPinsText &&
+    orArticlesText &&
+    pinsTextIdx >= 0 &&
+    articlesTextIdx >= 0
+  ) {
+    pinsWhere[pinsTextIdx] = orPinsText;
+    articlesWhere[articlesTextIdx] = orArticlesText;
+    matchMode = "any";
+    rows = await runQuery(reduceWhere(pinsWhere), reduceWhere(articlesWhere), true);
+  }
 
   const hasMore = rows.length > limit;
   const trimmed = hasMore ? rows.slice(0, limit) : rows;
@@ -691,6 +855,14 @@ pinsRoute.get("/pins", zValidator("query", ListPinsQuerySchema), async (c) => {
     })),
     next_cursor: nextCursor,
     has_more: hasMore,
+    // HOW THE SEARCH MATCHED, so the status line can say so out loud.
+    // "all" = every word the reader typed was required (the strict pass).
+    // "any" = the strict pass found NOTHING and these are the words OR'd
+    // together — a partial match, and the reader must be TOLD it is one.
+    // Reporting a bare count is what made "74 stories" over an empty map
+    // look like a result rather than a place's standing total.
+    match_mode: matchMode,
+    terms: searchTextTerms,
   };
 
   // The cache is byte-budgeted (api/src/cache.ts), so it needs to know

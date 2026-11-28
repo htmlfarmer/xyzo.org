@@ -338,6 +338,66 @@ describe("isobars — the dateline", () => {
     expect(maxStep, "the line is torn across the map").toBeLessThanOrEqual(180);
   });
 
+  test("a line that wraps the globe is NOT pushed a full turn off the map", () => {
+    // THE OWNER'S REPORT (2026-11-21): *"some of the lines just stop or
+    // dont show up at all in this area"* — on `#1.7246,-28.8062,6/…/iso=0.1`.
+    //
+    // MEASURED on that link before the fix, 144 lines returned:
+    //
+    //     global lines (raw span > 300°):  38 dropped,  0 drawn
+    //     local lines:                     35 dropped, 71 drawn
+    //
+    // — a perfect predictor. Those 38 are the LONG contours that cross
+    // the whole view, so losing every one is exactly *"lines just
+    // stop"*: what is left are short local loops with gaps between them.
+    //
+    // CAUSE: wrapLine() anchors the START to the centre, then chains
+    // every later vertex along with it. A contour whose raw span is
+    // [-180, +180] and whose first point sits at +180 gets that start
+    // moved to -180, and the chaining then walks the WHOLE line to
+    // **[-540, -180]** — one full turn west of where it belongs, outside
+    // the viewport. Leaflet's `_clipPoints()` empties `_parts` for a
+    // line outside the renderer's bounds, so it is never drawn at all.
+    const layer = loadIsobars();
+
+    // A globe-wrapping contour whose first vertex is at +180 — the case
+    // that shipped broken.
+    const globe = [];
+    for (let lng = 180; lng >= -180; lng -= 10) globe.push([0, lng]);
+    const pts = globe.map((p) => p.slice());
+    const centre = -28.81;                 // the owner's own view
+    layer._wrapLine(pts, centre);
+
+    const lngs = pts.map((p) => p[1]);
+    const lo = Math.min(...lngs), hi = Math.max(...lngs);
+
+    // THE WHOLE POINT: the line must still COVER the centre, not sit a
+    // turn away. Before the fix it landed at [-540, -180] — entirely
+    // west of the viewport at -44.6 … -13.
+    expect(lo, `line starts at ${lo}`).toBeGreaterThanOrEqual(-180.001);
+    expect(hi, `line ends at ${hi}`).toBeLessThanOrEqual(180.001);
+    expect(lo).toBeLessThanOrEqual(centre);
+    expect(hi).toBeGreaterThanOrEqual(centre);
+
+    // …and it must still be ONE piece: a step over 180 means Leaflet
+    // draws a chord straight across the map.
+    let maxStep = 0;
+    for (let i = 1; i < lngs.length; i++) {
+      maxStep = Math.max(maxStep, Math.abs(lngs[i] - lngs[i - 1]));
+    }
+    expect(maxStep, "the line is torn across the map").toBeLessThanOrEqual(180);
+  });
+
+  test("a short line already near the centre is left exactly alone", () => {
+    // The re-anchor must be a no-op for the ordinary case, or every
+    // line on the map would move by a turn.
+    const layer = loadIsobars();
+    const pts = [[-8.5, -52.75], [-8.4, -45.0], [-8.3, -37.11]];
+    const before = pts.map((p) => p.slice());
+    layer._wrapLine(pts, -28.81);
+    expect(pts).toEqual(before);
+  });
+
   test("the two copies of this algorithm agree — parity with the faults", () => {
     // isobar-layer.js and fault-layer.js each carry a wrapLine(), for
     // the same reason each carries its own copy of the contouring

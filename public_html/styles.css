@@ -8202,14 +8202,16 @@ button.explore-city-tag:active {
    row on the site; the rows themselves need the same flex treatment
    that .soil-prop-switch has, or the chips run together. */
 .basin-level-row,
-.basin-scheme-row {
+.basin-scheme-row,
+.basin-weight-row {
   display: flex;
   flex-wrap: wrap;
   gap: 3px;
   margin-bottom: 6px;
   align-items: center;
 }
-.basin-level-row .soil-prop-btn {
+.basin-level-row .soil-prop-btn,
+.basin-weight-row .soil-prop-btn {
   font-size: 11px;
   padding: 2px 6px;
 }

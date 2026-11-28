@@ -413,7 +413,7 @@ function showQuickFlagDialog(prefill) {
     window.XyzoFlagQuality.showQuickFlagDialog(prefill);
     return;
   }
-  loadChunk('flag-quality.js?v=202611211100').then(() => {
+  loadChunk('flag-quality.js?v=202611281044').then(() => {
     if (window.XyzoFlagQuality && window.XyzoFlagQuality.showQuickFlagDialog) {
       window.XyzoFlagQuality.showQuickFlagDialog(prefill);
     }
@@ -425,7 +425,7 @@ function showReportDialog(pin) {
     window.XyzoFlagQuality.showReportDialog(pin);
     return;
   }
-  loadChunk('flag-quality.js?v=202611211100').then(() => {
+  loadChunk('flag-quality.js?v=202611281044').then(() => {
     if (window.XyzoFlagQuality && window.XyzoFlagQuality.showReportDialog) {
       window.XyzoFlagQuality.showReportDialog(pin);
     }
@@ -437,7 +437,7 @@ function openPinAiChat(pin) {
     window.XyzoAiStoryChat.open(pin);
     return;
   }
-  loadChunk('ai-story-chat.js?v=202611211100').then(() => {
+  loadChunk('ai-story-chat.js?v=202611281044').then(() => {
     if (window.XyzoAiStoryChat && window.XyzoAiStoryChat.open) {
       window.XyzoAiStoryChat.open(pin);
     }
@@ -3180,13 +3180,34 @@ function getMapHash() {
   // that opens at "Major basins" — the same overlay, a different set of
   // basins. That is the whole complaint: the level was in the map and
   // not in the link.
+  // …and the COLOUR SCHEME and the LINE WEIGHT ride on the same
+  // segment, as `basins=<level>:<scheme>:<weight>` — the same shape
+  // `iso=<step>:<colour>` already has. Both change the PICTURE, and
+  // neither was in the link (owner, 2026-11-28: *"is that also in the
+  // URL … makes sure all these setting like this are available in the
+  // URL"*): a sender on black 5 px handed a receiver on blue 1 px a
+  // link that opened blue and hairline — the same basins, a different
+  // map. Written ALWAYS when the layer is on, defaults and all, for
+  // the same reason the level, the isobar step and the wind style are:
+  // omitting it leaves the READER's stored choice to decide.
+  //
+  // All THREE are optional on the way IN, so a link written before
+  // this change (`basins=internal`) still parses — the missing
+  // fields simply fall back to the reader's own stored scheme and
+  // weight rather than being forced to a default.
   let basins = "";
   try {
     const BL = window.BasinLayer;
     const basinsOn = BL && typeof BL.isEnabled === "function" && BL.isEnabled();
     if (basinsOn && BL && typeof BL.getLevel === "function") {
       const lvl = BL.getLevel();
-      if (lvl) basins = `/basins=${encodeURIComponent(lvl)}`;
+      if (lvl) {
+        const sch = (typeof BL.getColorScheme === "function") ? BL.getColorScheme() : null;
+        const wt = (typeof BL.getWeight === "function") ? BL.getWeight() : null;
+        basins = `/basins=${encodeURIComponent(lvl)}` +
+          (sch ? `:${encodeURIComponent(sch)}` : "") +
+          (wt != null ? `:${wt}` : "");
+      }
     }
   } catch (_) {}
   // Include search query in hash when search is active so links are shareable
@@ -3319,8 +3340,27 @@ function parseMapHash(hash) {
     // the pattern allows a hyphen. The layer validates the id against
     // meta.json's own published list, so a hand-edited link cannot ask
     // for a level that does not exist.
-    const basinsMatch = p.match(/^basins=([a-z-]+)/);
-    if (basinsMatch) res.basinLevel = basinsMatch[1];
+    // THREE fields now, and the regex has to be EXTENDED rather than
+    // replaced: `basins=internal` (a link written before this change)
+    // must keep parsing, while `basins=internal:black:5` carries the
+    // scheme and the weight too. Everything after the level is
+    // OPTIONAL — a missing field falls back to the reader's own stored
+    // choice instead of being forced to a default, because a link that
+    // predates the field has nothing to say about it.
+    //
+    // The weight is range-checked against the layer's own choice set
+    // (BasinLayer.setWeight does the same), so a hand-edited
+    // `basins=major:blue:999` cannot paint an outline the renderer
+    // does not offer.
+    const basinsMatch = p.match(/^basins=([a-z-]+)(?::([a-z]+))?(?::(\d+))?/);
+    if (basinsMatch) {
+      res.basinLevel = basinsMatch[1];
+      if (basinsMatch[2]) res.basinScheme = basinsMatch[2];
+      if (basinsMatch[3]) {
+        const w = Number(basinsMatch[3]);
+        if (Number.isFinite(w)) res.basinWeight = w;
+      }
+    }
   }
 
   return Object.keys(res).length > 0 ? res : null;
@@ -3519,6 +3559,28 @@ function applyLayersFromParsedHash(parsed) {
       typeof window.BasinLayer.setLevel === "function") {
     try {
       window.BasinLayer.setLevel(parsed.basinLevel, { persist: false });
+    } catch (_) {}
+  }
+  // The basin COLOUR SCHEME and LINE WEIGHT, on the same segment
+  // (basins=<level>:<scheme>:<weight>). Applied WITH the level, and
+  // before the overlay is enabled, so the ONE repaint the layer does
+  // when it lands already carries them — applied after, the reader
+  // would see the default scheme first and watch it switch.
+  //
+  // persist: false — a link is a VIEW, not a settings change, so the
+  // reader's own stored scheme and weight are left alone.
+  //
+  // A field the link does NOT carry is not applied at all: a link
+  // written before this change has nothing to say about the scheme,
+  // and forcing a default would overwrite the reader's own choice.
+  if (window.BasinLayer) {
+    try {
+      if (parsed.basinScheme && typeof window.BasinLayer.setColorScheme === "function") {
+        window.BasinLayer.setColorScheme(parsed.basinScheme, { persist: false });
+      }
+      if (parsed.basinWeight != null && typeof window.BasinLayer.setWeight === "function") {
+        window.BasinLayer.setWeight(parsed.basinWeight, { persist: false });
+      }
     } catch (_) {}
   }
 
@@ -3728,6 +3790,15 @@ function captureStyle() {
     basinLevel: (window.BasinLayer &&
       typeof window.BasinLayer.getLevel === "function")
       ? window.BasinLayer.getLevel() : null,
+    // …and the scheme and the weight, for the same reason: a saved
+    // style is the EXACT picture, and black-5px against blue-1px are
+    // two different maps of the same basins.
+    basinScheme: (window.BasinLayer &&
+      typeof window.BasinLayer.getColorScheme === "function")
+      ? window.BasinLayer.getColorScheme() : null,
+    basinWeight: (window.BasinLayer &&
+      typeof window.BasinLayer.getWeight === "function")
+      ? window.BasinLayer.getWeight() : null,
   };
 }
 
@@ -3775,6 +3846,8 @@ function applySavedStyle(style) {
     wind: style.wind || undefined,
     riversLevel: style.riversLevel || undefined,
     basinLevel: style.basinLevel || undefined,
+    basinScheme: style.basinScheme || undefined,
+    basinWeight: style.basinWeight != null ? style.basinWeight : undefined,
   });
 }
 
@@ -3802,6 +3875,8 @@ function captureMapState() {
     wind: s.wind,
     riversLevel: s.riversLevel,
     basinLevel: s.basinLevel,
+    basinScheme: s.basinScheme,
+    basinWeight: s.basinWeight,
   };
 }
 
@@ -3832,6 +3907,8 @@ function applyMapState(state, opts) {
       wind: state.wind || undefined,
       riversLevel: state.riversLevel || undefined,
       basinLevel: state.basinLevel || undefined,
+      basinScheme: state.basinScheme || undefined,
+      basinWeight: state.basinWeight != null ? state.basinWeight : undefined,
     });
   } catch (_) { return false; }
   if (state.density && typeof PIN_DENSITY_MAP !== "undefined" && PIN_DENSITY_MAP[state.density]) {
@@ -4313,6 +4390,22 @@ window.addEventListener('hashchange', () => {
         window.BasinLayer.isEnabled()) {
       try {
         window.BasinLayer.setLevel(hashView.basinLevel, { persist: false });
+      } catch (_) {}
+    }
+    // The basin SCHEME and WEIGHT travel on the same segment and are
+    // applied here too — a pasted link is a SAME-DOCUMENT navigation,
+    // so this handler is the only thing that can apply them (the same
+    // reason the level is above). Unlike the level they cost no
+    // download, so they are applied whether or not the layer is drawn:
+    // the choice takes effect the moment the reader switches it on.
+    if (window.BasinLayer) {
+      try {
+        if (hashView.basinScheme && typeof window.BasinLayer.setColorScheme === "function") {
+          window.BasinLayer.setColorScheme(hashView.basinScheme, { persist: false });
+        }
+        if (hashView.basinWeight != null && typeof window.BasinLayer.setWeight === "function") {
+          window.BasinLayer.setWeight(hashView.basinWeight, { persist: false });
+        }
       } catch (_) {}
     }
   }
@@ -16102,6 +16195,42 @@ function preindexAgeNote(payload) {
   return hhmm ? ` · as of ${hhmm}` : "";
 }
 
+// HOW THE SEARCH MATCHED, in the reader's own words.
+//
+// A strict search requires EVERY word the reader typed. When not one story
+// has them all the API falls back to matching ANY of them and says so in
+// the payload (`match_mode: "any"`), and the reader has to be told — a bare
+// count there reads like the strict search succeeded, which is exactly the
+// lie behind "74 stories" over an empty map (reported 2026-11-27).
+//
+// Absent (an older cached or pre-indexed payload) or "all" means the strict
+// pass answered, and the count already means what it says: say nothing.
+// Silence is the honest output for a search that was never relaxed.
+function searchModeNote(payload) {
+  if (!payload || payload.match_mode !== "any") return "";
+  if (!Array.isArray(payload.terms) || payload.terms.length === 0) return "";
+  const words = payload.terms.map((t) => escapeHtml(String(t))).join(", ");
+  return `<span style="color:#fbbf24;" title="No single story contains every word you typed. These are the closest matches, best first.">matching any of: ${words} — none have all of them</span>`;
+}
+
+// THE PLACE COUNT IS THE PLACE'S OWN, NEVER THE SEARCH'S.
+//
+// /api/locations/search counts every article tagged to that location in the
+// last 90 days and never looks at the query. Rendered as
+// "Jinja, UG · 74 stories" right after the match count, it read as 74
+// RESULTS for "tech jinja uganda" while the map held nothing (reported
+// 2026-11-27). Phrased as a fact ABOUT the place it is still useful and no
+// longer pretends to be an answer.
+function placeCountText(loc) {
+  const raw = loc.events_count ?? loc.event_count;
+  // MISSING IS NOT ZERO. A gazetteer-only row carries no count at all, and
+  // "has 0 stories" would be a claim we never checked — the one shape of
+  // this line that is wrong even though every digit in it is honest.
+  if (raw == null) return "";
+  const n = Number(raw) || 0;
+  return `${loc.place_name} has ${n} ${n === 1 ? "story" : "stories"}`;
+}
+
 // Light debounced text-search: hits the cheap pins + geocode endpoints on
 // every keystroke, but only the heavy worker-spawning /api/events/search on
 // Enter or button click (it can take ~30–90 s).
@@ -16228,12 +16357,21 @@ async function runTextSearch(opts = {}) {
 
   const parts = [];
   if (pinCount) parts.push(`${pinCount} match${pinCount === 1 ? "" : "es"}`);
+  // …and say HOW they matched when the API had to relax. See
+  // searchModeNote() — this is the line that used to let a bare count imply
+  // every word was present.
+  // Only when there ARE results: with none, the "No matches for …" line is
+  // the whole message and a note about HOW they matched explains nothing.
+  const modeNoteText = pinCount ? searchModeNote(pins) : "";
+  if (modeNoteText) parts.push(modeNoteText);
   // A rejected anchor is a POINT OF INTEREST — a building, a stadium. The
   // reader searched a topic; naming the building in the status line
   // would be naming the thing we just refused to zoom to.
   if (bestLoc && !framing.rejectedAnchor) {
-    const n = bestLoc.events_count ?? bestLoc.event_count ?? 0;
-    parts.push(`${bestLoc.place_name} · ${n} ${n === 1 ? "story" : "stories"}`);
+    // Guarded: placeCountText() returns "" when the row carries no count,
+    // and an empty element would join into a dangling " · ".
+    const placeText = placeCountText(bestLoc);
+    if (placeText) parts.push(placeText);
   } else if (geo && !framing.rejectedAnchor) {
     parts.push(geo.display_name);
   }
@@ -16285,8 +16423,14 @@ function _fireSearchFailure({ pinCount = 0, eventCount = 0, discoveryCount = 0, 
   post('/api/search/gap', gapPayload);
 }
 
+// The last framing decision, so a RE-RUN of the same search (the status
+// line's time buttons) can keep the map where the reader put it instead of
+// flying away. Search-mode results are global — not bbox-limited — so the
+// view never changes WHAT is fetched; only where the reader is looking.
+let _lastSearchFraming = { framed: "none", rejectedAnchor: false };
+
 async function runSearch(opts = {}) {
-  const { zoom = "auto" } = opts;
+  const { zoom = "auto", noFrame = false } = opts;
   const q = searchInput.value.trim();
   _searchJourney.query = q;
   _searchJourney.startTime = Date.now();
@@ -16557,7 +16701,7 @@ async function runSearch(opts = {}) {
   // waits for the events below.
   const pinPoints = storyPoints(pins.pins);
   let framing = null;
-  if (pinPoints.length) {
+  if (pinPoints.length && !noFrame) {
     framing = frameSearchRegion({ q, geo, bestLoc, points: pinPoints, zoom, isBiggerPlace });
   }
 
@@ -16565,11 +16709,12 @@ async function runSearch(opts = {}) {
   if (ctrl.signal.aborted || !searchActive || _searchAbortCtrl !== ctrl) return;
 
   const events = (!searchResp.error && Array.isArray(searchResp.events)) ? searchResp.events : [];
-  const eventCount = await renderEvents(events);
+  // `let`, not `const`: the location's events below are merged into this
+  // same render, so the number the status line quotes is the number of
+  // event markers the reader can actually see.
+  let eventCount = await renderEvents(events);
 
   if (ctrl.signal.aborted || !searchActive || _searchAbortCtrl !== ctrl) return;
-
-  let locEventCount = 0;
 
   // The events of a REJECTED place are not fetched at all. A rejected
   // place is a point of interest or an uncorroborated name-match, and
@@ -16577,13 +16722,30 @@ async function runSearch(opts = {}) {
   // a round trip and put unrelated markers on the map.
   if (bestLoc && !framing?.rejectedAnchor && ((bestLoc.events_count ?? bestLoc.event_count ?? 0) > 0)) {
     try {
-      // Fetch events mentioning this location name
-      const locEvRes = await fetch(`/api/events?q=${encodeURIComponent(bestLoc.place_name)}&limit=50`, { signal: ctrl.signal });
+      // A PLACE NAME CARRIES ITS COUNTRY CODE, and no headline contains
+      // it: the location row is "Jinja, UG", so the endpoint was asked for
+      // the literal string "Jinja, UG" and always answered EMPTY (measured
+      // 2026-11-27 — "Jinja" returns 3 events, "Jinja, UG" returns 0).
+      // Ask for the bare place.
+      const placeQuery = String(bestLoc.place_name || "").split(",")[0].trim();
+      const locEvRes = await fetch(`/api/events?q=${encodeURIComponent(placeQuery)}&limit=50`, { signal: ctrl.signal });
       if (locEvRes.ok && !ctrl.signal.aborted && searchActive) {
         const text = await locEvRes.text();
         const locEvData = text ? JSON.parse(text) : {};
         const locEvents = locEvData.events || [];
-        locEventCount = await renderEvents(locEvents);
+        if (locEvents.length) {
+          // renderEvents() IS DIFF-AND-REPLACE: anything not in the array
+          // it is handed is REMOVED from the map. Calling it a second time
+          // with only the location's events therefore DELETED the search's
+          // events — measured 2026-11-27: 30 markers painted at t+1.3s, 0 at
+          // t+4.1s, while the status line went on saying "30 new events".
+          // Hand it the UNION and count what is actually on the map.
+          const seen = new Set(events.map((e) => e.id));
+          const extra = locEvents.filter((e) => !seen.has(e.id));
+          if (extra.length) {
+            eventCount = await renderEvents([...events, ...extra]);
+          }
+        }
       }
     } catch (_) {}
   }
@@ -16592,12 +16754,22 @@ async function runSearch(opts = {}) {
 
   // No pins meant there was no region to frame a second ago; the events
   // may know one.
+  //
+  // A `noFrame` re-run reuses the PREVIOUS decision instead of making a new
+  // one: the query is identical, so the answer is identical, and flying the
+  // map on a time-window click would take the reader off the spot they had
+  // chosen. `rejectedAnchor` is the half that matters — it decides whether
+  // the place may be NAMED in the status line, and it must not change just
+  // because the window did.
   if (!framing) {
-    framing = frameSearchRegion({
-      q, geo, bestLoc, points: storyPoints(pins.pins, events), zoom,
-      isBiggerPlace,
-    });
+    framing = noFrame
+      ? { framed: "kept", rejectedAnchor: _lastSearchFraming.rejectedAnchor }
+      : frameSearchRegion({
+          q, geo, bestLoc, points: storyPoints(pins.pins, events), zoom,
+          isBiggerPlace,
+        });
   }
+  _lastSearchFraming = framing;
 
   // Note: we do NOT call fetchPinsForViewport() here — pins were already
   // fetched via /api/pins?q= above and rendered by renderPins().  Calling
@@ -16637,24 +16809,40 @@ async function runSearch(opts = {}) {
   // reader searched a topic, so naming the building in the status line
   // would be naming the very thing we just refused to zoom to.
   const showPlace = !framing.rejectedAnchor;
-  // A rejected place has no stories to offer, so it offers no "Show All"
-  // button either — the count came from the place we just refused.
-  const totalLocEvents = showPlace
-    ? (bestLoc ? (bestLoc.events_count ?? bestLoc.event_count ?? 0) : 0) + locEventCount
+  // THE PLACE COUNT IS THE PLACE'S, NOT THIS SEARCH'S. It never was a
+  // result set: /api/locations/search counts every article tagged to the
+  // location over 90 days and does not read the query. Printed as
+  // "Jinja, UG · 74 stories" beside the match count it read as 74 RESULTS
+  // while the map held nothing (reported 2026-11-27). See placeCountText().
+  const placeStories = (showPlace && bestLoc)
+    ? (bestLoc.events_count ?? bestLoc.event_count ?? 0)
     : 0;
-  const locPart = (bestLoc && showPlace)
-    ? `${bestLoc.place_name} · ${totalLocEvents} ${totalLocEvents === 1 ? "story" : "stories"}`
-    : "";
+  const locPart = (bestLoc && showPlace) ? placeCountText(bestLoc) : "";
+  // (placeCountText() yields "" for a row with no count — the `locPart ?`
+  // tests below then skip it rather than printing a bare separator.)
 
-  // Quick action button if more location stories exist than current time window matches
+  // HOW THEY MATCHED — the second half of the same honesty. When the API
+  // had to relax from AND to OR the reader is told, so "128 matches" is
+  // never mistaken for 128 stories carrying every word they typed.
+  const modeNote = pinCount ? searchModeNote(pins) : "";
+
+  // Quick action button if more location stories exist than current time window matches.
+  //
+  // RELABELLED, AND ITS PROMISE NOW MATCHES ITS ACTION. It reads "Show All
+  // 74" but only ever did one thing — widened the TIME WINDOW for the text
+  // query — which cannot deliver 74 of anything, because the 74 is the
+  // place's standing total and the button refetches the QUERY. Clicking it
+  // and being told "No pins in view for all." was that gap in public
+  // (reported 2026-11-27). The label now says what the click does; the
+  // place total is stated separately as a fact about the place.
   let timeActionBtn = "";
-  if (totalLocEvents > pinCount && timeFilter !== "all") {
+  if (placeStories > pinCount && timeFilter !== "all") {
     if (timeFilter === "24h") {
-      timeActionBtn = ` <button class="search-status-action-btn" onclick="setTimeFilter('7d')" title="Show stories from past 7 days">Show 7 Days</button> <button class="search-status-action-btn" onclick="setTimeFilter('all')" title="Show all indexed stories">Show All ${totalLocEvents}</button>`;
+      timeActionBtn = ` <button class="search-status-action-btn" onclick="searchWithTime('7d')" title="Search the past 7 days instead">Search 7 Days</button> <button class="search-status-action-btn" onclick="searchWithTime('all')" title="Search the whole archive, not just the current window">Search All Time</button>`;
     } else if (timeFilter === "7d") {
-      timeActionBtn = ` <button class="search-status-action-btn" onclick="setTimeFilter('30d')" title="Show stories from past 30 days">Show 30 Days</button> <button class="search-status-action-btn" onclick="setTimeFilter('all')" title="Show all indexed stories">Show All ${totalLocEvents}</button>`;
+      timeActionBtn = ` <button class="search-status-action-btn" onclick="searchWithTime('30d')" title="Search the past 30 days instead">Search 30 Days</button> <button class="search-status-action-btn" onclick="searchWithTime('all')" title="Search the whole archive, not just the current window">Search All Time</button>`;
     } else {
-      timeActionBtn = ` <button class="search-status-action-btn" onclick="setTimeFilter('all')" title="Show all indexed stories">Show All ${totalLocEvents}</button>`;
+      timeActionBtn = ` <button class="search-status-action-btn" onclick="searchWithTime('all')" title="Search the whole archive, not just the current window">Search All Time</button>`;
     }
   }
 
@@ -16663,9 +16851,9 @@ async function runSearch(opts = {}) {
   // A PRE-INDEXED ANSWER SAYS HOW OLD IT IS.
   const preindexNote = preindexAgeNote(pins);
   if (searchResp.error === "rate_limited") {
-    showStatus(`${pinCount} match${pinCount === 1 ? "" : "es"}${locPart ? ` · ${locPart}` : ""}${timeActionBtn} · event search rate-limited${freshNote}${preindexNote}`);
+    showStatus(`${pinCount} match${pinCount === 1 ? "" : "es"}${modeNote ? ` · ${modeNote}` : ""}${locPart ? ` · ${locPart}` : ""}${timeActionBtn} · event search rate-limited${freshNote}${preindexNote}`);
   } else if (searchResp.error) {
-    showStatus(`${pinCount} match${pinCount === 1 ? "" : "es"}${eventCount ? ` · ${eventCount} new event${eventCount === 1 ? "" : "s"}` : ""}${locPart ? ` · ${locPart}` : ""}${timeActionBtn}${freshNote}${preindexNote}`);
+    showStatus(`${pinCount} match${pinCount === 1 ? "" : "es"}${modeNote ? ` · ${modeNote}` : ""}${eventCount ? ` · ${eventCount} new event${eventCount === 1 ? "" : "s"}` : ""}${locPart ? ` · ${locPart}` : ""}${timeActionBtn}${freshNote}${preindexNote}`);
   } else if (pinCount === 0 && eventCount === 0 && !bestLoc) {
     const discoveryHint = searchResp.discovery === "searching"
       ? ' · <span style="color:#5eead4;">🔍 Searching the web for more sources…</span>'
@@ -16675,6 +16863,7 @@ async function runSearch(opts = {}) {
   } else {
     const parts = [];
     if (pinCount) parts.push(`${pinCount} match${pinCount === 1 ? "" : "es"}`);
+    if (modeNote) parts.push(modeNote);
     if (eventCount) parts.push(`${eventCount} new event${eventCount === 1 ? "" : "s"}`);
     if (locPart) parts.push(locPart);
     else if (geo && showPlace) parts.push(geo.display_name);
@@ -16695,7 +16884,7 @@ async function runSearch(opts = {}) {
 
   // Track search for analytics
   if (typeof XyzoAnalytics !== 'undefined') {
-    XyzoAnalytics.trackSearch(q, pinCount + eventCount + locEventCount);
+    XyzoAnalytics.trackSearch(q, pinCount + eventCount);
   }
   _fireSearchFailure({ pinCount, eventCount });
 }
@@ -18058,16 +18247,25 @@ function checkEmptyPinState(renderedCount) {
   } else if ((timeFilter === "24h" || timeFilter === "7d") && counts["30d"] > 0) {
     suggestTime = "30d";
     suggestLabel = `Past Month (${counts["30d"]} pins)`;
-  } else if (counts["365d"] > 0 && timeFilter !== "365d") {
+  } else if (counts["365d"] > 0 && timeFilter !== "365d" && timeFilter !== "all") {
+    // NEVER SUGGEST NARROWING. On "all time" nothing is wider, so the old
+    // `!== "365d"` guard offered "Switch to Past Year" to a reader already
+    // past every year — advice that can only remove results (reported
+    // 2026-11-27: the banner read "No pins in view for all. Switch to Past
+    // Year (4539945 pins)" while sitting on the widest window).
     suggestTime = "365d";
     suggestLabel = `Past Year (${counts["365d"]} pins)`;
   }
 
+  // "all" IS A FILTER, and it was missing — so the banner fell through to
+  // the raw token and read "No pins in view for all." (reported 2026-11-27).
   const tfName = {
     "24h": "24 hours",
+    "3d": "3 days",
     "7d": "Past Week",
     "30d": "Past Month",
     "365d": "Past Year",
+    "all": "all time",
     "custom": `All ${customDays} days`
   }[timeFilter] || timeFilter;
 
@@ -18158,7 +18356,7 @@ async function discoverCityForViewport() {
 }
 
 // ── Time range filter ────────────────────────────────────────────────
-function setTimeFilter(filter, { persist = true } = {}) {
+function setTimeFilter(filter, { persist = true, skipFetch = false } = {}) {
   let alreadySet = false;
   try { if (timeFilter === filter) alreadySet = true; } catch (_) { /* TDZ: first call, proceed */ }
   if (alreadySet) return;
@@ -18196,12 +18394,56 @@ function setTimeFilter(filter, { persist = true } = {}) {
     syncLayers();
     renderLinks();
   }
-  // Always refresh pins for the current viewport without changing the map view
-  fetchPinsForViewport();
+  // Always refresh pins for the current viewport without changing the map view.
+  // `skipFetch` lets a caller that is about to re-run the WHOLE search do so
+  // without paying for a pin fetch that runSearch() is going to repeat.
+  if (!skipFetch) fetchPinsForViewport();
   // Re-fetch topic chips so counts match the new time window
   renderTopicsChips();
   // Update URL hash to reflect the new time filter
   try { if (typeof updateUrlHash === "function") updateUrlHash(); } catch (_) {}
+}
+
+// WHAT THE STATUS LINE'S OWN TIME BUTTONS CALL.
+//
+// `setTimeFilter` alone updates the window, the hash and the pins — but it
+// does NOT rebuild THIS line, because the line was composed inside
+// runSearch() from values (match counts, the place total, the event count,
+// the buttons) that nothing re-collects. Measured 2026-11-28: clicking
+// "Search All Time" moved the hash to `time=all` and left the status
+// reading "5 matches · … Search All Time" — a sentence about the window it
+// had just left, still offering a button that no longer did anything.
+//
+// Worse, `setTimeFilter` CLEARS the event markers when a search is active
+// ("they'll come back if the user re-submits") — and this button did not
+// submit, so it deleted the events and kept claiming them. Re-running the
+// search is what brings them back and makes the line describe the window
+// the reader is now looking at.
+function searchWithTime(filter) {
+  setTimeFilter(filter, { skipFetch: true });
+  if (typeof searchActive !== "undefined" && searchActive && typeof runSearch === "function") {
+    // `noFrame`: this re-runs the SAME query over a different window, so
+    // nothing about the region has changed — only how far back it looks.
+    // Re-framing would move the map under the reader for no new
+    // information; search results are global, so their extent is the same
+    // set of places in a wider slice of time.
+    const done = runSearch({ zoom: "auto", noFrame: true });
+    // …and PUT THE HASH BACK. runSearch() opens with a replaceState built
+    // from pathname+search only, which DROPS the hash on purpose so a
+    // shared ?q= link cannot carry a stale map position. Normally the map's
+    // own moveend rewrites it a moment later — but `noFrame` never moves
+    // the map, so nothing does. Measured 2026-11-28: clicking "Search All
+    // Time" left the address bar with no time token and no position, so the
+    // resulting view could not be shared at all. Re-applying it once the
+    // search has settled restores both.
+    if (done && typeof done.then === "function") {
+      done.then(() => {
+        try { if (typeof updateUrlHash === "function") updateUrlHash(); } catch (_) {}
+      }).catch(() => {});
+    }
+  } else {
+    fetchPinsForViewport();
+  }
 }
 
 // Update the dropdown label/active state. Called whenever time filter changes.

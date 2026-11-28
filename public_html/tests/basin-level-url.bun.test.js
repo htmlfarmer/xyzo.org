@@ -60,7 +60,19 @@ describe("the basin level travels in the URL", () => {
   test("the hash parser reads the level back", () => {
     // The pattern allows a HYPHEN: one of the four published ids is
     // "internal-detailed", and `[a-z]+` would drop it.
-    expect(appJs).toMatch(/basinsMatch\s*=\s*p\.match\(\/\^basins=\(\[a-z-\]\+\)\/\)/);
+    //
+    // It carries THREE fields now — basins=<level>:<scheme>:<weight>
+    // — and everything after the level is OPTIONAL, so a link written
+    // before this change (basins=internal) still parses. Asserting
+    // only the old single-token form would pass against code that had
+    // dropped the new fields entirely.
+    const line = appJs.split("\n").find((l) => l.includes("basinsMatch = p.match")) || "";
+    expect(line, "basins parser line not found").toContain("[a-z-]+");
+    expect(line).toContain("(?::([a-z]+))?");
+    expect(line).toContain("(?::(\\d+))?");
+    // The parsed fields exist and reach the layer.
+    expect(appJs).toMatch(/res\.basinScheme = basinsMatch\[2\]/);
+    expect(appJs).toMatch(/res\.basinWeight = w/);
   });
 
   test("the level is applied BEFORE the overlay is enabled", () => {
@@ -108,6 +120,98 @@ describe("the basin level travels in the URL", () => {
   });
 });
 
+describe("the basin scheme and weight travel in the URL too", () => {
+  // Owner, 2026-11-28: "is that also in the URL we maybe need to
+  // recheck and makes sure all these setting like this are available
+  // in the URL … here is the url with 10px is it showing up?"
+  //
+  // It was NOT: the weight lived in localStorage only, and so did the
+  // colour scheme. The segment is basins=<level>:<scheme>:<weight>.
+
+  test("the writer emits the scheme and the weight with the level", () => {
+    const line = appJs.split("\n").find((l) => l.includes("getColorScheme()"));
+    expect(line, "scheme getter not read by the writer").toBeTruthy();
+    expect(appJs).toMatch(/\$\{encodeURIComponent\(sch\)\}/);
+    expect(appJs).toMatch(/\$\{wt\}/);
+    // Written ALWAYS when the layer is on — defaults and all — or the
+    // READER's stored choice decides what the receiver sees.
+    expect(appJs).toMatch(/const wt = \(typeof BL\.getWeight === "function"\)/);
+  });
+
+  test("the parser reads both optional fields back", () => {
+    const line = appJs.split("\n").find((l) => l.includes("basinsMatch = p.match")) || "";
+    expect(line).toContain("(?::([a-z]+))?");
+    expect(line).toContain("(?::(\\d+))?");
+    expect(appJs).toMatch(/res\.basinScheme = basinsMatch\[2\]/);
+    expect(appJs).toMatch(/res\.basinWeight = w/);
+  });
+
+  test("an OLD link still parses — the new fields are optional", () => {
+    // basins=internal (written before this change) must keep working:
+    // a missing field means "the reader's own choice stands", never a
+    // forced default that overwrites it.
+    const src = appJs;
+    const m = src.match(/basins=\(\[a-z-\]\+\)\(\?::\(\[a-z\]\+\)\)\?\(\?::\(\\d\+\)\)\?/);
+    expect(m, "three-field pattern not found").toBeTruthy();
+    expect(m[0]).toContain("?");
+  });
+
+  test("both are applied as a VIEW — persist:false", () => {
+    expect(appJs).toMatch(/setColorScheme\(parsed\.basinScheme, \{ persist: false \}\)/);
+    expect(appJs).toMatch(/setWeight\(parsed\.basinWeight, \{ persist: false \}\)/);
+    // A pasted link is a SAME-DOCUMENT navigation: the hashchange
+    // handler is the only thing that can apply it.
+    expect(appJs).toMatch(/setColorScheme\(hashView\.basinScheme, \{ persist: false \}\)/);
+    expect(appJs).toMatch(/setWeight\(hashView\.basinWeight, \{ persist: false \}\)/);
+  });
+
+  test("the layer honours persist:false on both setters", () => {
+    expect(basinJs).toMatch(/function setColorScheme\(name, opts\)/);
+    expect(basinJs).toMatch(/function setWeight\(v, opts\)/);
+    expect(basinJs).toMatch(/if \(persist\) storageSet\(SCHEME_STORE_KEY/);
+    expect(basinJs).toMatch(/if \(persist\) storageSet\(WEIGHT_STORE_KEY/);
+  });
+
+  test("the preset grammar speaks it too", () => {
+    // A preset, a pasted link and a saved style must never diverge.
+    const line = presetsJs.split("\n").find((l) => l.includes("basins = p.match")) || "";
+    expect(line).toContain("(?::([a-z]+))?");
+    expect(line).toContain("(?::(\\d+))?");
+    expect(presetsJs).toMatch(/state\.basinScheme = basins\[2\]/);
+    expect(presetsJs).toMatch(/state\.basinWeight = bw/);
+    // …and sanitizeState must KEEP them, or a saved state would carry
+    // them to the gate and be silently stripped on the way through.
+    expect(presetsJs).toMatch(/out\.basinScheme = state\.basinScheme/);
+    expect(presetsJs).toMatch(/out\.basinWeight = state\.basinWeight/);
+  });
+
+  test("a saved style and the map state carry them", () => {
+    expect(appJs).toMatch(/basinScheme: \(window\.BasinLayer/);
+    expect(appJs).toMatch(/basinWeight: \(window\.BasinLayer/);
+    expect(appJs).toMatch(/basinScheme: style\.basinScheme/);
+    expect(appJs).toMatch(/basinWeight: style\.basinWeight/);
+    expect(appJs).toMatch(/basinScheme: state\.basinScheme/);
+    expect(appJs).toMatch(/basinWeight: state\.basinWeight/);
+  });
+
+  test("the globe reads them, honours them, and writes them back", () => {
+    // A round trip through the globe must not drop them — otherwise
+    // "share the exact map" stops being true the moment the 3D view
+    // is opened on the way.
+    expect(globeJs).toMatch(/linkBasinScheme = m\[2\]/);
+    expect(globeJs).toMatch(/linkBasinWeight = w/);
+    // The link's value WINS for the view but never touches storage.
+    expect(globeJs).toMatch(/if \(linkBasinScheme && Object\.prototype\.hasOwnProperty/);
+    expect(globeJs).toMatch(/if \(linkBasinWeight != null\) return linkBasinWeight/);
+    // …and the reader's own click ends the override, or the chips in
+    // the globe's legend would repaint and then read the sender's
+    // colour straight back.
+    expect(globeJs).toMatch(/linkBasinScheme = name/);
+    expect(globeJs).toMatch(/linkBasinWeight = valid/);
+    // The writer emits all three.
+    expect(globeJs).toMatch(/seg \+= `:\$\{encodeURIComponent\(sch\)\}:\$\{wt\}`/);
+  });
+});
 describe("a level that this build does not publish is refused", () => {
   test("the id is validated against meta.json's own list", () => {
     // A hand-edited link must not be able to ask for a level that does

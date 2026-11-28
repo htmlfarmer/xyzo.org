@@ -445,7 +445,30 @@ describe("the region is framed QUICKLY", () => {
   test("a search with no pins still frames, once the events arrive", () => {
     const body = bodyOf("runSearch");
     // No pins = no region to frame, so the framing waits for the events.
-    expect(body).toMatch(/if \(!framing\) \{\s*\n\s*framing = frameSearchRegion\(\{/);
+    //
+    // The call is now behind a `noFrame` ternary (the status line's time
+    // buttons re-run the SAME query over a different window and must not
+    // fly the map), so the guard to assert is that the `if (!framing)`
+    // block still reaches a frameSearchRegion call — and that a re-run is
+    // not the only path into it.
+    const guardAt = body.indexOf("if (!framing) {");
+    const frameAt = body.indexOf("frameSearchRegion({", guardAt);
+    expect(guardAt, "the events' framing guard is gone").toBeGreaterThan(-1);
+    expect(frameAt, "the events' framing call is gone").toBeGreaterThan(-1);
+    expect(guardAt).toBeLessThan(frameAt);
+    // The fallback must be REACHABLE, not dead behind an always-true flag:
+    // a plain search (noFrame false) has to take the frameSearchRegion arm.
+    expect(body).toMatch(/framing = noFrame\s*\n\s*\? \{ framed: "kept"/);
+  });
+
+  test("a noFrame re-run keeps the map, but keeps the place gate too", () => {
+    // Reusing the previous framing must not silently ALLOW naming a place
+    // the first run rejected: `rejectedAnchor` is what stops the status
+    // line naming a point of interest the map refused to zoom to, and a
+    // time-window click must not reset it.
+    const body = bodyOf("runSearch");
+    expect(body).toContain("_lastSearchFraming.rejectedAnchor");
+    expect(body).toContain("_lastSearchFraming = framing;");
   });
 });
 
