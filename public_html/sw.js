@@ -442,6 +442,59 @@ self.addEventListener("fetch", (event) => {
   const accept = request.headers.get("accept") || "";
   if (accept.includes("text/event-stream")) return;
 
+  // ── NEVER INTERCEPT A PREFETCH ────────────────────────────────────────
+  //
+  // The same rule as the stream above, for the same reason: a line the
+  // reader can neither silence nor act on, pointing at the worker.
+  //
+  // Reported on a shared search link:
+  //
+  //   The FetchEvent for "https://xyzo.org/?q=tech+jinja+uganda
+  //   #0.4587,34.6234,8/time=all/…" resulted in a network error
+  //   response: the promise was resolved with an error response object.
+  //
+  // **THE WORDING IS THE DIAGNOSIS.** Measured in Chromium with three
+  // variants of a worker on a local origin: a respondWith promise that
+  // REJECTS prints nothing at all; one that resolves with
+  // `Response.error()` prints exactly that line, on the service
+  // worker's own console. So the line means this worker answered a
+  // request with `networkError()`.
+  //
+  // **IT WAS NOT THE PAGE LOAD.** The navigation branch below never
+  // returns `Response.error()` — it returns the network response, or
+  // the cached shell, or rejects (silent) — so the map and the search
+  // did load. The URL in the line is the DOCUMENT being fetched by
+  // something other than the navigation, and only one thing does that:
+  // a PREFETCH. Measured: `<link rel="prefetch"
+  // href="/?q=tech+jinja+uganda#0.4587,34.6234,8/time=all">` reaches
+  // this listener as `mode: "no-cors"`, `destination: ""`,
+  // `Purpose: prefetch`, **URL with the fragment intact** — it skips
+  // the navigate branch and lands in the catch-all
+  // `cacheFirst(request, SHELL_CACHE)`, which has no `onError`, so a
+  // fetch that fails or is cancelled answers `Response.error()` and
+  // prints the line. Nothing in public_html/*.js fetches
+  // `location.href`, so it is the browser's own preloading of a
+  // pasted link, cancelled when the reader's real navigation took
+  // over.
+  //
+  // THE FIX IS THE SAME: do not respond. With no `respondWith` the
+  // browser owns the prefetch and an abort is its own business —
+  // silent, as it should be. **THE COST IS RECORDED, NOT HIDDEN:** a
+  // speculative prefetch no longer warms SHELL_CACHE. The real
+  // navigation still does — it is network-first and writes the shell
+  // on every load — so the offline shell is unaffected.
+  //
+  // Both header spellings are checked: Chromium sends
+  // `Sec-Purpose: prefetch;prerender`, older and non-Chromium
+  // fetchers send `Purpose: prefetch`. The `mode !== "navigate"`
+  // half matters too: a PRERENDER carries
+  // `Sec-Purpose: prefetch;prerender` but is a real navigation, and
+  // the navigation branch is the one path that has never printed this
+  // line — it must keep owning those, offline shell and all.
+  const purpose = ((request.headers.get("sec-purpose") ||
+                    request.headers.get("purpose")) || "").toLowerCase();
+  if (request.mode !== "navigate" && purpose.includes("prefetch")) return;
+
   // ── navigation: network first, fall back to the cached shell ────────
   // Without this a fully-offline visit has nothing to boot from at all
   // (measured: net::ERR_FAILED on the document itself).

@@ -125,6 +125,59 @@ describe("what the worker caches", () => {
     expect(guard).toBeLessThan(apiBranch);
   });
 
+  test("a PREFETCH is NOT INTERCEPTED AT ALL — it is not a request the reader is waiting for", () => {
+    // Reported on a shared search link:
+    //
+    //   The FetchEvent for "https://xyzo.org/?q=tech+jinja+uganda
+    //   #0.4587,34.6234,8/time=all/…" resulted in a network error
+    //   response: the promise was resolved with an error response object.
+    //
+    // MEASURED in Chromium with three variants of a worker on a local
+    // origin — this is what the wording means:
+    //   respondWith REJECTS            -> nothing printed at all
+    //   respondWith(Response.error())  -> exactly that line
+    //   page aborts its own fetch()    -> nothing (the worker's inner
+    //                                     fetch had already finished)
+    // So the line says the worker answered with networkError(). It was
+    // NOT the page load: the navigation branch never returns
+    // Response.error() — it returns the response, the cached shell, or
+    // rejects (silent) — so the map and the search did load.
+    //
+    // The request was the DOCUMENT URL fetched by something other than
+    // the navigation, and only a PREFETCH does that. Measured:
+    // `<link rel="prefetch" href="/?q=tech+jinja+uganda#0.4587,…">`
+    // arrives as mode "no-cors", destination "", Purpose: prefetch,
+    // FRAGMENT INTACT — it skips the navigate branch and lands in the
+    // catch-all cacheFirst(SHELL_CACHE), which has no onError, so a
+    // cancelled or failed fetch answers Response.error(). Nothing in
+    // public_html/*.js fetches location.href, so it is the browser's
+    // own preloading of a pasted link, superseded by the real
+    // navigation.
+    //
+    // The fix is the stream's fix: no respondWith, so an abort stays
+    // the browser's own business.
+    expect(sw).toMatch(/purpose\.includes\("prefetch"\)/);
+    // Both header spellings — Chromium sends Sec-Purpose, others Purpose.
+    expect(sw).toMatch(/request\.headers\.get\("sec-purpose"\)/);
+    expect(sw).toMatch(/request\.headers\.get\("purpose"\)/);
+    // The guard must be a bare `return`, before ANY respondWith.
+    const guard = sw.indexOf('purpose.includes("prefetch")');
+    const navigate = sw.indexOf('request.mode === "navigate"');
+    expect(guard).toBeGreaterThan(-1);
+    expect(navigate).toBeGreaterThan(-1);
+    expect(guard, "the prefetch guard must precede the navigation branch")
+      .toBeLessThan(navigate);
+    // …and before the catch-all same-origin branch, which is the one
+    // that produces the line (no onError -> networkError()).
+    const catchAll = sw.indexOf("if (sameOrigin) {");
+    expect(catchAll).toBeGreaterThan(-1);
+    expect(guard).toBeLessThan(catchAll);
+    // A PRERENDER carries "prefetch;prerender" but IS a navigation, and
+    // the navigation branch is the path that never printed the line —
+    // it must keep owning those (offline shell and shell-warming).
+    expect(sw).toMatch(/request\.mode !== "navigate" && purpose\.includes\("prefetch"\)/);
+  });
+
   test("a handler never REJECTS — a failure is reported as a network error", () => {
     // Firefox prints "A ServiceWorker intercepted the request and
     // encountered an unexpected error" for ANY rejection of the promise

@@ -52,6 +52,38 @@ A close-out is **"the docs match the code and the tests are green"** —
 not "I remember what I did". The README is written *during* the change,
 not reconstructed afterwards.
 
+**Latest run (2026-11-28, the service worker must not answer a
+prefetch — the close-out):**
+frontend **1916 pass / 0 fail** (110 files) — the new assertion in
+**`offline-layer.bun.test.js`** (**28 → 29** in that file) pins the
+prefetch guard *and its position* (before the navigation branch and
+before the catch-all `sameOrigin` branch that produces the line), and
+is **mutation-checked**: renaming the guard's needle to
+`never-matches` takes that file to **28 pass / 1 fail**. The change is
+**one file, `public_html/sw.js` (+53 lines, all comment except one
+`return`)** plus its test and this README. `node --check
+public_html/sw.js` clean. **`sw.js` needs no `?v=` bump** — it is
+registered by `offline.js`, served `no-cache, must-revalidate`, and the
+deployed copy was verified **byte-identical to the repo** before the
+change. **Data Quality & Provenance is untouched** — no dataset, no
+licence, no `verify()` moved. The detail lives in the **System Health**
+row (there is no overlay section for a service-worker change — every
+previous SW console fix is recorded there too).
+**THE TOTALS ARE NOT STABLE, AND SAYING SO IS THE POINT:** this
+working tree is shared with **another session that is editing
+`app.js` and the search tests at the same time**, so the count moved
+under this close-out — 1914/0, then **1916/0**, with one run in
+between reporting **1915 / 1 fail** because it caught that session's
+`app.js` mid-edit (`search-region.bun.test.js` reads the shipped
+source, so a half-finished `runSearch()` fails it; green again minutes
+later). **That failure had nothing to do with this change** — nothing
+here touches `app.js` — and the number to trust for *this* change is
+**`offline-layer.bun.test.js`: 29 pass / 0 fail**. The tree also
+carries that session's uncommitted `isobar-layer.js`, `globe.js`,
+`styles.css`, `index.html`, `basin-layer.js` and the untracked
+`search-honest-count.bun.test.js` — **none of which this session
+touched**.
+
 **Latest run (2026-11-22, the basins' key must follow the level — the
 close-out):**
 frontend **1898 pass / 0 fail** (109 files) — the new
@@ -550,6 +582,7 @@ Full-codebase review was completed 2026-09-26. See:
 
 | Area | Status | What it was |
 |---|---|---|
+| 🧯 **A SHARED SEARCH LINK PRINTED *"The FetchEvent for `https://xyzo.org/?q=tech+jinja+uganda#0.4587,34.6234,8/…` resulted in a network error response: the promise was resolved with an error response object"* — a PREFETCH was being answered by the worker** | ✅ fixed (11-28) | Owner pasted the line. **THE WORDING IS THE DIAGNOSIS, AND IT WAS MEASURED, NOT ASSUMED**: three variants of a worker on a local origin in Chromium — a `respondWith` promise that **REJECTS prints nothing at all**, one that resolves with **`Response.error()` prints exactly that line** (on the *service worker's* console, which is why `page.on("console")` never sees it), and a page that aborts its own `fetch()` prints nothing either (the worker's inner fetch had already finished). So the line means *this worker answered with `networkError()`*. **IT WAS NOT THE PAGE LOAD** — the navigation branch never returns `Response.error()`: it returns the network response, or the cached shell, or rejects (silent). The map and the search did load; the URL in the line is the DOCUMENT being fetched by **something other than the navigation**, and only a prefetch does that. **MEASURED:** `<link rel="prefetch" href="/?q=tech+jinja+uganda#0.4587,34.6234,8/time=all">` reaches the listener as `mode: "no-cors"`, `destination: ""`, `Purpose: prefetch`, **fragment intact** — it skips the navigate branch and lands in the catch-all `cacheFirst(request, SHELL_CACHE)`, which has **no `onError`**, so a fetch that fails or is cancelled answers `Response.error()` and prints the line. Nothing in `public_html/*.js` fetches `location.href` (checked — every `fetch(` call in the tree), so it is the **browser's own preloading of a pasted link**, cancelled when the reader's real navigation took over. **THE FIX IS THE STREAM'S FIX (sw.js): do not respond.** The guard sits **between** the `text/event-stream` guard and the navigation branch, checks **both header spellings** (Chromium sends `Sec-Purpose: prefetch;prerender`, others `Purpose: prefetch`), and carries `request.mode !== "navigate"` because a **PRERENDER** is a real navigation — the navigation branch is the one path that has never printed this line, and it must keep owning those (offline shell and shell-warming). **THE COST IS RECORDED, NOT HIDDEN:** a speculative prefetch no longer warms `SHELL_CACHE`; the real navigation still does (network-first, writes the shell on every load), so the offline shell is unaffected. **`sw.js` is served `no-cache, must-revalidate`, so no `?v=` bump was needed** — verified byte-identical to the repo in production before the change. Pinned by `public_html/tests/offline-layer.bun.test.js` (**29 pass**) and **mutation-checked**: renaming the guard's needle to `never-matches` takes it to **28 pass / 1 fail**. |
 | 🌊 **THE BASINS' KEY DESCRIBED A DIFFERENT MAP — "235 FAO basins" over the 281 endorheic ones, and NO level chip pressed at all** | ✅ fixed (11-22) | Owner report (2026-11-21), on his link `#4.5436,44.3848,6/density=max/overlay=rivers@100,…,basins@100,isobars@100/iso=0.1:pressure/isoSrc=auto/wind=particles:colourful:25/rivers=medium/basins=internal`, with the basin legend open: *"notice i click on this 'internal' basin map and it doesn't show up on the map only for some places in africa but now the entire conenent — are we loading these ourselves from xyzo.org?"*. **THE MAP WAS RIGHT; THE KEY WAS LYING.** Measured in the browser (Playwright, his own localStorage — the basins layer on, the level stored as `internal`): **`paths=281 drawn=15`** (the internal file WAS on the map) while the legend beside it read **"235 FAO basins"** and listed river (146) / coastal (81) / interior (8) — the **major** level's numbers — and **all four level chips showed `aria-pressed="false"`**, so the reader could not tell which level was in effect. **THE CAUSE: THE LEGEND IS MOUNTED ONCE, AND IT IS MOUNTED TOO EARLY.** `mountLegend()` began with `if (state.legendMounted) return true;` and it is first called when **`meta.json` arrives — BEFORE the GeoJSON load has named the level** — so the first build described the published **default** (235) and **nothing ever rebuilt it**: `ensureData()` set `state.level` when the file landed but never touched the key, and `applyLevel()` **skipped `repaintLevel()` entirely** when the level was already in effect (`if (lv.id === state.level && state.features) return Promise.resolve();`) — which is exactly the path a shared link takes when it names the level already on the map. The chips compared against `state.level`, which was still **null** at that moment, so **every chip came out unpressed**. **THE FIX: THE GUARD IS LEVEL-AWARE** — the key is rebuilt whenever the level it describes is no longer the level in effect (`state.legendLevel`); the chips mark **the level the key describes** rather than a level that may not be known yet; and the key is re-synced when the file lands and when a link names the level already in effect. **AFTER (live, Playwright, the same localStorage): `paths=281 drawn=15`, foot "281 FAO basins", rows ["Interior (endorheic) basin (281)"], chips `internal=true`** — the key describes the picture. **AND YES — WE LOAD THEM OURSELVES**: the basins are **our own static files** under `/data/basins/` (`basins_major.geojson` 6.1 MB, `basins_internal.geojson` 287 KB, `basins_detailed.geojson` 12.8 MB, `basins_internal-detailed.geojson` 1.6 MB), built by `scripts/basin_build.py` from the FAO AQUASTAT "Hydrological basins of the world" (HydroSHEDS-derived, **CC BY-SA 4.0**). The publisher's WMS is **not** used at runtime — the browser asks `xyzo.org` for the file and for nothing else. Pinned by **`public_html/tests/basin-legend-level.bun.test.js`** (5 tests, **behavioural**: the module is driven in a stub DOM, and a **mutation** that restores the pre-fix code is asserted to fail the gate). |
 | 🌊 **THE BASINS' DETAIL LEVEL WAS NOT IN THE URL — a shared link reproduced the LAYER but not the MAP** | ✅ fixed (11-21) | Owner report: *"seems like hydrological basins INTERNAL isn't working? … is it in the url path too?"* — on his link `#31.7562,-89.4067,6/density=max/overlay=…,basins@100,…`. **THE INTERNAL LEVEL WAS WORKING ALL ALONG** — it loads the published `basins_internal.geojson` (281 features), draws 281 paths, and the legend reads *"281 FAO basins · Interior (endorheic) basin (281)"*. **WHAT THE OWNER SAW WAS CORRECT HYDROLOGY**: endorheic basins only exist in arid, landlocked country, so the 281 are clustered in the **western** US (Death Valley, Great Salt Lake, Salton Sea, Mojave, Tularosa…) and there are **none** in the humid east, which drains to the Atlantic — his own link sat on the Louisiana coast. **THE REAL DEFECT WAS THE SECOND HALF OF HIS QUESTION: THE LEVEL WAS NOT IN THE URL.** `getMapHash()` carried the isobar step and colour (`/iso=0.1:pressure`), the analysis (`/isoSrc=auto`), the change-map window (`/delta=24h`), the wind's style (`/wind=particles:colourful:25`) and the FAO rivers' detail level (`/rivers=medium`) — **and NOTHING for the basins**, whose level lived only in `localStorage["xyzo.basinLevel"]`. So a link reproduced the layer and not the map: a reader on "Major basins" (235 named drainage regions) sharing their map handed the recipient a **different population** (the 281 internally drained ones). **THE SEGMENT IS NOW `/basins=<level>`**, written whenever the layer is on (**including at the default**, or the reader's own stored level would decide), read back by the parser, carried by the preset grammar and by "MY STYLE", and honoured by the **3D globe** (which draws the basins too, so it reads the level and writes back the one it is actually drawing — `basins=` joined `GLOBE_OWNED_PREFIXES` so the carried copy cannot fight the live one). **THE ORDERING IS LOAD-BEARING AND IS THE TRAP:** the level decides WHICH FILE is fetched, so it is applied **BEFORE** the overlay is enabled — applied after, the layer would fetch the default 6 MB file and then the requested one, **two downloads for one picture** (the same rule the isobar step follows). **THE LEVEL MAY ALSO BE NAMED BEFORE meta.json HAS ARRIVED** (a link is applied at boot and the meta fetch has not resolved), so the REQUEST is recorded and honoured when the published list lands — otherwise the link's level was silently dropped and the reader got their own stored level. **A HAND-EDITED LEVEL IS REFUSED**: the id is validated against meta.json's own list, and an invalid one falls back to the default and is rewritten in the URL — **and it never reaches the reader's STORAGE** (only a validated id is written, so `/basins=not-a-level` cannot poison a later visit). **A LEVEL SWITCH CAN CATCH A FETCH IN FLIGHT**, so a generation counter drops the stale answer instead of drawing the old level's polygons over the new level's label. Tests: **`basin-level-url.bun.test.js` (13, new, mutation-checked — 8 mutations, all caught)**, `basin-detail-level.bun.test.js` (the repaint moved to `repaintLevel()`), `view-handoff.bun.test.js` (the globe's owned-prefix list), suite **1893 pass / 0 fail** (108 files). Token `202611211100` via `bump_frontend.sh`. |
 | 🌬️ **`contain: paint` ON THE WIND PANE HID THE WIND — 51 fps, because nothing was drawn** | ✅ fixed (11-20) | Owner report: *“i dont see the wind working now?”* — and he was right: **the wind was invisible on every browser.** A compositing optimisation for the earlier *“the wind dots don't move around very fast”* report had put `contain: paint` on the wind pane. **THE FACT THAT DECIDED IT: EVERY LEAFLET PANE IS 0 × 0** — its children are absolutely positioned, so it has no intrinsic size — and paint containment clips painting to the padding box. **A 0 × 0 pane therefore clips its contents to NOTHING.** The original analysis had that fact in hand and drew the wrong conclusion from it: it rejected `contain: strict` *because* the pane would become 0 × 0 and *“the wind would vanish”*, without noticing the pane **already was** 0 × 0, so `paint` clipped it away exactly the same way — only the mechanism differed. **MEASURED, fps AND SCREEN PIXELS IN THE SAME RUN (Playwright, the owner's link, the wind pane hidden and re-shown to isolate its own pixels):** Firefox **51.3 fps / 58 wind px** as shipped against **24.5 fps / 34,954 px** with containment removed; Chromium **51.6 fps / 0 px** against **22.3 fps / 33,948 px**. **THE 51 fps WAS FAST BECAUSE NOTHING WAS BEING DRAWN** — the identical trap this file already records twice (a freshly-replaced canvas measured 37 fps *because the detached canvas was not being drawn at all*), and with the wind ACTUALLY VISIBLE containment bought **nothing at all: 14.4 fps against 14.7 fps**. **THE FIX: the line is gone**, and the measurement that killed it now lives in the source where the line used to be, so the next reader sees the pixel counts rather than a triumphant fps. **THE INSTRUMENT IT WAS MISSING IS NOW THERE**: `scripts/wind_perf_audit.py` — which produced the numbers that sold the invisible wind — had **no pixel check at all**; it now screenshots with the wind pane hidden and re-shown and **fails the run (exit 1) on a zero-pixel result**, so an fps gain that draws nothing cannot be published as a win again. **Note the trap inside the trap: `getImageData` cannot see this** — the canvas BACKING STORE keeps its ink while an ancestor clips it away, which is exactly how *“the canvas ink is unchanged”* coexisted with a wind nobody could see; only a SCREEN screenshot diff catches it. **AFTER, live, both engines:** `contain: none`, wind animating (**120,545 screen px changing over 1.8 s**), 1,234 particles, **144 tile images / 0 broken**, 0 console errors. Pinned by `public_html/tests/wind-paint-containment.bun.test.js` (**16 tests**, mutation-checked — re-adding the line fails them; the previous version of that file asserted the line *appears in the source*, i.e. a gate that passed against the broken code). Tests: **1873 pass / 0 fail** (107 files). Token `202611201930` via `bump_frontend.sh`. |
@@ -8539,8 +8572,37 @@ bash scripts/ci.sh --only security           # the CI stage
 
 **WHAT IT DOES NOT COVER** is in **Q-N50**.
 
-## Known Issues & Next Steps (updated 2026-11-22)
+## Known Issues & Next Steps (updated 2026-11-28)
 
+
+Q-N54. **CHROMIUM'S "FetchEvent … resulted in a network error
+    response" STILL PRINTS FOR A REQUEST THAT REALLY DID FAIL — and
+    that is deliberate.** (2026-11-28.)
+    The fix in the 11-28 System Health row removes the case that was
+    reported: a **prefetch** of the page URL (the browser preloading a
+    pasted shared link), which is not a request the reader is waiting
+    for, so the worker no longer responds to it at all. **Everything
+    else still answers `Response.error()` on failure, and still prints
+    the line.** That is the 11-08 rule, unchanged: `API_CACHE` and
+    `SHELL_CACHE` deliberately carry **no `onError`**, because a failed
+    script or a failed JSON answer must stay visible — or a real outage
+    becomes a silent blank. The only substitutes in the worker are the
+    ones whose caller discards the answer anyway (the tile 1×1 PNG, and
+    `dataFallback()` for `/data/` images but never for a `.bin` grid).
+    **Where it hurts:** the reader's console, when a real request is
+    cancelled mid-flight — the search's own `AbortController` on
+    `/api/pins?q=`, `/api/geocode?q=` and friends is the common one —
+    or when the network drops under a script/JSON fetch. The page's
+    own retry and banner paths take over in both cases; the line is a
+    console artefact, not a broken map.
+    **If it reappears with a DOCUMENT URL** (a `?q=` + `#` address),
+    it is again a browser-initiated request rather than the navigation:
+    check whether it is a prefetch (then the guard should have caught
+    it — re-measure the headers) before assuming a new path.
+    **A separate observation, not fixed and probably not a defect:**
+    one plain load of that link logged `HTTP 429` from
+    `/api/auto-discover` — the endpoint's own rate limiter under
+    repeated automated loads; it did not reproduce on later runs.
 
 Q-N52. **A PASTED LINK DOES NOT RE-APPLY THE GENERAL OVERLAY LIST —
     only the isobar layer and the Köppen wash are honoured on a
