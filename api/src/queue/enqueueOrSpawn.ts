@@ -53,7 +53,36 @@ export async function enqueueOrSpawn<T = unknown>(
   // fast response (e.g. explore-region) should know the pool isn't
   // ready yet.  We allow enqueue to proceed — the queue is durable.
 
+  // GUARD, BEFORE ANY AWAIT — an unknown kind must fail here, legibly.
+  //
+  // It used to fall through to `config.softCap` and throw
+  //   TypeError: undefined is not an object (evaluating 'config.softCap')
+  // which names the symptom, not the cause: nothing in that message says
+  // WHICH kind was unregistered or that three tables must agree. Worse, the
+  // one production instance (2026-11-29 01:41:41, kind "fetch") was called
+  // from inside a setTimeout's try/catch — the rejection escaped the
+  // synchronous catch, Bun exited, and the site 502'd for 27 seconds.
+  //
+  // The check is BEFORE `await listInFlight()` so it rejects on the
+  // microtask queue without touching Postgres: a bad kind is a programming
+  // error, not a reason to open a query.
+  //
+  // Registration needs all THREE, or it dies at whichever it reaches first:
+  //   1. KIND_CONFIG here (api/src/queue/kindConfig.ts) — runtime config
+  //   2. the Postgres `job_kind` enum — the INSERT's column type
+  //   3. worker/dispatcher.py HANDLERS — what actually runs it
   const config = KIND_CONFIG[kind];
+  if (!config) {
+    const known = Object.keys(KIND_CONFIG).join(", ");
+    throw new Error(
+      `Unknown job kind ${JSON.stringify(kind)}. It must be registered in ` +
+        `KIND_CONFIG (api/src/queue/kindConfig.ts), in the Postgres ` +
+        `\`job_kind\` enum, and in worker/dispatcher.py HANDLERS. ` +
+        `Known kinds: ${known}.` +
+        // The caller is the actual defect, so name it.
+        ` (called from ${new Error().stack?.split("\n")[2]?.trim() ?? "unknown site"})`,
+    );
+  }
   const inflight = await listInFlight();
   const runningCount =
     (inflight.running[kind] ?? 0) + (inflight.claimed[kind] ?? 0);
