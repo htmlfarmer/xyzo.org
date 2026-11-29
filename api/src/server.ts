@@ -72,6 +72,39 @@ import { metrics } from "./metrics";
 import { startWorkerPool, stopWorkerPool } from "./queue/workerPool";
 import { shutdownListenPool } from "./queue/listenClientPool";
 
+// ── ONE BAD PROMISE MUST NOT TAKE THE SITE DOWN ──────────────────────
+//
+// Bun's DEFAULT for an unhandled rejection is to print the error and
+// EXIT(1). That is a fine default for a script and a terrible one for a
+// server: on 2026-11-29 01:41:41 a single fire-and-forget
+// `enqueueOrSpawn("fetch", …)` inside a setTimeout rejected on an
+// unregistered job kind, Bun exited, and the site 502'd for 27 seconds —
+// /api/sysload, /api/ai-status, /api/version all down, and every open
+// Live Feed stream died as ERR_QUIC_PROTOCOL_ERROR.
+//
+// So a rejection is now LOGGED, with its stack, and the process keeps
+// serving. This is a safety net, not a licence to be careless: the
+// rejection is still printed in full and still shows up in
+// `journalctl -u xyzo-api`. The real fix for that incident was removing
+// the unregistered kind (see routes/explore.ts) — this only changes the
+// COST of the next one, from "whole site down" to "one line in the log".
+//
+// Registered at MODULE SCOPE, before `const app = new Hono()`, so it is
+// armed before any route module's top-level code can reject.
+//
+// Deliberately NOT handling `uncaughtException`: an exception leaves
+// unknown process state (a half-written response, a torn DB transaction),
+// and Bun's own guidance is to exit. A rejected promise carries no such
+// state — nothing was half-done, which is exactly why it is safe to
+// absorb here.
+process.on("unhandledRejection", (reason) => {
+  const err = reason instanceof Error ? reason : new Error(String(reason));
+  console.error(
+    "[xyzo] UNHANDLED REJECTION (contained — server still serving):",
+    err,
+  );
+});
+
 const app = new Hono();
 
 // Response compression for large JSON payloads (40-60% reduction)
