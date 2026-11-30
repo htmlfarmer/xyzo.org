@@ -30,7 +30,7 @@
 (function () {
   "use strict";
 
-  const V = "202611291851";
+  const V = "202611300626";
   const q = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + V;
 
   // field-bake.js owns the canonical Web-Mercator bake and the ramp.
@@ -1852,6 +1852,40 @@
 
   }
 
+  // ── markers on/off (the owner: "a way to turn off markers in 3d
+  // view… would be nice to have a clean map") ──────────────────────────
+  // The globe's three pin layers move TOGETHER: the dots, the halo
+  // behind them and the hover ring. The ring source is also CLEARED
+  // when hiding — a ring left floating with no pins to justify it is
+  // a ghost of a story the reader asked not to see — and the cursor
+  // is reset (mouseleave never fires for a layer that is already
+  // hidden, so the pointer would keep its hand shape).
+  function applyPinsVisibility(on) {
+    for (const id of ["pins", "pins-halo", "pin-hover-ring"]) {
+      if (map.getLayer(id)) {
+        map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
+      }
+    }
+    if (!on) {
+      const ring = map.getSource("pin-hover-ring");
+      if (ring) ring.setData({ type: "FeatureCollection", features: [] });
+      try { map.getCanvas().style.cursor = ""; } catch (_) {}
+    }
+  }
+
+  // What the map is ACTUALLY drawing — the hash writer reads this, so
+  // the link says what is on screen, not what the store wishes it were
+  // (the isobar step's rule). Falls back to the boot decision while
+  // the layers do not exist yet.
+  function markersOn() {
+    try {
+      if (map.getLayer("pins")) {
+        return map.getLayoutProperty("pins", "visibility") !== "none";
+      }
+    } catch (_) { /* no style yet */ }
+    return markersOnAtBoot;
+  }
+
   function pinCoords(p) {
     const lat = p.lat != null ? p.lat : (p.location && p.location.lat);
     const lng = p.lng != null ? p.lng : (p.location && p.location.lng);
@@ -1916,7 +1950,10 @@
     addPins();
     wirePinPopup();
     wireSatelliteOffer();
-    loadPins();
+    // Applied BEFORE the fetch decides — a markers=off link draws an
+    // empty globe without paying for the pins.
+    applyPinsVisibility(markersOnAtBoot);
+    if (markersOnAtBoot) loadPins();
     loadIsobars();
     loadBasins();
     loadTemp();
@@ -2329,6 +2366,34 @@
   function renderControls() {
     const host = document.getElementById("globe-overlays");
     host.innerHTML = "";
+
+    // THE MARKERS ROW — owner: "is there a way to turn off markers in
+    // 3d view?? would be nice to have a clean map." Pins are not an
+    // overlay (a source + three layers), so the row carries no opacity
+    // slider — just the switch — and sits at the TOP of the list,
+    // where the first thing he asked to switch off is findable. The
+    // checked state is read LIVE (renderControls can run a second
+    // time; a rebuild must not roll the reader's choice back to the
+    // boot value).
+    const pinsRow = document.createElement("div");
+    pinsRow.className = "globe-ov-row";
+    pinsRow.innerHTML =
+      '<label><input type="checkbox" data-markers' +
+      (markersOn() ? " checked" : "") +
+      '> <span>📍 Markers</span></label>';
+    host.appendChild(pinsRow);
+    pinsRow.querySelector("input").addEventListener("change", (ev) => {
+      const on = ev.target.checked;
+      settings.markers = on;
+      saveSettings(settings);
+      applyPinsVisibility(on);
+      // Lazy fetch: a reader who keeps markers off never buys the
+      // whole-world pin query, and one who turns them on gets them on
+      // the spot (loadPins sets its own status line when it lands).
+      if (on && !pinsLoaded) loadPins();
+      writeGlobeHash();   // the URL must say so — debounced 250 ms
+    });
+
     for (const o of OVERLAYS) {
       const st = overlayState[o.key];
       const row = document.createElement("div");
@@ -2696,6 +2761,14 @@
           if (Number.isFinite(n) && n > 0) res.isoStep = n;
           if (m[2]) res.isoColour = m[2];
         }
+      } else if (p.startsWith("markers=")) {
+        // Story markers on/off. The GLOBE's own segment — the flat map
+        // keeps markers in localStorage only — and it is parsed
+        // STRICTLY: an unrecognised value is null (ignored), never
+        // guessed, so a hand-edited link cannot switch the reader's
+        // markers by accident.
+        const v = p.slice(8);
+        res.markers = v === "on" ? true : v === "off" ? false : null;
       }
     }
     return res;
@@ -2717,6 +2790,20 @@
   const INCOMING_HASH = location.hash || "";
   let hashConsumed = false;
 
+  // The MARKERS state must be known BEFORE loadPins() runs: the first
+  // `load` handler calls it, and this is module scope — evaluated at
+  // parse time, long before the load event. A link (or a stored
+  // choice) that says markers=off must not even fetch the 2,000 pins
+  // it will not draw — the flat map's rule: don't pay for what the
+  // reader asked not to see. The link wins over the store, exactly
+  // like every other view segment.
+  const INCOMING_MARKERS = (() => {
+    const parsed = parseGlobeHash(INCOMING_HASH);
+    return parsed && parsed.markers != null ? parsed.markers : null;
+  })();
+  const markersOnAtBoot =
+    INCOMING_MARKERS != null ? INCOMING_MARKERS : settings.markers !== false;
+
   // ── the flat map's own settings ──────────────────────────────────────
   // pin density, wind style, river detail, time window, base layer,
   // search, open pin. The globe has NO control for any of them and
@@ -2731,7 +2818,7 @@
   // Everything the globe's own writer emits is excluded, so a carried
   // part can never fight a live one: overlay=/proj=/iso=/isoSrc= are the
   // globe's, and the head is its position.
-  const GLOBE_OWNED_PREFIXES = ["overlay=", "proj=", "iso=", "isoSrc=", "basins="];
+  const GLOBE_OWNED_PREFIXES = ["overlay=", "proj=", "iso=", "isoSrc=", "basins=", "markers="];
   function flatOnlyParts(raw) {
     const parts = String(raw || "").replace(/^#/, "").split("/").slice(1);
     const out = [];
@@ -2750,6 +2837,12 @@
       let h = `#${c.lat.toFixed(4)},${c.lng.toFixed(4)},${map.getZoom().toFixed(1)}`;
       const proj = (() => { try { return map.getProjection().type; } catch (_) { return "globe"; } })();
       if (proj && proj !== "globe") h += `/proj=${proj}`;
+      // MARKERS, ALWAYS — omitting it would hand the READER's stored
+      // choice to the sender's receiver: a sender with markers ON
+      // would share a link that opens for a reader who stored OFF as
+      // an empty globe. Same reasoning as the isobar step being
+      // written even at the default.
+      h += `/markers=${markersOn() ? "on" : "off"}`;
       const on = [];
       for (const o of OVERLAYS) {
         const st = overlayState[o.key];

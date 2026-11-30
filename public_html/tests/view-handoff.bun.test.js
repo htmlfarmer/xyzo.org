@@ -323,8 +323,13 @@ describe("what the globe cannot draw rides home in the back link", () => {
     // basins too, so it OWNS the level segment — the globe writes the
     // level it is actually drawing, and the carried copy of the
     // segment must not shadow it (or the hash would carry two).
+    // "markers=" joined the list on 2026-11-30: the globe writes the
+    // markers state it is drawing (markers=on|off, always), and the
+    // flat map has no segment for it — a carried copy would be a
+    // segment neither view can honour, and must not shadow the live
+    // one on the way through.
     expect(globeJs).toMatch(
-      /const GLOBE_OWNED_PREFIXES = \["overlay=", "proj=", "iso=", "isoSrc=", "basins="\]/);
+      /const GLOBE_OWNED_PREFIXES = \["overlay=", "proj=", "iso=", "isoSrc=", "basins=", "markers="\]/);
     // and the carried parts must be the ones the globe does NOT write,
     // or a live value could be shadowed by a stale one.
     expect(globeJs).toMatch(/function flatOnlyParts\(raw\)/);

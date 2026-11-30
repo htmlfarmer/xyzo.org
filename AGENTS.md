@@ -3967,6 +3967,44 @@ mutation-checked).
 - Pinned by `public_html/tests/globe-satellite.bun.test.js` (12) and
   measured by `scripts/globe_satellite_check.py` (19/19).
 
+## The Globe's Markers Toggle (2026-11-30)
+
+Owner: *"is there a way to TURN OFF MARKERS in 3d view ??? would be
+nice to have a clean map."* `scripts/globe_markers_check.py`
+(**18/18**); `public_html/tests/globe-markers.bun.test.js` (**16**,
+EXECUTES the three functions).
+
+- **THE ROW IS FIRST IN THE PANEL'S OVERLAYS LIST**, checked from
+  LIVE state (`markersOn()` reads `getLayoutProperty`) — `renderControls()`
+  can run a second time and a rebuild must not roll the reader's
+  choice back to the boot value. No opacity slider: pins are not a
+  wash.
+- **ALL THREE LAYERS MOVE TOGETHER** (`pins`, `pins-halo`,
+  `pin-hover-ring`); hiding also CLEARS the ring source — a floating
+  ring with no pins is a ghost of a dismissed story — and resets the
+  cursor (mouseleave never fires for an already-hidden layer).
+- **THE FETCH IS GATED, AND THE SEGMENT IS WHY.** A `markers=off`
+  link or stored choice never requests `/api/pins/map` (measured:
+  reload → 0 requests, `pinsLoaded=false`); re-checking fetches on the
+  spot (`if (on && !pinsLoaded) loadPins()`). The boot decision is
+  computed at **MODULE SCOPE from the captured `INCOMING_HASH`**, so
+  the first `load` handler knows it before `loadPins()` runs — the
+  basins-level ordering rule (apply before the fetch the setting
+  decides).
+- **`markers=on|off` IS ALWAYS WRITTEN** (the isobar-step rule:
+  omission hands the reader's stored choice to the sender's
+  receiver), parsed **STRICTLY** (unknown value → `null` → ignored),
+  read for the hash through `markersOn()` — what is DRAWN, not what
+  the store says — and listed in `GLOBE_OWNED_PREFIXES`. **When that
+  list grows, update the exact-literal assertion in
+  `view-handoff.bun.test.js` in the same edit** — it is pinned as a
+  literal on purpose (the same way `basins=` joined).
+- **A CLICK WHERE A HIDDEN PIN USED TO BE IS AN EMPTY CLICK** —
+  MapLibre's delegated listeners skip hidden layers, so the satellite
+  chip appears there. Intended: the reader asked not to see markers.
+- Pinned by `public_html/tests/globe-markers.bun.test.js` (16) and
+  measured by `scripts/globe_markers_check.py` (18/18).
+
 ## Export Rules (client-side images + datasets)
 
 The user can download the map they built: a PNG of the view, and the
