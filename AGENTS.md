@@ -680,7 +680,15 @@ python3 -m worker.gfs_verify --json
   the published wind and temperature grids ARE 1°.
 - **The control matters**: the tool mirrors the wind field on purpose
   and the cross-check has to notice. A check that cannot fail is worse
-  than no check.
+  than no check. **AND THE FIXTURE MUST RESEMBLE THE DATA IT GUARDS.**
+  The control flipped `u` alone; zonal wind is symmetric about the
+  equator (easterly trades in both hemispheres), so on the real field
+  that moved the median only 22.4° → 41.7°, under the 45° gate, and the
+  audit exited 1 on every run — while the unit test stayed green,
+  because its synthetic `u` carries a `1/f` factor and is ODD about the
+  equator where the real field is EVEN. It injects rows-reversed and
+  u/v-swapped now (`mirrored_wind_control()`), both measured on the real
+  field (73.1° / 93.6°). See the 11-29 System Health row.
 
 The smoothing is the one the isobar worker uses — `worker/isobars.py::
 smooth_field()`, called with the grid's OWN spacing. **Do not
@@ -1910,6 +1918,64 @@ layers at all (pin density, isobar step/colour/analysis, wind style).
 - **THE CHIP'S OWN STATE CHANGE IS 6-16 ms** throughout, so the reader
   always sees their click register immediately even when the lines take
   half a second. Do not "fix" this by blocking on the fetch.
+
+## Tile Self-Heal — dead tiles are retried within a minute (2026-11-29)
+
+Owner: *"clean up these bad tile loading problem after say 1 min or
+2 min? we see blue tiles sometimes on playwrite"* — the other half of
+his 11-19 report (*"the last tiles will all turn blue … you maybe even
+have to pan around"*); the STAGING half is the 11-20 README row.
+
+- **LEAFLET NEVER RETRIES A DEAD TILE.** `_tileOnError` only swaps in
+  `errorTileUrl` (unset) and reports; the `<img>` keeps its failed src
+  until the VIEW CHANGES — the owner's *"you have to pan around"*.
+  `public_html/tile-heal.js` sweeps every 60 s and re-requests.
+- **A 1×1 PLACEHOLDER STRETCHES INTO A SOLID RECTANGLE** — Leaflet's
+  `_initTile` sets an explicit 256 px box on every tile img. The
+  house failure answers are a 1×1 TRANSPARENT png (tileMirror, NASA
+  proxy) or the service worker's translucent RED `(255,0,0,127)`; the
+  grey a hole shows is **`.leaflet-container`'s own `#ddd`
+  (`rgb(221,221,221)`)** — NOT the page background (`--bg` is
+  `#0b0f14`, so "dead tiles show the navy page" is WRONG here). The
+  **"blue" is the WorldPop population layer, blue-dominant BY DESIGN**
+  (measured 47–72 % blue pixels at the owner's z10 delta tiles): a
+  hole under it reads blue, and a late population tile turns a grey
+  hole blue.
+- **THREE STATES: `naturalWidth===0` failed · `1×1` placeholder ·
+  `!complete` > 60 s hung — and the FIRST sighting of an incomplete
+  tile is only STAMPED** (`dataset.healSeen`), never retried: a cold
+  FAO tile takes 1.5–2 s and must not be punished. Only a tile still
+  incomplete a full sweep later is hung.
+- **THE BUST REPLACES, NEVER APPENDS** (`xyzo_heal=N`): three retries
+  carry one param, `?v=` build tokens ride through (the FAO rivers
+  proxy REQUIRES its `v`), and the mirror/proxies parse path segments
+  only, so the param is invisible server-side.
+- **BOUNDED: 3 tries per tile ELEMENT**, counter reset on load — a
+  genuinely absent tile (a GIBS ocean cell) must not be re-requested
+  forever. Visible tiles only (`offsetParent`), IMG tags only, and
+  one throwing img must not kill the sweep (per-tile try/catch).
+- **RE-SETTING `src` IS THE WHOLE INTEGRATION** — it fires Leaflet's
+  own bound `_tileOnLoad → _tileReady`, so the tile fades in as if it
+  had loaded first time. Never touch Leaflet's `_tiles` bookkeeping
+  directly.
+- **THE GATE IS `scripts/tile_heal_check.py` (6/6):** block
+  `/api/tile/mirror/esri-imagery/**` → **24 dead tiles** and a
+  broken-state screenshot (*"or the test proves nothing"*) → unblock
+  → **no pan, no reload** → one sweep heals all 24 and **mean |A−B| =
+  85.0** on the screenshots. **SETTLE 2 s BEFORE THE "AFTER" SHOT**:
+  screenshotting the instant `naturalWidth` flips catches Leaflet's
+  `_tileReady` fade at opacity ~0 and measured **4.0** for a fully
+  restored map. The pixel diff is the gate — a DOM assertion alone
+  passes a fix that re-marks imgs without fetching.
+- **A NATURAL REPRO IS NOT A GATE** (three instrumented runs, zero
+  broken — README Q-N64): make the failure deterministic. And the
+  diagnostic's own trap: **`r.headers` / `r.status` are PROPERTIES in
+  the Python Playwright API** — calling them raises TypeError, which
+  a bare `except` swallows, so the log prints EMPTY and reads like a
+  clean server.
+- Pinned by `public_html/tests/tile-heal.bun.test.js` (24, EXECUTES
+  `classify`/`bustUrl`/`sweep` against stub DOMs) and measured by
+  `scripts/tile_heal_check.py` (6/6).
 
 ## Data Licences and Attribution
 
@@ -3843,6 +3909,63 @@ Pinned by `public_html/tests/globe.bun.test.js`.
   `public_html/tests/globe-overlay-opacity.bun.test.js`, which includes
   a mutation check (re-introduce `"fill-opacity": startOpacity` and it
   fails).
+
+## The Globe's Satellite View (2026-11-29)
+
+Owner ask: the same satellite affordance as the 2D map — a chip on an
+empty click AND a satellite button in the pin popup, with a mini Esri
+map + Google/Bing links. `scripts/globe_satellite_check.py` drives the
+live globe (**19/19**);
+`public_html/tests/globe-satellite.bun.test.js` (**12**,
+mutation-checked).
+
+- **`globe.html` loads NEITHER `app.js` NOR `styles.css` — port the
+  whole feature into `globe.js` / `globe.css`.** The two deep-link
+  builders (`googleSatelliteUrl` / `bingAerialUrl`) are duplicated on
+  purpose and the test EXECUTES both copies on the same inputs and
+  demands identical output — the fault/isobar `wrapLine` parity
+  arrangement. A grep cannot catch a drifted formula.
+- **THE CHIP IS `pointer-events:none` FOR 520 ms, then clickable,
+  then auto-hides 3200 ms later** — the flat map's two-phase shape:
+  the second click of a double-click must reach the map through the
+  chip and zoom. It is removed on `movestart` / `zoomstart` /
+  `dblclick` / `projectiontransition` (it is pinned in container
+  pixels). NO `contextmenu` listener may ever exist in `globe.js` —
+  the native menu rule, asserted by the test.
+- **A PIN CLICK MUST NOT SPAWN THE CHIP** — MapLibre fires ONE `click`
+  and every listener sees it, so the offer asks the same
+  `queryRenderedFeatures(e.point, { layers: ["pins"] })` question the
+  pins listener asks and stands down. The story popup's own 🛰️
+  button `remove()`s that popup first (one popup at a time — they
+  share an anchor), and the button is delegated from the POPUP
+  element, never bound to the button.
+- **THE MINI MAP IS A SECOND WEBGL CONTEXT: singleton (`_satPopup` /
+  `_satMiniMap`), the host found THROUGH
+  `popup.getElement().querySelector(".sat-popup-map")` — never a
+  document-wide id (the flat map's "already initialized" rule) — the
+  build on a 60 ms timer CANCELLED if the popup closed first, and
+  destroyed on `popup.on("close")`.** Attribution **"Source: Esri,
+  Maxar, Earthstar Geographics"** ships in the mini map's style;
+  tiles are our own `/api/tile/mirror/esri-imagery/…` (already
+  licensed, `docs/DATA_LICENSES.md` §Esri — no new dataset).
+- **`scrollZoom` STAYS ON — the one deliberate divergence from 2D.**
+  The flat map sets `scrollWheelZoom: false` because its popup sits
+  INSIDE Leaflet's map container and the wheel must keep reaching the
+  outer map; MapLibre binds map events on the CANVAS container, a
+  SIBLING of the popup, so disabling it would only leave a dead zone.
+- **THE AUDIT'S TRAPS (all recorded in its header):** `map.project()`
+  is CONTAINER-relative but Playwright clicks in PAGE pixels
+  (`#globe` starts at `left:296px` on a wide screen); `__globePinsLoaded()`
+  flips true BEFORE the style re-renders, so a "pin-free" point races
+  the first render (wait 1500 ms — the product's suppression was
+  right, the audit was wrong); timestamp the 520 ms gate with an
+  in-page MutationObserver (rAF sampling measures frame spacing under
+  headless WebGL: 160 ms on a real 520 ms gate); and
+  `wait_for_selector()` takes NO `polling=` kwarg (TypeError, which a
+  bare `except` swallowed) — use `wait_for_function(polling=50)` and
+  print the exception.
+- Pinned by `public_html/tests/globe-satellite.bun.test.js` (12) and
+  measured by `scripts/globe_satellite_check.py` (19/19).
 
 ## Export Rules (client-side images + datasets)
 

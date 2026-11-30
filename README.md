@@ -52,6 +52,41 @@ A close-out is **"the docs match the code and the tests are green"** —
 not "I remember what I did". The README is written *during* the change,
 not reconstructed afterwards.
 
+**Latest run (2026-11-29, the population port to 3D + the globe's
+attribution + two satellite-proxy defects — the close-out):**
+frontend **1985 pass / 0 fail** (114 files), `api/tests/tile-proxy`
+**11 pass / 0 fail** (was 9/1), `tile-mirror` **10**, `image-proxy`
+**6**, `validate-api.sh` ✅. **`scripts/globe_audit.py` 22/22** — the
+first run with the population overlay in the panel, and the check that
+the port did not quietly break a neighbour. Three owner-approved fixes
+(population → 3D, the mirror's z14+ cap, attribution for all 22 globe
+overlays) plus **two defects found by refusing to accept a red test**:
+**(a)** `resolveDate()` consulted its cache *before* the
+"pinned date is served as asked" rule, so one recent request blanked
+every OLDER date for an hour — proxy **70 B** where GIBS held
+**15.6 KB / 14.0 KB / 16.8 KB** for the same three dates; **(b)** NASA
+stalled **27 days** past our 14-day walk-back (GIBS capabilities
+`Default 2026-11-02`), so the satellite overlay drew **0 of 540,000
+pixels** — window now **45 days**, probe 3 attempts → 1 so the walk
+that *finds* the image costs **1.93 s** against the old **12.5 s**
+that returned nothing. **THE SUCCESS THEN BROKE THE CACHE**, caught by
+measuring six requests instead of one: `hit.date >= requested` held
+only while walks always failed, so a 28-day walk re-ran per tile
+(**1.6–1.9 s each**) — now **1.93 s first, 0.17 s after**.
+**MUTATION-CHECKED**: the first attribution gate passed against broken
+code in **3 of 5** mutations (a *count* of calls, a *string* still
+present under dead code, and an assertion matching **the comment above
+the line** rather than the code); all three now assert the specific
+expression — **5/5 fail, baseline 11/11**. **TWO MEASUREMENT TRAPS**
+cost false readings: the pixel gate reused ONE browser context so the
+"OFF" state inherited the layer from `localStorage` (20 px against a
+working overlay — **fresh context per state** is the gate), and the
+walk's own success made a *cached* answer look like a *slow* one.
+**Live, 7/7**: 3D population key/paint **40.8 %**/attribution/no
+errors · 2D z14 **4.58 %** (was 0.01 %) · satellite **20 tiles, 0
+placeholders, 87.6 % painted** (was 0 px). Known issue **Q-N67**: the
+satellite imagery is 27 days old and nothing says so (`X-Tile-Date` is
+returned and never read).
 **Latest run (2026-11-28, the basin scheme + weight in the URL, and the
 internal-basins audit — the close-out):**
 frontend **1938 pass / 0 fail** (111 files). One **new behavioural**
@@ -65,19 +100,28 @@ optional fields, `persist:false` on every path). Measured end-to-end
 with Playwright: a fresh profile preferring **red/3px** opening a link
 saying **`basins=major:black:10`** renders `stroke-width: 10px` /
 `rgb(10,10,10)` / 235 paths while `localStorage` still reads **red / 3**
-— **0 page errors**. **The internal-basins report is a VERIFICATION,
-not a fix**: all 281 render globally and correctly (source has exactly
-281 `TO_BAS = -888`; `--verify-only` passes 14 probes; magenta overlay
-lands the outlines on Sahara/Arabia/Turan/western US/Atacama/Kalahari/
-Australia), and the reason it does not tile the globe like Major is
-hydrology — **20 M km² against 147 M**, 13× less screen at the same
-view. Full detail in the System Health rows. Change is **five files**
-(`app.js`, `basin-layer.js`, `map-presets.js`, `globe.js`,
-`styles.css`) plus two test files and this README. Tokens
-`202611281044` via **`bump_frontend.sh`** (not `bump_asset_token.sh`:
-the lazy chunks must move with `app.js` or `frontend-hygiene` fails).
-**Data Quality & Provenance is untouched** — no dataset, no licence, no
-`verify()` moved.
+— **0 page errors**. **The internal-basins report started as a
+VERIFICATION and became a FIX**: all 281 did render correctly (source =
+published, 281 = 281 name-by-name, 0 missing / 0 extra), but the owner
+was right that something was wrong — the levels were **alternatives**,
+so choosing Internal *removed* Major's 235 and blanked the humid world.
+**The internal levels are now `MAJOR ∪ INTERNAL` = 516**, built that
+way by `_union_with_major()`: **281 → 516 features, 192 → 411 on
+screen** at his own URL, 0 empty paths, 0 page errors. `verify()` moved
+WITH the file (see below). Change is **five files** (`app.js`,
+`basin-layer.js`, `map-presets.js`, `globe.js`, `styles.css`) plus
+`scripts/basin_build.py`, a **full data rebuild**, four test files and
+this README. Tokens `202611281426` via `bump_asset_token.sh`
+(`basin-layer.js` only — `app.js` did not move this round, so the
+chunks did not need to).
+**Data Quality & Provenance: no dataset and no licence moved**, but
+`verify()` DID — `all_kind` became `min_kind`, the count/area ranges
+moved with the merged file, and the place probes now accept a point
+contained by ANY basin (the union overlaps; first-hit-wins would reject
+a correct build on file order). All four levels pass: **235 / 235 /
+516 / 516, 15+15+14+14 probes OK**. `BUILD` in `basin-layer.js`
+`202611201 → 202611281` — the data files changed behind a `?v=`, and a
+stale token would have served the old 281-feature files for a year.
 **Latest run (2026-11-28, the search that said "74 stories" over an
 empty map — the close-out):**
 frontend **1922 pass / 0 fail** (110 files), API search **47 pass /
@@ -641,10 +685,20 @@ Full-codebase review was completed 2026-09-26. See:
 
 | Area | Status | What it was |
 |---|---|---|
+| 🧪 **THE MIRRORED-WIND CONTROL COULD NOT FAIL — and the audit exited 1 on every run while its own test stayed green** | ✅ fixed (11-29) | Found by running `python3 -m worker.gfs_verify --field pressure` as a close-out check: **exit 1**, `PROBLEMS: ✗ the geostrophic cross-check does NOT notice a mirrored wind field — it has no teeth`, `control_mirrored_wind detected=False` at a median of **41.1° against the 45° gate**. **THE CONTROL FLIPPED `u` ALONE.** Zonal wind is nearly **symmetric about the equator** — the easterly trades sit in both hemispheres and the westerlies in both mid-latitudes — so reversing `u`’s rows leaves a field that still lines up with the pressure, while `v`, which carries the cross-isobar friction signal, was left untouched. **MEASURED ON THE REAL 2026-11-29 18Z GFS FIELD** (median angle off geostrophic): original **22.4°** · flip `u` alone **41.7°** (under the gate) · flip both rows **73.1°** · true mirror **69.1°** · swap u/v **93.6°** · negate v **73.4°** · negate u **106.6°** — **the shipped form was the only one of seven that failed to detect.** **WHY ITS OWN TEST COULD NOT CATCH IT:** `test_a_mirrored_wind_is_detected` builds `u` from `synthetic_pressure()`, whose lat term is `sin(k·lat)` — so `dp/dy` is **even** and `f` is **odd**, making `u = −dpdy/(ρf)` **odd** about the equator. Reversing an odd function flips its sign, so the test always noticed. **Real `u` is even; the fixture was the opposite of the data.** A gate that passes on a fixture the real data does not resemble is not a gate — the same trap as the source-shape tests recorded elsewhere in this file. **THE FIX IS A TESTABLE FUNCTION, `mirrored_wind_control()`,** injecting two faults that are *real bugs*, not abstractions: **rows reversed** (the grid upside down — a `jScansPositively` misread) and **u/v swapped** (the module docstring’s own failure mode). A **true mirror** (flip rows + negate `v`) also works on real data but is a **no-op on a perfectly equatorially-symmetric field** — even `u` and odd `v` mirror back onto themselves — so it cannot be pinned by a unit test and is deliberately **not** relied on; that is recorded in the docstring so nobody adds it back as if it were coverage. **MEASURED AFTER: `detected=True`, rows 72.7° / swap 92.8°, audit exits 0** and prints *"✓ the three GFS overlays agree with each other and with the analysis"* (isobars unchanged: 1,097 lines, p95 **0.019 hPa**, `grid_deg 0.25`, 18Z). **THE NEW TEST BUILDS THE FIXTURE THE OTHER WAY ROUND** — an **even** lat term (`cos`) so `dp/dy` is odd and `u` comes out **even**, with `v` antisymmetric as the Hadley cells are, balanced against the same pressure so the baseline starts healthy — and it **asserts the defect directly**: `u[::-1] == u`, and that the old `u`-only form stays **≤ 45°** while the shipped control must exceed it on both faults. **MUTATION-CHECKED: restoring the `u`-only form takes the suite red** (1 failed / 24 passed). It is **not in CI or cron** (a manual tool), so nothing automated was red — but a control that cannot fail is worthless the moment it is relied on. Suites: worker **195 pass**, frontend **1985 pass / 0 fail**, `security_check.py` **new=0**. |
+| 🛰️ **THE SATELLITE OVERLAY HAD BEEN BLANK — a cached resolution poisoned every OLDER date, and NASA stalled 27 days past our walk-back window** | ✅ fixed (11-29) | Found while closing out the population port, when `tile-proxy.test.ts` would not go green. **TWO INDEPENDENT DEFECTS, EACH MEASURED.** **(1) THE CACHE WAS CONSULTED BEFORE THE "a pinned date is served as asked" RULE.** `resolveDate()` cached the resolution of a RECENT request and tested it with `hit.date >= requested` — which is true for **every date older than the cached one**. So one recent request poisoned the whole hour: asking for **2026-10-01** answered with the cached **2026-11-29**, the origin 404'd on THAT, and a tile the origin held came back as the blank placeholder. **MEASURED, proxy against origin, same three dates:** proxy **70 B / 70 B / 70 B** against GIBS **15,623 B / 13,964 B / 16,774 B** for 2026-10-01, 2026-09-15 and 2026-11-02. The two guards now run **before** the cache, and the cache answers with **min(hit.date, requested)** — a cached newer date is never handed to an older request (the proxy never answers later than asked) while a cached older date IS the newest published one the walk found. After: all four probe dates serve their **own** real tile with their **own** `x-tile-date`. **(2) THE WALK-BACK COULD NOT REACH THE NEWEST REAL IMAGE.** NASA's own WMTS capabilities give `VIIRS_SNPP_CorrectedReflectance_TrueColor` a **Default of 2026-11-02** while the request was for 11-29 — a **27-day publication stall**, twice the fortnight the walk covered. So the walk failed, the proxy served the placeholder, and **the overlay drew nothing: measured 0 of 540,000 pixels** between it on and off. (Rain was fine at 11-28 — it was that one product.) The window is **14 → 45 days** (`WALK_BACK_DAYS`), named and commented with the capabilities evidence rather than a round number. **THE PROBE GOT CHEAPER AS THE WINDOW GOT LONGER, OR IT WOULD HAVE BEEN A TRADE, NOT A FIX.** Measured: the old 15-day walk at three attempts cost **12.5 s** on its first call; at one attempt a day it is **~275 ms**, so the 45-day walk that now FINDS the image costs **1.93 s** — *less* than the old one that returned nothing. The tile fetch keeps its retries (a flaky CDN must not report a tile that exists as missing); on the walk a mistyped miss merely lands a day earlier, which is the walk's whole job. **AND THE SUCCESS BROKE THE CACHE, WHICH I CAUGHT BY MEASURING SIX REQUESTS INSTEAD OF ONE.** The cache test was `hit.date >= requested`, which held only while a walk always FAILED (it cached `requested`). The moment the walk began SUCCEEDING with an older date, `11-02 >= 11-29` was false forever — **six consecutive requests measured 1.6-1.9 s each**, i.e. a 28-day walk re-running for every tile of a screenful instead of once an hour. After `min()`: **1.93 s first, then 0.17 s**. **THE OVERLAY NOW PAINTS: 0 px → 474,327 of 540,000 (87.84 %)**, 16 tiles fetched, **0 placeholders**, every one `x-tile-date: 2026-11-02`. **THE MEASUREMENT'S OWN TRAP, because it cost me two false "still blank" readings:** the pixel gate compared two loads in ONE browser context, and the second load's `overlay=` did not clear what the first had **persisted to localStorage** — so "OFF" still had the layer and the diff read 20-28 px (the attribution credit) over a working overlay. **Fresh context per state** is the correct gate: ON 16 tiles / OFF 0 tiles / 87.84 % changed. The same rule as the wind-containment and tile-heal gates — photograph a state you know is the state. **THE TEST'S DATE WAS BAKED IN, WHICH IS A DATE WITH AN EXPIRY.** `tile-proxy.test.ts` asked for the literal `2026-11-03`: it passed while that date sat inside the window, then went red on its own when it aged past the fortnight — and by then NASA had stalled too, so the tile did not exist either. It asks **today()** now, so the walk is exercised for as long as the suite runs. Tests: **tile-proxy 9 → 11 pass / 0 fail** (the new gate is red against the pre-fix code with `Expected: "2010-01-01" / Received: "2026-11-28"`), **tile-mirror 10**, **image-proxy 6**; frontend **1985 pass / 0 fail**; `validate-api.sh` ✅. |
+| 🧪 **ONE TEST FILE LEFT A FAKE DATABASE FOR THE WHOLE SUITE — `mock.restore()` does not undo `mock.module()`** | ✅ fixed (11-29) | Found while gating the isobar product change: `api/tests/weather-isobars.test.ts` failed **8 of its own tests in a full `bun test` run (3 pre-existing + 5 new) while passing 27/27 alone** — and the **clean checkout failed 3 of them too**, so it was not the new code. **THE MECHANISM, MEASURED DIRECTLY:** `tests/collab.test.ts` swaps `getDb()` for a stub with `mock.module("../src/db.js", …)` in a `beforeEach`, and undoes it in `afterEach` with `mock.restore()` — **which does not reverse `mock.module`**. A probe that installs a module mock, calls `mock.restore()`, then re-reads the module gets **the stub back** (`after fake= true`). `src/db.ts` states the reason in its own comment: **bun runs test files IN PARALLEL (max-concurrency 20) against one shared module registry**, so a stub that answers *every* query with `[]` empties **every other file's tables** for the rest of the process — `weather-isobars`' fixture insert "succeeded" against the stub and the route then read an empty table, so `sources.gfs` came back `undefined` and the label fell back to the static string. **THE FIX IS A PASS-THROUGH, NOT AN UNDO** — an undo is not available, and files run in parallel, so ordering cannot be relied on. `installFakeDb()` now answers only SQL naming a `collab_*` table (nothing outside that route touches one) and **forwards everything else to the real pool**, with `unsafe`/`begin`/`listen`/`transaction` delegated too — a stub that *throws* on `.begin` would turn a passing test into a 500. `adminAuth` is different and keeps its `afterAll` restore: a stub answering `ok: true` for every caller would wave through exactly the requests another file's auth test exists to reject. **MEASURED: the suite went 135 fail → 70 fail**, with **weather-isobars 0 failures** in two consecutive full runs (it was 8). The remaining ~70 are the documented parallel `truncateAll` race (AGENTS.md) — they **shift names between runs** (5 different tests failed in run 2 than run 1) and every one passes in isolation (`pins` 12/12, `admin` 10/10), which is what a race looks like and a regression does not. `collab` itself: **23 pass / 0 fail**, alone and paired with the file it used to break. |
+| 🧍 **POPULATION WAS MISSING FROM THE 3D GLOBE (and the 2D layer went BLANK past z13) — plus twenty overlays on the globe credited nobody** | ✅ shipped (11-29) | Owner: *"why cant we get the population overlay working for 3d mode? it works for 2d?"* — with his globe link and the flat layers row pasted. **IT WAS NEVER BROKEN — IT WAS NEVER PORTED.** `globe.js`'s `OVERLAYS` table had no `population` entry, so there was no checkbox and no MapLibre source; the live toggle list confirmed **21 keys, none of them population**. The reason was written down in `panel-parity.bun.test.js`: *"hotlinked FAO WMTS — the globe would need its own GetTile template and a per-tile attribution"* — **and that reason had gone STALE**: since the tile mirror landed the flat map fetches `/api/tile/mirror/worldpop/{z}/{x}/{y}`, **which IS an XYZ template**, and the globe already draped the identical route for geology (`/api/tile/mirror/macrostrat/{z}/{x}/{y}`). The blocker had evaporated; only the entry was missing. **Ported**: `population` in `OVERLAYS` (raster, `maxzoom: 15`, opacity **1** = the flat map's measured default) + the `population -> population-density-worldpop-1-km` alias in `view-handoff.js` + the `NOT_PORTED` entry deleted (its reason now recorded *beside* HWSD's, so the history is not lost). **MEASURED before/after on the live globe**: the key appears in the panel, the source loads, and **291,063 of 825,000 pixels (35.28 %)** change between the layer on and off — a checkbox that draws nothing would have been the same bug in a new place. **THE SECOND DEFECT WAS ON THE 2D MAP, FOUND ON THE WAY**: `population-layer.js` declares `MAX_NATIVE_ZOOM = 15` but the mirror's `worldpop.maxZoom` was **13**, so zooming past z13 the layer asked for z14/z15 and got `x-tile-mirror: placeholder; beyond maxZoom 13` (70 bytes) — **24 tile requests, every one a transparent placeholder, and the ON vs OFF screenshots differed by 60 pixels (0.01 %): the attribution credit and nothing else.** The checkbox stayed ticked over an empty map. FAO was probed at z13-z16 over **Paris, Dhaka and Lagos**: real varied colour through z16 (20 distinct colours at z13, 6 at z14, 5 at z15), then **one flat colour from z17 up** — so 15 is the layer's own ceiling and the origin has it. Mirror raised to **15**, guarded by a new test that reads the LAYER'S declaration rather than restating 15 (a copied constant is the second source of truth that drifts) and **mutation-checked: putting the cap back to 13 fails it** with *"population-layer.js asks to z15 but the mirror stops at z13"*. **THE THIRD DEFECT WAS THE GLOBE'S ATTRIBUTION — TWENTY CC BY / CC BY-SA OVERLAYS AND NOBODY WAS CREDITED.** Measured with Koppen + Cropland switched on: **every source except the basemap read "(no attribution)"** and the bar said only *"Source: Esri, Maxar, Earthstar Geographics \| MapLibre"*. Leaflet prints `options.attribution`; MapLibre reads **`source.attribution`**, and nothing had ever set it. **THE MECHANISM IS BETTER THAN IT LOOKS**: MapLibre credits a source only while a layer USING it is visible — so a credit **appears and disappears with its checkbox**, exactly Leaflet's behaviour (proved by toggling a hidden layer: hidden -> no credit, visible -> credit, hidden -> gone again). **ATTRIBUTION IS ASSIGNED AFTER `addSource`, NEVER PASSED IN THE SPEC**: the **IMAGE** source schema has no `attribution` property, so passing one is a validation error that **refuses to create the source** (measured: `sources.c: unknown property "attribution"`, console error, no layer) — which would have blanked the temperature, lightning, magnetic-wash and wind-speed fields. Raster and GeoJSON *do* accept it, so **a test that only checked those two would pass against code that breaks the image fields**; one post-hoc path serves all three (verified: all three credit, **0 console errors**). **TWO OVERLAYS CANNOT HAVE A STATIC STRING**: SOIL follows the property (nine are ISRIC's, the USDA orders are OpenLandMap's) and ISOBARS follows the analysis **the API actually answered with** — because `source=hrrr` outside CONUS **falls back to gfs** (measured: asking for hrrr over Europe returned `source: gfs`), so crediting the requested source would name the wrong publisher; ECMWF's Terms of Use require *their* wording, prominently. **THE CANVAS ANIMATIONS (wind, ocean currents) HAVE NO MAPLIBRE SOURCE AT ALL**, so they got an empty source + zero-feature line layer whose **visibility is the credit's on/off switch** — the layer draws nothing, it exists purely to be visible — and `applyVisibility()` toggles it alongside the canvas, or the credit would stay after switch-off. **THE GATE IS `globe-attribution.bun.test.js` (11)**: every `OVERLAYS` entry has a non-blank credit; each static string is **the flat map's own** (extracted from the layer module, not restated); the isobar trio is `isobar-layer.js`'s `SOURCE_ATTRIBUTIONS` **byte-identical**; **no `addSource` spec carries `attribution`**; `addOverlay`'s tail credits what it made; the credit layer is toggled; the isobar credit reads `data.source`. **MUTATION-CHECKED — the first draft of this gate PASSED AGAINST BROKEN CODE in 3 of 5 mutations**, exactly the trap AGENTS.md warns about: removing `creditSource(o.key, credit)` survived because a **count** of `creditSource(` calls still reached six from the loaders; dead-coding the credit-layer guard (`if (false && ...)`) survived because the **string** `-credit` was still present; and swapping `data.source` for `isoSourceInUse` survived because an assertion on `data.source` matched **the comment above the call, not the code**. All three now assert the specific call/expression — **5/5 mutations fail, baseline 11/11**. **A FOURTH GATE WAS WIDENED, NOT WEAKENED**: `globe.bun.test.js` demanded `opacity: 0.\d+`, which **rejected the correct `opacity: 1`** (population's real default, measured 100 % on the flat slider) while still accepting any `0.5` — it now asserts **a present number in [0,1]** and fails a missing or `opacity: 100` value. **panel-parity's default-opacity check now includes population** (it had fallen through to *"not statically knowable"* — silently skipping the one overlay being added). Tests: **`globe-attribution.bun.test.js` (11, new)**, `panel-parity` **15**, `view-handoff` **26**, `globe` **35**, `tile-mirror` **10 (+2 new)**; frontend **1985 pass / 0 fail**; `validate-api.sh` ✅. |
+| 🧱 **DEAD MAP TILES WERE NEVER RETRIED — a tile that failed sat there until the reader PANNED; a 60 s sweep now restores it** | ✅ shipped (11-29) | Owner: *"clean up these bad tile loading problem after say 1 min or 2 min? we see blue tiles sometimes on playwrite.. for example <link>"* — the SAME defect he first reported 11-19 (*"if you wait like 2 min or 3 min finally the last tiles will all turn blue .. you maybe even have to pan around the map"*), whose **staging** half was fixed 11-20 (the deferred-overlay queue now drains on every outcome). **THIS IS THE OTHER HALF: NOTHING RETRIED A TILE THAT FAILED ON ITS OWN.** The vendored Leaflet's `_tileOnError` only swaps in `errorTileUrl` (unset) and reports — the dead `<img>` keeps its failed src **until the view changes**, which is exactly the owner's *"you have to pan"*. **WHAT "BLUE" IS, MEASURED — three candidates, all now known.** (1) Every failure in this stack is answered with a **1×1 transparent PNG** (tileMirror's `PLACEHOLDER_PNG`, the NASA proxy; the service worker's `tileFallback` is translucent **RED** `(255,0,0,127)`), and Leaflet's `_initTile` sets an explicit **256 px box** on every tile img — so **a 1×1 source STRETCHES into a solid-coloured rectangle**. (2) A transparent one shows `.leaflet-container`'s own background — **`rgb(221,221,221)` light grey**, NOT the page's `--bg` `#0b0f14` (both measured through `getComputedStyle`; the first hypothesis — navy background through dead tiles — was wrong for exactly this reason). (3) **The blue itself is FAO's WorldPop population layer — blue-DOMINANT BY DESIGN**: fetched through the mirror at the owner's own z10 tiles, **47–72 % of sampled pixels are blue**, top colour `(72,72,216)` — a hole under it reads as a blue rectangle, and a population tile arriving late turns a grey hole blue (his own 11-19 words). **THE FIX — `public_html/tile-heal.js`**, a sweep every **60 s** (first at +60 s — the owner's *"after say 1 min or 2 min"*): `naturalWidth===0` (**failed**), `1×1` (**placeholder**) and **hung** (`!complete` for >60 s) → re-requested with a cache-busting `xyzo_heal=N`. **The first sighting of an incomplete tile is only STAMPED, never retried** — a cold FAO tile takes 1.5–2 s and must not be punished; only a tile still incomplete a full sweep later is hung. **The bust REPLACES, never appends** (three retries carry one param), `?v=` build tokens ride through (the FAO rivers proxy *requires* its `v`), and the mirror/proxies parse path segments only, so the param is invisible server-side. **Bounded at 3 tries per tile ELEMENT** — a genuinely absent tile (a GIBS ocean cell) must not be re-requested forever — counter reset when a tile loads; visible tiles only (`offsetParent`, so a hidden zoom container costs no requests). **RE-SETTING `src` IS THE WHOLE INTEGRATION**: it fires Leaflet's own bound `_tileOnLoad → _tileReady`, so the healed tile fades in exactly as if it had loaded first time; no Leaflet `_tiles` bookkeeping is touched. **MEASURED — `scripts/tile_heal_check.py`, 6/6:** `/api/tile/mirror/esri-imagery/**` BLOCKED at the route → **24 dead tiles** and a broken-state screenshot (*"or the test proves nothing"*) → unblocked → **no pan, no reload** → one sweep: `healed=24`, **dead 24 → 0**, and **the pixels come back: mean \|A−B\| = 85.0** (0–255) — because a DOM assertion alone would pass a fix that re-marks imgs without fetching, the screenshot diff IS the gate. **THE GATE'S OWN TRAP:** screenshotting the instant `naturalWidth` flips catches Leaflet's `_tileReady` fade at opacity ~0 and reported **4.0** for a fully restored map; a 2 s settle → **85.0** — photograph the FINISHED state, the same rule as the wind-containment trap. **THE NATURAL REPRO DID NOT FIRE IN THREE INSTRUMENTED RUNS (Q-N64)** — `scripts/blue_tile_check.py` (new: screenshots at 15…165 s, blue-cluster classification, the `X-Tile-Mirror` reason for every tile response, `elementFromPoint` under the blue) saw 72/72 tiles loaded and 0 console errors every time, and its own response log was EMPTY for two runs because **`r.headers`/`r.status` are PROPERTIES in the Python Playwright API** — calling them raised TypeError, swallowed by a bare `except`, which reads like a clean server. The failure is intermittent; the heal covers the class whichever reason carries it. Tests: **`tile-heal.bun.test.js` (24 — EXECUTES `classify`/`bustUrl`/`sweep` against stub DOMs, not a source grep)**; suite closed at **1985 pass / 0 fail** (114 files) — an interim run during this change showed **1970 / 4**, all four from a CONCURRENT session's then-in-progress globe `population` port (none touched this change; this change's own surface was **76/76** throughout), and they went green when that work landed. |
+| 🧭 **THE MAGNETIC OVERLAY'S LINES BROKE IN THE SAME PLACE — a 1° grid merged with a 0.25° tolerance** | ✅ fixed (11-29) | Found while fixing the pressure lines (row above): `worker/magmap.py` has **`GRID_STEP_DEG = 1.0`** and **`MERGE_TOL_DEG = 0.25`** — the identical mismatch, except here it is *permanent* rather than a fallback, because the WMM grid has always been 1° and the tolerance was carried over from the isobar pipeline where one cell IS 0.25°. **MEASURED ON THE PUBLISHED LINE SETS**, counting only same-level endpoint pairs that are close AND continue in the same heading (a real break, not two contours passing by): **3,679 breaks across 4,880 lines → 2,412 across 3,532**, with sharp corners (>40°) **41 (0.080 %) → 18 (0.034 %)** and **0 zero-length segments** (was 2). The break was visible: at level 22 near (158°E, 45°S) the contour stopped and restarted, four pieces with gaps of 0.25°/0.38°/0.96° between them — verified by **direction** rather than distance, because the three junctions turn only **6.5° / 3.0° / 20.7°**, i.e. they carry straight on. Playwright at zoom 9 on the same spot: **before, two line ends with open water between them; after, one continuous curve.** **WIDENING THE TOLERANCE ALONE WAS A REGRESSION, AND IT IS RECORDED SO IT IS NOT REPEATED**: at one cell with no other change the breaks fell to 1,455 but sharp corners rose **41 → 1,287 (0.080 % → 2.312 %)** with a **173.9°** reversal — `_join_pieces()`'s projection test bounds how far ALONG the previous piece the partner starts, never how far OFF it sits, so a search radius of a whole cell welds sideways strands into staircases. **TWO GUARDS, EACH MEASURED:** `JOIN_PERP_FRACTION = 0.25` (the partner must start ON the previous piece's path — this alone took sharp corners to 424) and `JOIN_TURN_MAX_DEG = 30` applied to **both** corners the join touches (`cut`, and `b[1]`, whose neighbour changes when `b` is welded on) — together **18 sharp corners**, better than the pre-fix 41. **THE FIRST GUARD I WROTE MEASURED THE WRONG ANGLE** — it compared the two pieces' headings instead of the turn on the line that gets drawn, and moved the count only 1,282 → 1,197; running it on `merged` is the whole difference. **AND THE WORST VERTEX IS NOT A DEFECT**: it is a genuine contour TIP (isoporics-i level 0.05 at ~124°E 84°N, where the line doubles back) — the pre-fix set carries the *same* tip at 86°. A tip turns hard because it is a tip; it is geometry, not a join. **A THIRD TRAP: `lines_to_geojson()` rounds to 3 decimals**, so two distinct points centimetres apart collapse into one and leave a **zero-length segment** — invisible when drawn, but its turn is undefined noise, and it measured as that 173.9° "corner". Deduplicated in `_dedup_consecutive()` where the collapse happens; published files now carry **0**. Tests: `worker/tests/test_magmap.py` **89 → 94** (+5), **all three new gates mutation-checked** (removing `merge_tol_for`, guard 2 or guard 3 takes the suite red). `verify()` runs on every build and stayed green. Suites: **184 pass** (magmap + isobars + gfs_verify) / frontend **1950 pass / 0 fail**. |
+| 💥 **ONE BAD PROMISE TOOK THE WHOLE SITE DOWN — an unregistered job kind, and a `try/catch` that could not catch it** | ✅ fixed (11-29) | Owner pasted five console lines: `ERR_QUIC_PROTOCOL_ERROR` on `/api/feed/live/stream`, then **502** on `/api/sysload`, `/api/ai-status`, `/api/version`, then 502 on the stream again — and asked whether another AI had already fixed them. **NOT ALREADY FIXED** — no branch, no stash, no working-tree change touched these files. **ONE ROOT CAUSE, AND THE TIMING PROVES IT.** `01:41:36` `[auto-discover] Low coverage (1 articles) at 26.34,-93.30` schedules a 5 s timer → `01:41:41` `TypeError: undefined is not an object (evaluating 'config.softCap')` at `enqueueOrSpawn.ts:60` → `Bun v1.3.13` → `Main process exited, status=1`. Caddy logged `aborting with incomplete response … reading: unexpected EOF` on the two live SSE streams **in the same second** — that is the QUIC error, a stream killed mid-response, not a protocol fault. **THE BUG: `enqueueOrSpawn("fetch", …)` used a job kind registered NOWHERE** — absent from `KIND_CONFIG`, from the Postgres `job_kind` enum *and* from `worker/dispatcher.py`'s `HANDLERS`, so `KIND_CONFIG["fetch"]` was `undefined`. **WHY IT KILLED THE SITE INSTEAD OF 500-ING ONE REQUEST:** the call sat inside `setTimeout` wrapped in `try/catch` — but `enqueueOrSpawn` is **async**, so the throw became a *rejected promise* and a synchronous catch cannot reach it; Bun exits on an unhandled rejection. **THE OUTAGE WAS 27 s AGAINST CADDY'S 20 s `lb_try_duration`**, which is why the 502s surfaced at all: crash `01:41:41` → ExecStartPre `validate-api.sh` (~6 s) → **`api_watchdog` restarted it AGAIN at `01:42:02` while it was still booting** → `listening` `01:42:08`. **FIXES, FOUR LAYERS.** **(1) BOTH DEAD TRIGGERS REMOVED** — `explore.ts`'s `add-sources` (1 s) and `auto-discover` (5 s) timers. They were also *redundant*: `xyzo-fast-fetcher` (5 min) and `xyzo-fetcher` (15 min) claim a source whose `last_polled_at IS NULL`, which is exactly what a just-inserted row is, so a new source is picked up on the next tick anyway — and a real `fetch` job would have been *worse*, because `fetch_all()` sweeps every enabled source (**40–60 min**) and would pin a dispatcher slot. **(2) `/api/audio/fetch` REMOVED** — same unregistered kind (`audio_fetch`), **plus a second independent defect**: it read `job.id`, which is not a field on `enqueueOrSpawn`'s async result (`{kind,requestId,statusUrl}`), so it would have answered `{ok:true,job_id:undefined}`; and **nothing in `public_html` calls `/api/audio/*`**, so no UI lost a button. Its `worker/audio_fetch.py` handler and `HANDLERS` entry are untouched. **(3) `enqueueOrSpawn` NOW FAILS LEGIBLY** — a guard **before any `await`**, so a bad kind rejects on the microtask queue *without opening a Postgres query*, naming the kind, all three registration points and the calling site: `Unknown job kind "fetch". It must be registered in KIND_CONFIG …, in the Postgres `job_kind` enum, and in worker/dispatcher.py HANDLERS. Known kinds: … (called from …)`. **(4) `server.ts` ABSORBS UNHANDLED REJECTIONS** — `process.on("unhandledRejection")` at **module scope, above `new Hono()`**, logging the full stack and **continuing**. Bun's default is `exit(1)` — which is right for a script and wrong for a server: the cost of the next bad promise drops from *"whole site down for 27 s"* to *"one line in `journalctl`"*. Deliberately **not** handling `uncaughtException` — an exception leaves unknown process state (a half-written response, a torn transaction) and Bun's own guidance is to exit; a rejected promise carries no such state, which is exactly why it is safe to absorb. **GATE: `api/tests/queue/job-kind-registration.test.ts` (8)** — a call-site **scan** over `api/src` (comments stripped first: the fix's own explanatory comments quote the removed call, so an unstripped scanner would fail on the words that record the removal) asserting every `enqueueOrSpawn("literal")` is a `KIND_CONFIG` key, **plus behavioural tests** that RUN the guard against a bogus kind and assert the message names all three layers and does **not** contain `config.softCap`. **MUTATION-CHECKED: re-adding `enqueueOrSpawn("fetch")` to `explore.ts` takes it to 6 pass / 2 fail**, so the gate reads real call sites rather than a hand-kept allowlist (an allowlist cannot catch a kind nobody listed). **A test bug caught by its own run:** the `armed BEFORE the app` assertion used `indexOf("new Hono()")`, which matched the *comment* above the handler quoting that very phrase and reported the guard as being after the app — fixed to `search(/const app = new Hono\(\);/)`, i.e. **the gate must read code, not prose**. `validate-api.sh --quick` ✅; frontend **1950 pass / 0 fail** (112 files); `bun test tests/queue/` **38 pass / 0 fail**. **STILL OPEN — see Known Issues:** the watchdog restarting a still-booting API, and Caddy's 20 s retry against a 27 s outage. |
+| 🛰️ **THE 3D GLOBE HAD NO SATELLITE VIEW — a click on the globe offered nothing where the flat map offers Google satellite of that exact point** | ✅ shipped (11-29) | Owner ask (chose *both*: a chip on an empty click AND a satellite button in the pin popup; mini Esri map + Google/Bing links): give the globe the same satellite affordance the 2D map has. **THE GLOBE IS A SEPARATE PAGE — `globe.html` loads NEITHER `app.js` NOR `styles.css` — so nothing could be reused**: `openSatellitePopup`, the lone-click chip, both deep-link builders and every style live in `globe.js` / `globe.css`. The builders are pure functions of two numbers, so `globe-satellite.bun.test.js` **EXECUTES both copies** (app.js's and globe.js's) against the same inputs and demands byte-identical output — the fault/isobar `wrapLine` parity arrangement, not a grep. **THE OFFER IS TWO-PHASE, EXACTLY AS IN 2D**: a lone click drops a chip that is `pointer-events:none` for **520 ms** (the double-click-zoom window — the second click of a double-click must reach the map through it), then gains `.is-satellite` and auto-hides 3200 ms later; it is removed on `movestart` / `zoomstart` / `dblclick` / `projectiontransition` because it is pinned in CONTAINER pixels. **A PIN CLICK NEVER SPAWNS IT**: MapLibre fires one `click` and every listener sees it, so the offer asks the same `queryRenderedFeatures(e.point, { layers: ["pins"] })` question the pins listener asks and stands down — the story popup carries its own 🛰️ Satellite button instead (delegated from the POPUP element, the story popup `remove()`d first — one popup at a time, they share an anchor). **THE MINI MAP IS A SECOND MAPLIBRE INSTANCE WITH ITS OWN WEBGL CONTEXT**: singleton `_satPopup` / `_satMiniMap`, the host found THROUGH `popup.getElement().querySelector(".sat-popup-map")` — never a document-wide id, the flat map's "already initialized" rule — built on a 60 ms timer **cancelled if the popup closed first**, and destroyed on `popup.on("close")` (audited `{popupOpen:false, miniOpen:false}` after close, so no context leaks). It draws `/api/tile/mirror/esri-imagery/…` — our own request-driven mirror, already licensed (`docs/DATA_LICENSES.md` §Esri) — with **"Source: Esri, Maxar, Earthstar Geographics"** in the mini map's style, and `maxWidth` clamped to the viewport (MapLibre's default 240 px is far too narrow for a mini map). **`scrollZoom` STAYS ON HERE — THE ONE DELIBERATE DIVERGENCE FROM 2D**: the flat map sets `scrollWheelZoom:false` because its popup sits INSIDE Leaflet's map container and the wheel must keep reaching the outer map; MapLibre binds its events on the CANVAS container, a SIBLING of the popup, so a wheel over this popup can never reach the globe and disabling it would only leave a dead zone. **MEASURED (`python3 scripts/globe_satellite_check.py`, live site: 19/19, three consecutive runs):** gate **519.9 ms**, Esri **6 tile requests** through the proxy, Google/Bing links carrying the exact clicked point (5 dp), the mini map destroyed on close, **0 page errors**. **THE AUDIT'S OWN FOUR TRAPS, each measured:** (1) `map.project()` returns CONTAINER-relative pixels but Playwright clicks in PAGE pixels — `#globe` starts at `left:296px` on a wide screen, so a raw project() point lands 296 px left of the mouse and the first version reported "pin click opens no popup" as a product bug; (2) `__globePinsLoaded()` flips true BEFORE the style re-renders those pins, so a "pin-free" point chosen immediately contained pins 200 ms later — **the suppression was RIGHT and the AUDIT was racing** (a 1500 ms render wait fixed it); (3) the 520 ms gate must be timestamped by an in-page MutationObserver — a rAF sampler is frame-quantized under headless WebGL (~200 ms frames) and measured **160 ms on a real 520 ms gate**; (4) `wait_for_selector()` does NOT accept `polling=` (TypeError), and a bare `except Exception` swallowed it — every such check failed instantly while the feature worked; all waits are `wait_for_function(polling=50)` now and print their own exception. Tests: **`globe-satellite.bun.test.js` (12)**, mutation-checked (deleting `dropSatMini()` from the popup's close handler fails the gate), suite **1950 pass / 0 fail**. |
+| ⛅ **THE PRESSURE LINES DID NOT CONNECT — isobars shattered into stubs that fanned into shared points, over the whole Gulf of Mexico** | ✅ fixed (11-29) | Owner, on his own link `#26.3476,-93.3069,8/…/isobars@100/iso=0.1:pressure`: *"it looks like our pressure lines or isometric pressure lines are not connecting correctly do you see how the green lines look all messed up in this area?"* — with a Playwright screenshot. **THE PUBLISHED GFS SET WAS BUILT FROM THE 1° PRODUCT, NOT 0.25°.** NOMADS' filter server answered **404 for the 0.25° file** on the 06Z cycle at 01:28 (the fine product had not landed yet; 1° was already up), so `fetch_grib_field()` did exactly what it is written to do and fell back — `decoded GFS MSLP 181x360 (1p00)` — and contoured **a 1° grid with tolerances calibrated for 0.25°**. **`MERGE_TOL_DEG = 0.25` IS DOCUMENTED AS "one grid cell", and on a 1° grid one cell is 1°**: pieces one cell apart were tested against a quarter of a cell, so **only 5.2 % of same-level piece ends fell inside the tolerance, against 25.8 % inside one cell** — nothing rejoined. The published set came out **59,945 lines of which 43.6 % were six points or fewer** (ECMWF on its own 0.1° grid: 19,171 lines, **0.3 %**), each strand stopping and starting instead of running through. **THE FINGERPRINT THAT PROVED WHICH GRID IT WAS:** on a 1° grid every marching-squares crossing lands on a grid line, so every endpoint carries an integer coordinate — **119,890 of 119,890 endpoints had one, and 54,837 of 59,945 had BOTH** (ECMWF: **147** both-int of 18,993). Different pressure levels were terminating at the *same* point — five levels ending on exactly (-94, 27) — impossible for real isobars, and it is the "fanning" in his screenshot. **THE FIX IS ONE RULE: the merge tolerance follows the grid** (`merge_tol_for(spacing)` = `max(MERGE_TOL_DEG, spacing)`), the same move `smooth_sigma_cells()` already made for the blur. **MEASURED ON THAT REAL 1° FIELD, whole world, 0.05 hPa: as shipped 59,945 lines / 43.6 % stubs / 50,704 near-but-broken pairs → 11,405 / 0.5 % / 6,937**, against the 0.25° product's own **20,239 / 0.4 % / 15,416** — the fallback now charts as well as the fine product. **THE BRIDGE TOLERANCE DELIBERATELY DOES NOT SCALE**, measured rather than assumed: scaling `BRIDGE_TOL_DEG` alone makes it **WORSE** (66,869 lines, 33,038 stubs), because `filter_short_chains()` runs AFTER the merge, so a wide bridge keeps pieces the merge never joined; with the merge scaled, scaling the bridge changes nothing at all (identical output). **THE 0.25° AND 0.1° SOURCES ARE UNTOUCHED** — `max()` returns their own constant, so both rebuild bit-for-bit identical. **THE LIVE DATA WAS REBUILT** from the 0.25° product once it appeared (`--run 2026112906`): **59,945 → 20,239 rows, stubs 43.6 % → 0.4 %, integer-lattice endpoints 91.5 % → 4.7 %**. **PROOF ON HIS OWN URL (Playwright, same view):** before, **216 items / 121 stubs (56 %) / 53.3 vertices per line** with lines visibly crossing and stopping mid-field; after, **104 items / 0 stubs / 598.6 vertices per line**, parallel and unbroken. `python3 -m worker.gfs_verify --field pressure` is **green**: GFS **p95 0.019 / mean 0.003 hPa** on its own 0.25° field (76,124 vertices checked). **ONE TEST'S BOUND HAD TO MOVE, RE-CALIBRATED FROM THE MEASUREMENT AND NOT WEAKENED**: `test_the_rounding_is_the_last_word` sets its sharp-corner bound *between the two orders*, and at the tolerance this grid now gets those are **0.48 % (this order) vs 2.16 % (the old round→thin→merge)** — a **4.5x** separation against the old bound's 2.2x on its own 0.23 / 0.51 pair, so the gate discriminates *better* than before. Two new gates: `test_the_merge_tolerance_is_one_grid_cell` (the rule itself, including "never below the floor") and `test_a_coarse_grid_does_not_shatter_the_chart` (the regression, on a synthetic 1° field). Tests: `worker/tests/test_isobars.py` **48 → 50**, `test_gfs_verify*` **90 pass**, frontend **1938 pass / 0 fail** (111 files). **THE MAGNETIC OVERLAY HAD THE SAME DEFECT AND IS FIXED TOO** — found in the same session, measured and shipped (row above); Q-N60 now records only what remains open there. **AND THE THIRD LEG OF THIS INCIDENT SHIPPED WITH IT: NOTHING USED TO RECORD WHICH PRODUCT WON.** The fallback was invisible to the no-op guard (it compares `run_time` + `interval_hpa`, neither of which says anything about the file) and to the reader (`source_label` was the static string "NOAA GFS 0.25°" whatever had been decoded) — see the row directly below. |
+| 🏷️ **NOTHING RECORDED WHICH GRIB PRODUCT WON — a 1° build could not self-heal, and the reader was told "0.25°"** | ✅ fixed (11-29) | The third leg of the pressure-lines incident (two rows above), and the reason the first fix had to be applied by hand. The GFS fetch **falls back** from the 0.25° file to the 1° one when NOMADS has not published the fine product yet — by design, and correct — but **nothing recorded which file won**, and two things went wrong because of it. **(1) THE NO-OP GUARD COULD NOT UPGRADE.** It compares `run_time` and `interval_hpa`, and neither says anything about the product: once the 1° set was published for a cycle, every 15-minute tick correctly reported *"already published"* and skipped — and would go on skipping when 0p25 landed a few minutes later. The coarse chart stuck for the **whole cycle**; the live data had to be repaired by hand with `--run 2026112906`. **(2) THE READER WAS TOLD THE WRONG RESOLUTION.** `source_label` was the static string `SOURCE_LABELS.gfs = "NOAA GFS 0.25°"` — a property of the SOURCE, printed over whatever the DATA happened to be, so a chart contoured from 1° was credited as 0.25° in the corner credit and in the source picker. **THE FIX IS THREE PIECES, EACH WHERE THE KNOWLEDGE LIVES.** **`weather_isobars_build.product`** (migration `2026-11-29-weather-isobars-product.sql`) — the build table is where build parameters live, and its own 11-05 migration says *"any future parameter belongs here too"*; which file you cut with is exactly that. **Backfilled truthfully, not guessed**: the rows live at that moment were verified against the published geometry (0.25° = **4.7 %** of endpoints on the integer lattice, against **91.5 %** for the 1° set — a 1° crossing always lands on a grid line, so the lattice IS the fingerprint), and **NULL means *unknown*, never *rebuild***, so a row written before the column can never start a loop. **`needs_rebuild(stored, available)`** answers one question — *is the published set coarser than the cycle now offers?* — and **`find_latest_run()` now returns the finest suffix NOMADS currently serves**, which it was already probing for with HEAD requests and then **throwing away**. Three readings are deliberate: **NULL never rebuilds** (a row that cannot answer must not be asked every 15 minutes), **finer-never-downgrades** (if 0p25 is published and NOMADS later serves only 1p00, rebuilding would replace a good chart with a worse one), and **unknown-available is not actionable**. Measured on all nine combinations before wiring it in. **`labelFor(source, product)`** in `api/src/routes/weather.ts` follows the data — `1p00 → "NOAA GFS 1°"` — and falls back to the source's documented resolution when the product is unknown, because a test database seeds the lines directly and writes no build row, and a blank corner credit is worse than the documented number. **BOTH routes that print it agree** (the response's `source_label` and the meta endpoint's `label`) — they are two different handlers, and a picker that promises a resolution the lines do not have is the same lie one layer up. `product` also joins the **stats cache key**: it changes what the answer IS, so it belongs in the key of the cache that answers it (it always moves with `built` today — belt and braces, and stated as such). **THE GAP THIS CLOSES IS A REAL ONE, AND IT IS THE SHAPE OF THE WHOLE INCIDENT:** a fallback that is *correct at the moment it happens* and then *invisible to everything downstream*. The merge-tolerance fix made the 1° chart draw properly; this makes the next fallback **notice itself**. **GATES, FOUR, ALL MUTATION-CHECKED:** `worker/tests/test_isobars.py` **50 → 58** (+4 on `needs_rebuild`: rebuild-on-finer, never-on-coarse-only, never-downgrade, never-on-unknown) **plus `TestTheProductRoundTrips` (+4)** — these run the **real** `store_isobars()` against `xyzo_test` and read it back with the **real** `stored_build()`, because the API-side tests INSERT `product` by hand and therefore **cannot catch a worker that never writes it**; and `api/tests/weather-isobars.test.ts` **20 → 25** (+5: coarse labelled coarse, fine labelled fine, unknown falls back, both routes agree, product-alone invalidates the cache). **Removing the worker's INSERT, the label branch, `product` from the cache key, or letting the default guess a product each takes its own suite red.** The worker tests carry the house `assert "/xyzo_test" in DSN` guard — `store_isobars()` starts with a `DELETE`, and conftest's default DSN is the **live** database. `bash scripts/validate-api.sh` ✅, `security_check.py` **new=0**, API restarted and the live label confirmed (`NOAA GFS 0.25°` for the 12Z 0p25 build — the honest answer for the data that is actually published). Suites: worker **192 pass** (isobars + magmap + gfs_verify), api weather **35 pass**, frontend **1974 pass / 0 fail**. |
 | 🌍 **TWO dev.to STORIES WERE PINNED TO JINJA, UGANDA AT "100% CONFIDENT" — and 5,639 articles were pinned somewhere they have nothing to do with** | ✅ fixed (11-28) |Owner: *"we are still struggling placing stories at precise lat/lng and missplacing things for example in jinja uganda? these two seem wrong?"* — pasting an Apache Airflow CVE and a Pyrefly/Swift typing post, both `Jinja, UG · 100% confident`. **THE WORD WAS THE PYTHON TEMPLATE ENGINE, NOT THE TOWN.** Article 155443625 says *"processamento repetido de **templates Jinja** em dez decoradores TaskFlow"*; 154997590 carries `"jinja2.*"` in a module list. `cities_text` matched the bare token against `world_cities` **Jinja, UG (pop 279,184)** — over the 250k "medium" floor — and `disambiguate()` answered **`not_on_watchlist`**, because there was no `jinja` entry. **EVERY OTHER GUARD WAS SILENT FOR THE SAME REASON: dev.to carries `country=''`, and each of them begins `if src_country and …`** — cross-country Rule A, Rule B, the language check, and the `source_country` prior inside `disambiguate()` all short-circuit on an empty source country. The watchlist is the ONE defence that does not read the source. **THREE FIXES, EACH MEASURED.** **(1) A `jinja` WATCHLIST ENTRY** beside the existing `java`/`python`/`rosetta` tech-word entries — reject patterns for the engine (`airflow`, `taskflow`, `pyrefly`, `templates Jinja`, `import jinja`, `framework = [`), keep patterns for real Ugandan context (`uganda`, `kampala`, `nile`, and the nine towns within 60 km of Jinja read from `world_cities` — the first draft of those I wrote from memory and **none of them existed**; the gazetteer is the source). **Verified against the real texts: both reported articles REJECTED, the real Nyege Nyege festival story and three plain Nile/Uganda stories KEPT — 8/8.** Note 154997590's `jinja2` sits at char **4325**, outside `_decide()`'s 2000-char window, so that one is caught by `pyrefly` in the TITLE instead. **(2) `IGNORE_LOCATION_WORDS` 38 → 160 words** — `_regex_fallback`'s `CAPITALIZED_PHRASE` grabs the first title-cased run when the model output is unusable, and the stop list had no question words: measured **"How" = the location of 1,210 articles, "What" 454, "Why" 384, "AI" 530**. **A stop word alone only ADVANCES the regex** (`How to Route Cloudflare…` → `Route Cloudflare Workers Through`, `AI rockets…` → `Fed`), which is why (3) exists. **(3) THE GEOCODER'S QUERY IS GATED BEFORE THE NETWORK CALL** (`NON_PLACE_WORDS`, 108 words, `_names_nothing()` in `geocode.py`, called from BOTH `geocode_one` and `_geocode_one_target` through one shared helper). **THE OBVIOUS FIX — REQUIRE THE ANSWER TO MATCH THE QUERY — WAS MEASURED AND REJECTED**: over the population it applies to (unknown, ASCII, bare queries — 6.8% of articles) it scored **22 KEEP / 5 REJECT, an 18.5% false-positive rate**, while still letting `Warum` (German "why"), `Girlfriend` and `Fidelity` through; and a false reject is the expensive error, because `geocode_one() → None` marks the article **`status='unlocated'`, which is terminal** (FIX_NOTES 1.5). So the gate runs on the QUERY, and each of its 108 words was cleared against **four independent checks**: not an ISO-3166 code, not a real city in `world_cities`, not a `COUNTRY_CAPITALS`/`CITY_ALIASES` key, and — the one that earns it — **the corpus never uses it to MEAN the country it resolves to**. Check 4 is why `us`/`uk`/`eu`/`un` are EXCLUDED (*"US proposes Ukraine cede territory"*, *"UN says 25 seafarers killed"*) while `ai`/`my`/`it`/`no` are included (**0 of 530, 0 of 112, 1 of 97, 1 of 203** articles mean the country). **WHY NOMINATIM CAUSES THIS AT ALL — ASKED, NOT ASSUMED:** `AI → Anguilla` (AI is its ISO code), `AFP → Anson County Airport, North Carolina`, `CNN → Cunene Province, Angola`, `Getty Images → an office in London` — it answers *anything*, and `geocode_one()` returned **`confidence: 1.0` unconditionally**, which is the literal source of "100% confident". **THE EXISTING ROWS ARE CLEARED TOO** — `worker/cleanup_wrong_locations.py`, dry-run by default: **5,639 requeued** (4,928 gate + 530 `AI` + 126 agency + 55 wrong Jinja) to **`pending`, never `unlocated`** — some are recoverable (*"Why midterm vote-counting… in America's largest state"* carries `location_text="Why"` but is genuinely about a US state), and both queues order `fetched_at DESC` so these older rows land at the BACK and never starve new work. **AFTER: gate-list bound 4,928 → 0, `AI` 530 → 0, agency 126 → 0, Jinja row 74 → 19 with all 19 legitimate, and 0 articles newly marked `unlocated`.** **THE SCRIPT LIED ON ITS FIRST RUN, and both bugs are recorded in its docstring**: the WHERE fragments were written with an `a.` alias but executed inside `SELECT a2.id FROM news_articles a2`, so they correlated to the OUTER update row — **0 rows updated while the log reported 55** — and it returned the number it had *asked* to touch rather than the statement's `rowcount`. Fragments are alias-free now and every reported count comes from `rowcount`. **THE ANSWER-SIDE CLASS AND TOKEN CHECKS ARE NOT SHIPPED** — see Q-N59. Pinned by `worker/tests/test_jinja_watchlist.py` (9), `worker/tests/test_regex_fallback_places.py` (55), `worker/tests/test_geocode_nonplace.py` (12, including a `_Bomb` client that fails the test if Nominatim is ever queried for a non-place, and the four checks themselves so a word added without them fails the gate). |
 | 🌐 **THE 3D GLOBE DISAGREED WITH THE 2D MAP ABOUT ITS OWN DEFAULTS — soil opened on `texture` where 2D opens on `wrb`, and the basin outline was a fixed 0.8 px with no control at all** | ✅ fixed (11-28) | Owner ask: *"can we do a full review that the 2d maps have the same views as the 3d? for example we need to have the correct soil default for both? it should be wrb not 'textrue' if the 2d map is wrb? make sure when you click between 2d and 3d it saves the same settings but ONLY updates the style to 3d"* — plus *"make sure that the hydrological basins are visable like they are in the 2d map with 1px 3px 5px or 10 px boarders and you can select the color or have the same color as you had for 2d"*. **THREE SETTINGS HAD DRIFTED APART, AND THE URL WAS NOT ONE OF THEM.** Checked against the owner's OWN two example links, all six settings segments match byte-for-byte (`density=max`, `iso=0.1:pressure`, `isoSrc=gfs`, `wind=particles:speed:25`, `rivers=medium`, `basins=major`) — the handoff carries those correctly already; what it could not carry is what lives in **localStorage under two different keys**. **(1) SOIL PROPERTY.** The flat map persists `xyzo.soilProp` with default **`wrb`** (`soil-layer.js::defaultProp`); the globe persisted it *only* in its own `xyzo.globe.settings.overlays.soil.prop` and hardcoded the **texture** pyramid as its default tiles — so the two stores could never see each other and a fresh profile opened on two different soil maps. The globe now reads **`xyzo.soilProp` first** (`soilPropFor()`), defaults its tiles to `wrb`, lists `props[]` in the flat map's **`PROP_ORDER` verbatim** (that array's `[0]` *is* the fallback default, so texture-first was the second place the wrong default was written), and **writes `xyzo.soilProp` on change** — the setting is shared, only the style differs. **(2) BASIN OUTLINE WIDTH.** The globe hardcoded `"line-width": 0.8` — a number that is neither the flat map's default (1) nor any of its choices — never read `xyzo.basinWeight`, and offered no control, so thickening the basins in 2D changed nothing in 3D. It now mirrors `WEIGHT_CHOICES = [1,3,5,10]` + `DEFAULT_WEIGHT = 1` (mirrored, not imported — the flat module needs a Leaflet map to load — so a test asserts the two lists are **identical**), reads and writes the **flat map's own key**, and the `fill` branch reads the overlay's **own declared width** with `0.8` kept as the fallback for the other `fill` overlay (language regions), so the basins can be 10 px without changing it. **(3) BASIN COLOUR — it READ `xyzo.basinScheme` but could not SET it**: there was no selector in 3D at all. Both the colour dots and the width chips now sit under the globe's basins row, in the flat map's own order, and a click pushes the new values onto the **live** layers with `setPaintProperty` — `basinPaint()` runs ONCE at module load, so writing storage alone changes nothing until the next load. **`.basin-scheme-dot` had to be copied into `globe.css`**: it is styled in `styles.css`, which `globe.html` never loads, so the three colour choices would have rendered as three empty buttons. **MEASURED ON THE LIVE SITE, not read from source** (`scripts/globe_settings_parity_check.py`, Playwright, fresh profile then a round trip): **10/10** — the live MapLibre source serves `soil/wrb/tiles`, the live `basins-line` is `line-width 1` (not 0.8), picking 10 px writes `xyzo.basinWeight` *and* repaints live, picking black writes `xyzo.basinScheme` *and* repaints live, a property/width set on 2D is what 3D draws, and a property set in 3D is written back for 2D — 0 page errors. The existing `scripts/globe_handoff_check.py` still passes **7/7**. **THE TWO ASSERTION TRAPS IN THE NEW GATE, both mine:** the basin group holds colour dots *and* width chips, so a helper grabbing "the first pressed button" always answers `blue` (it has to be narrowed to `[data-basin-weight]`); and MapLibre hands back a `match` expression as a **list**, so testing it as a string failed against correct code. Tests: **`globe.bun.test.js`** (the old `props:\["texture"` assertion was *pinning the wrong default* — replaced by a parity test that diffs the globe's list against the flat map's `PROP_ORDER`) and **`globe-overlay-opacity.bun.test.js`** (+5, the mirrored weight list, the shared store both ways, the paint-derived width, the chips, the live repaint); the fill-branch window went **900 → 1500** chars because a COMMENT can push an assertion out of a fixed window. Suite **1938 pass / 0 fail** (111 files) — the count moved when the concurrent session's basin-URL work landed its own test file in the same tree. Tokens `202611281015` via `bump_frontend.sh`. |
 | 🔍 **A SEARCH THAT FOUND NOTHING ANNOUNCED "74 STORIES" — and offered a "Show All 74" button that could not show them** | ✅ fixed (11-28) | Owner: *"this seems like a serious 'search' bug? when i do a search for 'tech jinja uganda' it says there are 74 stories but the map shows nothing.. i even click [Show All 74] but it doesn't work.. says.. No pins in view for all."* **FOUR CAUSES, EACH MEASURED.** **(1) THE EXPANSION TERMS WERE AND'd WITH THE READER'S WORDS.** `searchTerms = [...queryWords, ...understood.expansion_terms]` made *"tech jinja uganda"* demand `tech AND jinja AND uganda AND innovation AND startup AND semiconductor AND chip` in ONE article. Measured live: `jinja AND uganda` = **5 articles**, `+ tech` = **0**, and the expansions made sure nothing could rescue it. **An expansion is a synonym — it exists to BROADEN, and requiring it NARROWED the search to nothing.** Now only the reader's own words are AND'd; an expansion may join the OR pass, never gate the strict one. **(2) THERE WAS NO FALLBACK.** The query now runs **twice**: strict first, and only if that returns NOTHING does it re-run with the reader's own words **OR'd**, ranked by how many of them are in the headline (weight 100000 — above every other signal in the sort combined). Three gates, each load-bearing: multi-word only (one word's strict leg already IS its own OR), empty-strict only (the moment a strict answer exists it IS the answer), and **never across a cursor** — page 2 answering "any word" under a page-1 "all words" would splice two searches into one list. The payload carries `match_mode` + `terms`, and the status line says **"matching any of: tech, jinja, uganda — none have all of them"**, so a partial match can never read as an exact one. **(3) THE 74 WAS NEVER THE SEARCH.** `/api/locations/search` counts every article tagged to the place over 90 days and **never reads the query**; glued to the place name as `Jinja, UG · 74 stories` beside the match count it read as 74 RESULTS over an empty map. It is now `Jinja, UG has 74 stories` — a fact ABOUT the place (and a MISSING count is no longer printed as zero, which would be a claim nobody checked). **"Show All 74" only ever widened the TIME WINDOW for the text query**, which cannot deliver 74 of anything — it is relabelled **"Search All Time"** and now **re-runs the search** (`searchWithTime`), because `setTimeFilter` alone leaves the status line quoting the window it just left AND clears the event markers on a comment promising *"they'll come back if the user re-submits"* — which this button did not do. A `noFrame` re-run keeps the map where the reader put it (results are global, so the view never changes what is fetched) and re-applies the hash that `runSearch`'s `replaceState` drops. **(4) THE MAP'S 30 EVENTS WERE DELETED BY THE FETCH THAT FOLLOWED THEM.** `renderEvents()` is **diff-and-replace**: a second call carrying only the location's events removes the search's. **Measured (Playwright, DOM sampling): 30 markers painted at t+1.3 s, 0 at t+4.1 s** — while the status went on saying "30 new events". It always fired, twice over: the fetch asked for the row's own name `"Jinja, UG"`, which `wordBoundaryPattern` turns into the regex `\mJinja, UG\M` — **`?q=Jinja` → 3 events, `?q=Jinja, UG` → 0** — and an empty second call is exactly what does the wiping. Now the bare place name plus a UNION render. **TWO SMALLER LIES ON THE SAME LINE:** `tfName` had no `"all"` key, so the banner read *"No pins in view for all."*; and it offered **"Switch to Past Year"** to a reader already on the widest window (`timeFilter !== "365d"` is true for `"all"`). **THE OR PASS's `ts_rank_cd` IS DEAD BY CONSTRUCTION** — `plainto_tsquery` ANDs, and the pass only runs because the strict pass came back empty, so no row can score; it still cost a `to_tsvector()` per candidate. **Measured: 4,230 ms → 3,215 ms (−24 %)** for the pass, and the predicate is **index-served** (`BitmapOr` on the trigram indexes, no seq scan — not the 37 s generic-plan trap this file records). **AND THE PRE-INDEX WAS DROPPING THE NEW FIELDS**: `worker/search_preindex.py::slim()` rebuilt the payload from an **allow-list of three keys**, so a BROAD match served from the fast path read as a STRICT one — the exact lie the field exists to prevent, reintroduced one layer above the code that removed it. It now copies the payload and deletes nothing but `word_freq`, so the storer never needs editing when the contract grows. **AFTER (live, Playwright, the reported URL):** status *"534 matches · matching any of: tech, jinja, uganda — none have all of them · 33 new events · Jinja, UG has 74 stories"*, **561 markers** on screen, banner absent, **0 page errors**. Tests: `api/tests/pins-search-fallback.test.ts` (6, ranking pinned), `public_html/tests/search-honest-count.bun.test.js` (13), `worker/tests/test_search_preindex_slim.py` (7, mutation-checked). |
-| 🌊 **"INTERNAL" HYDROLOGICAL BASINS — VERIFIED: ALL 281 RENDER, GLOBALLY AND CORRECTLY** | ✅ verified (11-28) | Owner: *"also 'internal' hydrological basins still isn't showing a correct global map??? … please test by clicking 'internal' using playwrite and make sure ALL the internal hydrological basins show up globally"*. **TESTED BY CLICKING IT, AS ASKED** (Playwright, chromium, his own URL with its thirteen overlays): starting from Major and clicking the Internal chip gives **235 → 281 features, 281 DOM paths, 0 empty `d`, 0 zero-area**, chip `internal=true`, foot *"281 FAO basins"*, hash carrying `basins=internal`, **0 page errors**. Zoomed to the world view: **281/281 in bounds, 271 on screen**. **THE SOURCE HAS EXACTLY 281** — read straight from `maps/hydrobasins_world.zip` (7,841 sub-basins, **281 with `TO_BAS = -888`**, FAO's own sentinel for an internally drained basin), so nothing is being dropped between the shapefile and the map; and `scripts/basin_build.py --verify-only` passes all four levels (**281 basins, 20 M km², 14 place probes**). **THE GEOMETRY IS IN THE RIGHT PLACE**, proved by recolouring the pane magenta over the bare basemap: the outlines land on the **Sahara, Arabia, Turan/Tarim/Gobi, the western US (Death Valley, Great Salt Lake, Mojave, Salton Sea), the Atacama, the Kalahari and the Australian interior** — and on nothing in the humid east, because **an endorheic basin only exists in arid, landlocked country**. That is the whole reason it does not read as a *complete* global map the way Major does: **Major paints 1,929,929 px² of screen at the same view, Internal 146,343 px² — 13× less**, because the internal population covers **20 M km² against Major's 147 M**. **THE DATA IS RIGHT AND THE HYDROLOGY IS RIGHT**; what is thin is the coverage, by definition. **TWO THINGS WORTH KEEPING FROM THE INVESTIGATION.** (1) **A PIXEL DIFF IS THE ONLY PROOF A LAYER PAINTS** — toggling `display` on `.leaflet-basin-pane` and diffing the screenshots gave **0 changed pixels** once, because the pane was *empty in that run*, while every DOM check in the same run reported the features as loaded: a layer can hold 281 correct features and still put nothing on the screen, and only the screen tells you which. (2) **A STAGED OVERLAY IS BOUNDED, NOT INSTANT** — the boot stages overlay adds behind the marker paint (`_deferOverlayAdds`), the flush normally runs from the pin fetch's `finally` (**2 s measured**), and `armOverlayFlushBackstop()` is armed at the single staging site so it can never be stranded (**30 s worst case**). One test run sampled only to 20 s and reported the layer as never appearing; 20+ runs since have shown **2–8 s** every time. **NOT CHANGED:** the legend chip still reads just *"Internal"*, which a reader can reasonably take to mean *internal detail* rather than *internally drained* — the key does say *"Interior (endorheic) basin (281)"*, but the chip itself is ambiguous, and that is a naming question rather than a defect. |
+| 🌊 **"INTERNAL" REPLACED THE MAP INSTEAD OF ADDING TO IT — IT IS NOW MAJOR ∪ INTERNAL (516)** | ✅ fixed (11-28) | Owner: *"also 'internal' hydrological basins still isn't showing a correct global map??? … please test by clicking 'internal' using playwrite and make sure ALL the internal hydrological basins show up globally"*. **TESTED BY CLICKING IT, AS ASKED** (Playwright, chromium, his own URL with its thirteen overlays): starting from Major and clicking the Internal chip gives **235 → 281 features, 281 DOM paths, 0 empty `d`, 0 zero-area**, chip `internal=true`, foot *"281 FAO basins"*, hash carrying `basins=internal`, **0 page errors**. Zoomed to the world view: **281/281 in bounds, 271 on screen**. **THE SOURCE HAS EXACTLY 281** — read straight from `maps/hydrobasins_world.zip` (7,841 sub-basins, **281 with `TO_BAS = -888`**, FAO's own sentinel for an internally drained basin), so nothing is being dropped between the shapefile and the map; and `scripts/basin_build.py --verify-only` passes all four levels (**281 basins, 20 M km², 14 place probes**). **THE GEOMETRY IS IN THE RIGHT PLACE**, proved by recolouring the pane magenta over the bare basemap: the outlines land on the **Sahara, Arabia, Turan/Tarim/Gobi, the western US (Death Valley, Great Salt Lake, Mojave, Salton Sea), the Atacama, the Kalahari and the Australian interior** — and on nothing in the humid east, because **an endorheic basin only exists in arid, landlocked country**. That is the whole reason it does not read as a *complete* global map the way Major does: **Major paints 1,929,929 px² of screen at the same view, Internal 146,343 px² — 13× less**, because the internal population covers **20 M km² against Major's 147 M**. **THE DATA WAS RIGHT ALL ALONG — THE LEVELS WERE WRONG FOR WHAT HE ASKED.** He came back with the two links side by side and the actual spec: *"it should show all the stuff from [major] as well as new INTERNAL basins!??! are we loading the data correctly have we parsed it all correctly to load?"* — **parsed, yes, and provably**: a name-by-name diff of the source against the published file gave **281 = 281, 0 missing, 0 extra, 0 name mismatches**. What was wrong was the DESIGN: `internal` and `major` were **alternatives**, so choosing Internal *removed* Major's 235 and left the humid world bare — which is precisely what "not showing all the basins" looks like. **THE FIX IS THAT AN INTERNAL LEVEL IS NOW `MAJOR ∪ INTERNAL`, BUILT THAT WAY.** `_union_with_major()` in `scripts/basin_build.py` appends the tolerance-matched major sibling to each internal level **after it is built and before its stats are recorded**, so `meta.json`, the legend count and `verify()` all describe the merged file — never the 281-feature input. **ORDER IS LOAD-BEARING**: major goes **first** so the finer internal outlines paint *on top of* the coarse network instead of under it. Matched on the **tolerance**, not the level id (the `smoothFactor` lesson: the tolerance is the fact, the id is only its name). **MEASURED, same two URLs, live:** internal **281 → 516 features**, **192 → 411 on screen** (Major alone: 219), `kinds` `river 146 / coast 81 / interior 289`, 0 empty paths, **0 page errors** — and the screenshot now shows the global network everywhere *plus* the denser endorheic mesh over the Sahara, Arabia, Turan, the western US and Australia. **THE GATE HAD TO MOVE WITH THE FILE, NOT BE WEAKENED:** `all_kind` demanded *every* feature be endorheic, which 227 of the 516 now are not — so it is replaced by **`min_kind=("interior", 270)`**, which keeps the check it existed for (a `TO_BAS` filter that selected nothing leaves 235 features / 8 interior, one that selected everything leaves 8,076 — both fail the new count range **500–540**, and `min_kind` independently fails "the 281 are not actually present"); and the **place probes now accept a point contained by ANY basin**, because the union overlaps — a Sahara point sits inside both a coarse major basin and a fine endorheic one, and the old *first-hit-wins* loop would have rejected a correct build on file order alone (for the major levels nothing overlaps, so behaviour there is unchanged). All four levels pass: **major 235 / 147 M km², detailed 235, internal 516 / 167 M km², internal-detailed 516, 15+15+14+14 probes OK**. **`BUILD` in `basin-layer.js` moved `202611201 → 202611281`** — the data files themselves changed behind a `?v=`, and a stale token would have served the old 281-feature files for a year. **TWO THINGS WORTH KEEPING FROM THE INVESTIGATION.** (1) **A PIXEL DIFF IS THE ONLY PROOF A LAYER PAINTS** — toggling `display` on `.leaflet-basin-pane` and diffing the screenshots gave **0 changed pixels** once, because the pane was *empty in that run*, while every DOM check in the same run reported the features as loaded: a layer can hold 281 correct features and still put nothing on the screen, and only the screen tells you which. (2) **A STAGED OVERLAY IS BOUNDED, NOT INSTANT** — the boot stages overlay adds behind the marker paint (`_deferOverlayAdds`), the flush normally runs from the pin fetch's `finally` (**2 s measured**), and `armOverlayFlushBackstop()` is armed at the single staging site so it can never be stranded (**30 s worst case**). One test run sampled only to 20 s and reported the layer as never appearing; 20+ runs since have shown **2–8 s** every time. **STILL OPEN, AND NOW LESS URGENT:** the chip reads just *"Internal"*, which a reader can take to mean *internal detail* rather than *internally drained*. After the union that reading is closer to the truth than it was (the level IS major plus internal detail), so the ambiguity costs less — but the label is still doing work the key has to finish, and a rename is a naming decision rather than a defect. |
 | 🌊 **THE BASIN SCHEME AND WEIGHT WERE NOT IN THE URL — a shared link opened a different map** | ✅ fixed (11-28) | Owner: *"is that also in the URL we maybe need to recheck and makes sure all these setting like this are available in the URL … here is the url with 10px is it showing up?"* — **NO, IT WAS NOT.** The weight had shipped minutes earlier as `localStorage` only, and so had the colour scheme: `getMapHash()` wrote `/basins=<level>` and nothing else, so a sender on **black / 10 px** handed a receiver on **blue / 1 px** a link that opened blue and hairline — the same basins, a different picture. **THE SEGMENT IS NOW `basins=<level>:<scheme>:<weight>`**, the same two-field shape `iso=<step>:<colour>` already has, written **ALWAYS when the layer is on, defaults and all** — omitting it leaves the RECEIVER's stored choice to decide, which is the exact bug `iso=`, `wind=` and `rivers=` each fixed in turn. **EVERYTHING AFTER THE LEVEL IS OPTIONAL**, so a link written before this change (`basins=internal`) still parses and simply leaves the reader's own scheme and weight in force — a missing field must mean *"the reader decides"*, never a forced default that overwrites them. **FOUR READERS, ONE GRAMMAR** — `app.js` (the URL), `map-presets.js` (presets, ⭐ default, last-used), the saved style ("MY STYLE") and `globe.js`, and `sanitizeState()` had to be taught the two new fields or a saved state would carry them to the gate and be stripped on the way through. **THE GLOBE READS THEM AND WRITES THEM BACK**, so a round trip through the 3D view does not drop them: `basinSchemeName()` is extracted from `basinColors()` so the two can never disagree about which scheme is in effect, and the link's value wins **for the view only** — `linkBasinScheme` / `linkBasinWeight` are never written to storage, because *a link is a VIEW*. **AND THE GLOBE'S OWN CHIPS END THE OVERRIDE**, or they would repaint and then read the sender's colour straight back on the next frame. **THE FIRST GATE I WROTE FOR THIS WAS HOLLOW**, and it is worth recording: it asserted the *shape* `if (persist) storageSet(…)`, which passes against code where `persist` is computed as `true` unconditionally — **the mutation was not caught**. The real gate is `public_html/tests/basin-view-settings.bun.test.js` (**8, behavioural**): the module is loaded into a stub DOM, `setWeight(5, {persist:false})` is called, and `localStorage` is read back. **Mutation: `const persist = true` → 3 pass / 5 fail.** Measured end-to-end with Playwright (fresh profile preferrring red/3px, opening a link saying black/10px): receiver renders **`stroke-width: 10px`, `stroke: rgb(10,10,10)`, 235 paths**, while `localStorage` still reads **red / 3** — the view applied, the preference survived, **0 page errors**. Suite **1938 pass / 0 fail** (111 files). Token `202611281044` via `bump_frontend.sh` (the chunks must move with `app.js`). |
 | 🌊 **THE BASIN OUTLINES WERE A HARD-CODED 0.8 px HAIRLINE WITH NO WAY TO CHANGE THEM** | ✅ fixed (11-28) | Owner: *"would it be possible to make the 'hydrological basins' line thicker? … its only about 1 pixel it might be nice to have the ability to control thickness maybe even 3 px 5 px or 10 px i'm not sure???"*, pasting the layers-dropdown row's HTML. **THE WEIGHT LIVED INSIDE `styleFor()` AS A LITERAL** — `weight: 0.8` — so no control, no storage and no URL segment could reach it; the opacity slider beside it moved the *wash*, not the stroke. **THE FIX IS A CHIP ROW IN THE LAYER'S OWN LEGEND**, directly under the blue/red/black colour dots: **`1 px` (default) · `3 px` · `5 px` · `10 px`**, reusing `.soil-prop-btn` so it reads like every other chip in that white dropdown, with the pressed chip always naming the weight the map is drawing. `state.weight` feeds `styleFor()`, so a click **restyle()s the polygons in place** — no refetch, no level reload — and the choice persists in `localStorage["xyzo.basinWeight"]`. **AN UNKNOWN STORED VALUE FALLS BACK TO THE DEFAULT AND IS NEVER PAINTED**: a hand-edited localStorage (or a future caller) passing `0` or `NaN` would draw a **0 px outline that vanishes silently**, so `setWeight()` and the boot read both validate against `WEIGHT_CHOICES` with the same `indexOf` guard. **MUTATION-CHECKED**: putting `weight: 0.8` back into `styleFor()` takes the new test to **19 pass / 1 fail** — the gate is on the style reaching the polygon, not on a chip row existing. **IT IS IN THE URL TOO NOW** — see the next row; this one originally closed with *"IT IS A VIEW PREFERENCE, NOT A URL SEGMENT"*, which the owner queried the same day and which is no longer true. Pinned by `basin-layer.bun.test.js` (20); suite **1915 pass / 0 fail** (110 files). Tokens `202611280914` for `basin-layer.js` + `styles.css` via `bump_asset_token.sh`. |
 | 🧯 **A SHARED SEARCH LINK PRINTED *"The FetchEvent for `https://xyzo.org/?q=tech+jinja+uganda#0.4587,34.6234,8/…` resulted in a network error response: the promise was resolved with an error response object"* — a PREFETCH was being answered by the worker** | ✅ fixed (11-28) | Owner pasted the line. **THE WORDING IS THE DIAGNOSIS, AND IT WAS MEASURED, NOT ASSUMED**: three variants of a worker on a local origin in Chromium — a `respondWith` promise that **REJECTS prints nothing at all**, one that resolves with **`Response.error()` prints exactly that line** (on the *service worker's* console, which is why `page.on("console")` never sees it), and a page that aborts its own `fetch()` prints nothing either (the worker's inner fetch had already finished). So the line means *this worker answered with `networkError()`*. **IT WAS NOT THE PAGE LOAD** — the navigation branch never returns `Response.error()`: it returns the network response, or the cached shell, or rejects (silent). The map and the search did load; the URL in the line is the DOCUMENT being fetched by **something other than the navigation**, and only a prefetch does that. **MEASURED:** `<link rel="prefetch" href="/?q=tech+jinja+uganda#0.4587,34.6234,8/time=all">` reaches the listener as `mode: "no-cors"`, `destination: ""`, `Purpose: prefetch`, **fragment intact** — it skips the navigate branch and lands in the catch-all `cacheFirst(request, SHELL_CACHE)`, which has **no `onError`**, so a fetch that fails or is cancelled answers `Response.error()` and prints the line. Nothing in `public_html/*.js` fetches `location.href` (checked — every `fetch(` call in the tree), so it is the **browser's own preloading of a pasted link**, cancelled when the reader's real navigation took over. **THE FIX IS THE STREAM'S FIX (sw.js): do not respond.** The guard sits **between** the `text/event-stream` guard and the navigation branch, checks **both header spellings** (Chromium sends `Sec-Purpose: prefetch;prerender`, others `Purpose: prefetch`), and carries `request.mode !== "navigate"` because a **PRERENDER** is a real navigation — the navigation branch is the one path that has never printed this line, and it must keep owning those (offline shell and shell-warming). **THE COST IS RECORDED, NOT HIDDEN:** a speculative prefetch no longer warms `SHELL_CACHE`; the real navigation still does (network-first, writes the shell on every load), so the offline shell is unaffected. **`sw.js` is served `no-cache, must-revalidate`, so no `?v=` bump was needed** — verified byte-identical to the repo in production before the change. Pinned by `public_html/tests/offline-layer.bun.test.js` (**29 pass**) and **mutation-checked**: renaming the guard's needle to `never-matches` takes it to **28 pass / 1 fail**. |
@@ -660,7 +714,7 @@ Full-codebase review was completed 2026-09-26. See:
 | ⛅ **THE CHANGE MAP'S WINDOW WAS NOT IN THE URL — clicking "24 h" changed the map and left the address bar alone** | ✅ fixed (11-14) | Owner ask: *"can you make sure the url is updated when someone clicks on `<button type="button" class="soil-prop-btn is-active" data-delta="24h" title="The change in pressure over the change over the last day (2026-11-13 → 2026-11-14)" aria-pressed="true">24 h</button>`"* — the chip that switches the isobar layer from the ordinary pressure chart to the **Δp CHANGE map** (the difference between two archived analyses). **THE WINDOW LIVED ONLY IN localStorage** (`xyzo.isobarDelta`): the chip changed the map, the address bar did not move, and the **SHARE button copies `location.href` VERBATIM** — so a reader who switched to the change map and pressed Share handed over a link to the **ORDINARY chart**. It is the same defect the detail step (`iso=`), the line colour (`iso=…:red`) and the analysis (`isoSrc=`) had, and they all travel for the same reason: **the change map is a DIFFERENT PICTURE of the same atmosphere, not a different setting of the same picture.** **THE SEGMENT IS `delta=<window>`** (`delta=24h`), written **only when a window is chosen** — the ordinary chart is the default and there is exactly ONE way to spell it, so a segment that says "the default" can only add a way to be wrong (this is the ONE isobar segment that is *not* written always; the step has eight values, and the reader's own stored one would decide otherwise). It is **read back** and applied **BEFORE the layer is enabled** — the window decides WHAT the fetch asks for — and it is a **VIEW**: `persist: false`, so opening someone else's link never overwrites the reader's own stored window. **THE CHIP ROW IS REPAINTED FROM `setDeltaWindow()` ITSELF**, because a window can arrive with no click at all (a link, a saved style) and a chip row that says "pressure" while the map draws the change map is a control lying about what is on screen. **AND A PASTED LINK NOW APPLIES THE LAYER'S SETTINGS TOO** — a pasted link is a **SAME-DOCUMENT navigation**, so the boot-time restore never runs and the `hashchange` handler is the only thing that can apply it; it enabled the isobar layer but never its settings, so pasting `/iso=0.25:red/delta=24h` into an open tab promised a picture the map was not drawing. **MEASURED LIVE by the new `scripts/isobar_delta_url_check.py`** (Playwright, the live site): the click moves the URL to `…/isoSrc=auto/delta=24h`; switching back to "pressure" **drops** the segment; a **cold** link opens on the change map with the chip active while the reader's own stored window ("7d") **survives**; and a link **pasted into an open tab** applies it too. Tests: **`public_html/tests/isobar-delta-url.bun.test.js` (15)**. |
 | 🌐 **Two units were RED in `logz` — and the earthquake one meant the overlay had quietly stopped publishing for three days** | ✅ fixed (11-14) | Owner pasted a `logz` scan: **`xyzo-earthquakes.service` FAILED (exit-code, 13:04:58)** — `verify() failed — refusing to publish` — and **`xyzo-ocean-currents.service` FAILED** with `urllib.error.HTTPError: HTTP Error 404`. **EARTHQUAKES: THE GATE WAS DOING ITS JOB AND THE BOX WAS WRONG.** The axis check (§5 of `verify()`, `PLACE_PROBES`) measured **`13.3 % of the 30 Chile events fall outside Chile's box (-41.0..-17.0 lat, -70.0 +/- 7.0 lon)`** against `PLACE_PROBE_TOLERANCE = 0.05` — so **229 VERIFY FAILs across a 3-day journal window at a 10-minute cadence**, and the published files froze at their **last success, 2026-11-11 11:34**: three days of a stale overlay, with nothing on the map saying so (the layer serves *our* files, so it drew the old catalogue happily). **MEASURED AGAINST THE LIVE FEED (9,933 month events) — the four offenders are not axis errors:** `(-41.55, -74.21) "48 km NW of Ancud, Chile"` — Chiloé, and **Chile itself runs to 56°S**, so the old southern edge cut the country in half — plus **three "West Chile Rise" events at lon -97.96 / -97.98 / -87.60**: USGS names the Chile Rise spreading centre after Chile, ~3,000 km offshore. **THE MATCHER IS BY NAME** (`name in place`), so the box has to cover what the name covers; a box spanning only the Peru-Chile trench was always going to fire on a real catalogue, it just needed a swarm to reach it. The box is **(-56..-17 lat, -70 ±35 lon)** now. **THIS IS A WRONG BOX BEING CORRECTED, NOT A GATE BEING LOOSENED**: `PLACE_PROBE_TOLERANCE` is untouched at 0.05, the other ten probes are unchanged (measured 0.0–0.7 % outside), and **the axis test still bites** — a swapped coordinate puts the longitude in the latitude (-63..-98 as a latitude, against a box that stops at -56) and the mirrored longitude is >100° off -70, so a swap still puts 100 % outside. Re-run: **`python3 scripts/earthquake_build.py` → `verify() passed: {'hour': 7, 'day': 189, 'week': 1947, 'month': 9933}, 11/11 place probes`**, all five files rewritten 13:20. **THE OCEAN UNIT IS STILL RED, AND THAT IS CORRECT**: its freshness gate refuses a composite the ERDDAP mirror dates to 2014 (**4,431 days old**, limit 45) and exits non-zero *on purpose* so the timer alarms daily until a fresh source exists (Q-N1). What changed there is only the *reading*: a 404 from the upstream listing used to print **five frames of urllib traceback** as the whole of the failure, and `main()` now catches it and logs **one line with the URL and the status** — `build failed: the upstream answered HTTP 404 for …/jplOscar/ — the published grid is unchanged` — while the exit stays **1**, because a build that did not refresh must still show in `systemctl --failed`. Verified by pointing the listing at a 404 path: one line, `return 1`, no traceback. Pinned by `public_html/tests/earthquake-layer.bun.test.js`, whose control drives the real `verify()` with a synthetic catalogue (a good one accepted, **the same one with swapped axes refused**) — it passes, so the widened box did not weaken the gate. |
 | 🖥️ **Two console lines from the owner — a service worker blamed for the network, and Firefox's `zoom` warning** | 🔎 diagnosed (11-14) | Owner pasted two console messages: `Failed to load '…/api/pins/map?bbox=…&limit=2000…'. A ServiceWorker intercepted the request and encountered an unexpected error. sw.js:491:11`, and `This page uses the non standard property "zoom".`. **THE FIRST IS A NETWORK FAILURE SEEN THROUGH THE WORKER, AND THE WORDING IS THE DIAGNOSIS** — a new gate (`scripts/sw_console_audit.py`, Playwright/Firefox, the shipped `sw.js` on a local origin we control) shows Firefox uses **two sentences at that one line**: *"passed an Error Response … invalid fetch() call"* = the request **never completed**; *"intercepted … unexpected error"* (the reported one) = **the response started and its body died mid-transfer** — reproduced with headers promising 100,000 bytes and 5,000 delivered, which is their **630 KB** `limit=2000` answer cut short. Both give the page a `TypeError` and the page's own retry + banner takes over; **the worker was never broken and the second case cannot be fixed from inside `sw.js`** (the body fails after `respondWith` resolved, and buffering would kill the progressive NDJSON stream). What WAS added: `networkFirst(…).catch(() => networkError())` at the call site, so a rejection can never escape `respondWith` — it changes the console, not the contract. **THE MEASUREMENT'S OWN TRAP (four void runs): `navigator.serviceWorker.controller` truthy does NOT mean the next `fetch()` is intercepted** — `wait_for_function` said `active + controlling` and the next request still went straight to the origin — so the audit proves interception first (a probe path only the worker can answer) and polls until it engages. **THE SECOND LINE COMES FROM ONE DECLARATION**, `styles.css:8467` (`zoom: var(--ui-zoom)`, the A/A+/A++ text-size control): it is a *warning*, the property works (measured in Firefox 153: 151.2 px → 226.8 px at `zoom: 1.5`), **CSS warnings cannot be suppressed from JavaScript** (`console-guard.js` only intercepts `console.*`), and `zoom` is layout-affecting where `transform: scale()` is not — which the whole control is built on. **Not fixed; recorded as Q-N42/Q-N43.** Tests after the changes: **1809 pass / 0 fail** (103 files), `node --check public_html/sw.js` clean. |
-| 🍃 **"THE WIND DOTS DON'T MOVE AROUND VERY FAST ON FIREFOX" — two defects inside the animation, one cost no page can fix, and the telemetry to see whose browser is which** | ✅ fixed (11-14) | Owner report, on the fifteen-overlay link `#2.1089,16.8750,3/…/wind=particles:speed:100`: *"lets do some extensive testing and figure out why the wind dots dont move around very fast on firefox… what we can do to speed this up for all users… or give some speed tips or options for example less wind dots or controllable number? also we need someone on the server side to help us understand how slow or how fast various situations are running on various peoples browsers so we can log them"*. **MEASURED, with a new tool (`scripts/wind_perf_audit.py`: Firefox + Chromium, fresh contexts, a density sweep, a wind-off control, and the dots' own speed as the MEDIAN displacement of the live pool):** before, **firefox 3.7–8.8 fps with the dots covering 15.6–37.4 px/s** (chromium 3.6–6.0 fps, 13.3–24.1 px/s) against a harness that reads **60.4 fps on a trivial page** — so the harness was not the problem. **THREE DEFECTS.** **(1) `step()` capped dt at 0.1 s**, which is a SPEED LIMIT below 10 fps: every frame threw away the rest of a tenth-second, so the field ran at `min(1, 0.1/dt)` of real time — the model predicts 37/31/40 px/s at the measured 8.2/6.9/8.8 fps and the tool measured 34.2/29.8/37.4, i.e. **the crawl was exactly the cap**. It is **0.25 s** now: real-time pace down to 4 fps, and a genuine stall still bounded to a ~17 px step rather than a slash across the map. **(2) THE PARTICLES WERE DRAWN WITH TWO WIDE ROUND-CAPPED STROKES** per speed bucket — instrumenting the live page showed `stroke()` was **80 % of every frame the wind spent inside canvas calls** (21.1 / 21.2 ms a frame). They are **three concentric FILLS** now (halo disc → bloom disc → core disc, the same annuli the strokes drew): **24.2 / 24.6 → 13.4 / 15.7 ms a frame**, zero `stroke()` calls, and the picture is unchanged — **mean |Δ| 0.54/255, 0.63 % of pixels differing by more than 24 levels, ink coverage within 1.1 %** (measured by drawing the same 900 dots both ways in Firefox). **(3) The Flow style advanced its fibres PER FRAME**, so at low fps it crawled AND a fibre lived four times longer in wall-clock; both the step and the age are dt-scaled now. **AFTER, same tool: the dots cover 38.0–47.9 px/s in EVERY run (3/3 interleaved pairs, before 29.8–37.4), the layer's canvas time is ~40 % lower, and one run reported 20.2 fps with zero frames over 100 ms.** **WHAT IS *NOT* FIXED, AND WAS MEASURED SO IT IS NOT GUESSED AT: THE OVERLAY STACK.** The frame cost grows ~**17 ms per overlay layer** (1 overlay 50 ms → 4 → 100 → 8 → 183 → 12 → 234) and hiding the other 35 Leaflet panes takes **267 → 50 ms** — it is the compositor re-stacking a deep pile of full-screen layers every time one animated layer goes dirty, which is free on a GPU and is the whole frame budget on software rendering. **Three CSS candidates were tested and all rejected**: `will-change: transform` and `translate3d(0,0,0)` changed nothing, and `contain: paint` "improved" 3.7 → 23.8 fps **only because all 36 Leaflet panes are 0×0**, so it clipped the entire map blank (mean luminance 125 → 214) — a speedup that draws nothing (Q-N39). **THE SPEED TIP IS ON THE PANEL NOW**: the legend prints the live frame rate beside the count (**"1,234 dots · 6 fps"**) and, below 30 fps, **"Slow here — turn overlays off or lower the density for smoother motion"** — the density control itself (25–400 %, slider + number box, carried in `wind=`) shipped 11-10. **AND THE SERVER CAN NOW SEE IT**: `client_perf` (migration `2026-11-14-client-perf.sql`) + `POST/GET /api/analytics/perf` + `public_html/perf-report.js` — **two rows per session per day** (`settled` 12 s after the map appears, `wind` 12 s after the animation starts) carrying frame cadence, long tasks, the **GPU/renderer string** (llvmpipe = every pixel painted by the CPU), a fixed-shape canvas benchmark, the overlay count, the wind's own counts and the dots' px/s, grouped by browser / device / renderer / overlay-count / wind-on. **Privacy: the UA is parsed to two short strings ("Firefox/153", "Linux") before it is sent, no IP is stored, the hash is truncated, and `retention_prune.py` drops it at 90 days.** **Traps found:** a fresh Playwright **Firefox profile stalls on its FIRST navigation** (`goto` never commits in 60 s — DoH/TRR warm-up; `network.trr.mode = 5` → 0.7 s); `WindLayer._state` is a **property**, not a function; and a backtick inside a SQL comment **terminates the JS template literal**. Tests: **`wind-slow-devices.bun.test.js` (12, new)**, **`perf-report.bun.test.js` (16, new)**, **`api/tests/client-perf.test.ts` (11, new)**, plus `wind-styles.bun.test.js` updated (the halo assertion now accepts either verb — the invariant is *"a dark halo is painted"*, not *"stroked"*). |
+| 🍃 **"THE WIND DOTS DON'T MOVE AROUND VERY FAST ON FIREFOX" — two defects inside the animation, one cost no page can fix, and the telemetry to see whose browser is which** | ✅ fixed (11-14) | Owner report, on the fifteen-overlay link `#2.1089,16.8750,3/…/wind=particles:speed:100`: *"lets do some extensive testing and figure out why the wind dots dont move around very fast on firefox… what we can do to speed this up for all users… or give some speed tips or options for example less wind dots or controllable number? also we need someone on the server side to help us understand how slow or how fast various situations are running on various peoples browsers so we can log them"*. **MEASURED, with a new tool (`scripts/wind_perf_audit.py`: Firefox + Chromium, fresh contexts, a density sweep, a wind-off control, and the dots' own speed as the MEDIAN displacement of the live pool):** before, **firefox 3.7–8.8 fps with the dots covering 15.6–37.4 px/s** (chromium 3.6–6.0 fps, 13.3–24.1 px/s) against a harness that reads **60.4 fps on a trivial page** — so the harness was not the problem. **THREE DEFECTS.** **(1) `step()` capped dt at 0.1 s**, which is a SPEED LIMIT below 10 fps: every frame threw away the rest of a tenth-second, so the field ran at `min(1, 0.1/dt)` of real time — the model predicts 37/31/40 px/s at the measured 8.2/6.9/8.8 fps and the tool measured 34.2/29.8/37.4, i.e. **the crawl was exactly the cap**. It is **0.25 s** now: real-time pace down to 4 fps, and a genuine stall still bounded to a ~17 px step rather than a slash across the map. **(2) THE PARTICLES WERE DRAWN WITH TWO WIDE ROUND-CAPPED STROKES** per speed bucket — instrumenting the live page showed `stroke()` was **80 % of every frame the wind spent inside canvas calls** (21.1 / 21.2 ms a frame). They are **three concentric FILLS** now (halo disc → bloom disc → core disc, the same annuli the strokes drew): **24.2 / 24.6 → 13.4 / 15.7 ms a frame**, zero `stroke()` calls, and the picture is unchanged — **mean \|Δ\| 0.54/255, 0.63 % of pixels differing by more than 24 levels, ink coverage within 1.1 %** (measured by drawing the same 900 dots both ways in Firefox). **(3) The Flow style advanced its fibres PER FRAME**, so at low fps it crawled AND a fibre lived four times longer in wall-clock; both the step and the age are dt-scaled now. **AFTER, same tool: the dots cover 38.0–47.9 px/s in EVERY run (3/3 interleaved pairs, before 29.8–37.4), the layer's canvas time is ~40 % lower, and one run reported 20.2 fps with zero frames over 100 ms.** **WHAT IS *NOT* FIXED, AND WAS MEASURED SO IT IS NOT GUESSED AT: THE OVERLAY STACK.** The frame cost grows ~**17 ms per overlay layer** (1 overlay 50 ms → 4 → 100 → 8 → 183 → 12 → 234) and hiding the other 35 Leaflet panes takes **267 → 50 ms** — it is the compositor re-stacking a deep pile of full-screen layers every time one animated layer goes dirty, which is free on a GPU and is the whole frame budget on software rendering. **Three CSS candidates were tested and all rejected**: `will-change: transform` and `translate3d(0,0,0)` changed nothing, and `contain: paint` "improved" 3.7 → 23.8 fps **only because all 36 Leaflet panes are 0×0**, so it clipped the entire map blank (mean luminance 125 → 214) — a speedup that draws nothing (Q-N39). **THE SPEED TIP IS ON THE PANEL NOW**: the legend prints the live frame rate beside the count (**"1,234 dots · 6 fps"**) and, below 30 fps, **"Slow here — turn overlays off or lower the density for smoother motion"** — the density control itself (25–400 %, slider + number box, carried in `wind=`) shipped 11-10. **AND THE SERVER CAN NOW SEE IT**: `client_perf` (migration `2026-11-14-client-perf.sql`) + `POST/GET /api/analytics/perf` + `public_html/perf-report.js` — **two rows per session per day** (`settled` 12 s after the map appears, `wind` 12 s after the animation starts) carrying frame cadence, long tasks, the **GPU/renderer string** (llvmpipe = every pixel painted by the CPU), a fixed-shape canvas benchmark, the overlay count, the wind's own counts and the dots' px/s, grouped by browser / device / renderer / overlay-count / wind-on. **Privacy: the UA is parsed to two short strings ("Firefox/153", "Linux") before it is sent, no IP is stored, the hash is truncated, and `retention_prune.py` drops it at 90 days.** **Traps found:** a fresh Playwright **Firefox profile stalls on its FIRST navigation** (`goto` never commits in 60 s — DoH/TRR warm-up; `network.trr.mode = 5` → 0.7 s); `WindLayer._state` is a **property**, not a function; and a backtick inside a SQL comment **terminates the JS template literal**. Tests: **`wind-slow-devices.bun.test.js` (12, new)**, **`perf-report.bun.test.js` (16, new)**, **`api/tests/client-perf.test.ts` (11, new)**, plus `wind-styles.bun.test.js` updated (the halo assertion now accepts either verb — the invariant is *"a dark halo is painted"*, not *"stroked"*). |
 | 🌬️ **THE WIND WAS SLOW ONLY WHEN OTHER OVERLAYS WERE ON — and the cause was COMPOSITING, not drawing** | ✅ fixed (11-20) | Owner report (2026-11-14): *"the wind dots don't move around very fast on Firefox"*. The 11-14 session fixed three things INSIDE the animation (the 0.1 s dt cap, the per-frame fibre step, the stroked particles) and recorded that *"the frame cost grows ~17 ms per overlay layer … it is the compositor re-stacking a deep pile of full-screen layers every time one animated layer goes dirty"* — **as a KNOWN ISSUE, not a fix.** It WAS the fix's own reading, and it was right: the remaining cost was never the wind's drawing. **MEASURED (Playwright, the owner's own 14-overlay link, the particle count PINNED so the numbers were comparable — 3 runs each, medians):** **bare map + wind 32.3 fps · 14 overlays + wind 9.0 fps · 14 overlays with NO wind 58.8 fps.** The stack alone is fine; the wind alone is fine; TOGETHER they are 3.5× slower. **WHAT IS NOT THE CAUSE, MEASURED AND RULED OUT:** the wind's own JavaScript (CDP `ScriptDuration` ~1 s out of 7 s, **ZERO long tasks**); the **particle count** (3,086 dots → 772 changed the frame rate by **nothing**: 11.2 → 9.4 fps); the canvas's **size** (shrinking the backing store 16×, 1440×900 → 360×225, changed nothing); the number of `fill()` calls (dropping 2 of the 3 concentric discs per bucket: nothing); and **GPU promotion** (`will-change: transform`, `translateZ(0)`, `isolation: isolate`, `desynchronized` — all measured at 9.0 → 9.6 fps, i.e. **nothing**). **THE CAUSE:** the wind canvas is a full-screen canvas written to EVERY frame, and every write **INVALIDATES the surface it lives in**, so the browser re-composites everything painted under it — **15,958 Leaflet layers, 16,966,976 canvas pixels (13× the viewport), 2,042 SVG paths and 272 images — every frame.** The pin canvas (`overlayPane`, z=400) sits directly ABOVE the wind pane (379), so every wind frame re-uploads it too. **THE FIX IS ONE CSS DECLARATION: `contain: paint` on the wind pane**, which makes it a **paint containment boundary** — the browser paints the wind into a separate surface instead of invalidating the one the overlays share. **MEASURED AFTER, same audit, same link: firefox density 100: 12.2 → 45.6 fps; density 50: 13.2 → 59.7 fps; density 25: 13.2 → 60.0 fps (a vsync lock); chromium density 100: 6.5 → 34.4 fps.** And the **adaptive quality guard started working again** — Firefox's `qscale` rose from 0.4 (which was shedding a third of the dots **for nothing**) to 1.0, so the wind is **THICKER as well as faster**. **THE TRAPS, ALL MEASURED, ALL RECORDED IN THE SOURCE NEXT TO THE FIX:** **`contain: strict` is WRONG** — it implies `size` containment, the pane sizes itself to its contents (**0×0**, because its children are absolutely positioned) and **the wind VANISHES**; it measured a 4× speedup while drawing nothing. **`contain: paint` on the CANVAS does nothing** (9.0 → 8.3 fps) — it has to be on the PANE. **DIRTY-RECT CLEARING CANNOT WORK HERE**, and the reason is worth keeping: the wind field is **DENSE** (one dot per 420 px²), so the union of a thousand scattered 3 px rects is the whole screen — measured `dirtyFrac = 0.957`, i.e. the union was always the full canvas, so the code fell back to the full clear and nothing improved. **THE MEASUREMENT TRAP THAT NEARLY SOLD A FAKE FIX:** replacing the canvas element with a fresh one measured **37 fps** — because the **detached canvas was not being drawn at all**. Every candidate fix was therefore re-measured with the canvas's OWN INK read back (`getImageData`), so a "fast" wind that draws nothing cannot pass. Tests: **`wind-paint-containment.bun.test.js` (8, new, mutation-checked — reverting `contain: paint` fails 5 of them)**, suite **1865 pass / 0 fail**. |
 | 🌊 **281 NAMED INTERNAL BASINS — the publisher's own `TO_BAS = -888`, not a name heuristic** | ✅ shipped (11-21) | Owner ask: *"can we start to support the INTERNAL BASINS we kinda need them"* — after the session found that the 8 endorheic regions we already showed were **all the name heuristic could ever find**. **THE DATA WAS THERE ALL ALONG, IN A DIFFERENT FILE.** Our source (FAO 2012, `bas_wrld_38047`) carries only `NAME_BASIN / GRID_CODE / AREA / PERIMETER` — **no hydrology column at all** — so the builder had to read the character off the basin's NAME (`"Interior"` → endorheic) and could only ever match the 8 regions FAO named that way. The FAO's **2022 "Hydrological basins of the world"** carries the sub-basin table the 2012 file lacks (`MAJ_BAS / MAJ_NAME / MAJ_AREA / SUB_BAS / SUB_NAME / SUB_AREA / **TO_BAS**`), and **`TO_BAS` is the downstream basin code: `-888` = internal sub-basin, `-999` = drains to the sea** — the PUBLISHER'S OWN definition, not one we infer. **Measured: 7,841 sub-basins, 281 with `TO_BAS = -888`**, each with a name and an area — Sahara (2.44 M km²), Borkou, Libyan & Egyptian deserts, Aral Sea, Lake Balkash, Ch'ing-hai Hu, Lop Nur, Gobi, Kyzylkum, Great Salt Lake, Lake Frome, Omuramba Ovambo … against the 8 coarse regions the name rule found. **FOUR LEVELS, TWO POPULATIONS × TWO PRECISIONS** — `major` (235 @ 0.05°, 6.1 MB) · `detailed` (235 @ 0.01°, 12.8 MB) · **`internal` (281 @ 0.05°, 0.3 MB)** · **`internal-detailed` (281 @ 0.01°, 1.6 MB)** — as four chips in the same dropdown row, so *how much detail* and *which population* are one control. **MEASURED IN THE BROWSER (Playwright, live site):** `internal` renders **1,933** drawn vertices at smoothFactor 1, `internal-detailed` renders **19,170** at smoothFactor 0 — **9.9× more geometry**, and at the Makgadikgadi pan (z7) **88 → 496 vertices (5.6×)**, with the detailed outline tracing the actual salt-pan edge on the satellite imagery where the coarse one is straight-line segments. **THE `smoothFactor` RULE HAD TO STOP PATTERN-MATCHING THE LEVEL ID.** It was `state.level === "detailed" ? 0 : 1.0` — which gave the **WRONG answer for `internal-detailed`** and would have shipped that level as the exact no-op the rule exists to prevent, in the one level added after the rule was written. It now reads the level's own **`simplify_deg` from meta.json** (`tol <= 0.01 → 0`); the tolerance is the fact, the id is only its name. **THE LEGEND NOW DESCRIBES THE LEVEL THAT IS ON SCREEN.** It printed the top-level `basin_count` (235) and all three kind rows whatever was selected — so the internal level would have been introduced by a key saying *"235 FAO basins"* over a list offering river and coastal basins that were not on the map at all. It prints the active level's own count (**"281 FAO basins"**) and only the kinds that level actually has (**"Interior (endorheic) basin (281)"** — one row). **A LICENCE OBLIGATION WAS CLOSED ON THE WAY.** `docs/DATA_LICENSES.md` had logged as **OPEN** that the upstream **HydroSHEDS v1** terms require the **Exhibit B attribution to travel with the layer's METADATA** — the FAO credit was present, the WWF statement and the 2008 citation were not. Publishing a second HydroSHEDS-derived source made it indefensible, so all three strings are now written **by the builder itself** into `meta.json` (a text that lives only in a doc disappears on the next rebuild — the exact failure `river_network_build.py` records). Tests: **`basin-detail-level.bun.test.js` (17, new)** and `basin-layer.bun.test.js` (the population rule rewritten), suite **1880 pass / 0 fail**. |
 | ⛅ **"SOME OF THE LINES JUST STOP OR DON'T SHOW UP" — `wrapLine()` pushed every globe-wrapping contour a full turn off the map** | ✅ fixed (11-22) | Owner, on `#1.7246,-28.8062,6/…/iso=0.1:pressure/isoSrc=auto`: *"some of the lines just stop or dont show up at all in this area"*. **MEASURED FIRST (Playwright, capturing the page's OWN `/api/weather/isobars` response and sampling the isobar canvas ALONG each projected line):** the API returned **144 lines** and the layer created **144 polylines** — but only **23.3 % of the sampled points along those lines had ink**, and **44 of 97 lines crossing the screen were below 30 % painted, many at exactly 0 %**. The projection was verified independently by drawing the API's own geometry over a screenshot: a dense, complete contour field, against a map showing a handful. **THE PREDICTOR WAS EXACT.** Splitting the 144 by raw longitude span: **global lines (span > 300°): 38 dropped, 0 drawn — local lines: 35 dropped, 71 drawn.** Every contour that wraps the globe was lost, and those are the LONG lines that cross the whole view — so what remained were short local loops with gaps between them, which is precisely what *"lines just stop"* looks like. **CAUSE:** `wrapLine()` anchors the line's FIRST vertex to the map centre, then chains every later vertex along with it (that chaining is what keeps a dateline-crossing line in one piece instead of two halves a world apart). A contour whose raw span is `[-180, +180]` and whose first point sits at `+180` gets that start moved to `-180` — and the chaining then walks the **whole line to `[-540, -180]`**, one full turn WEST of where it belongs, entirely outside the viewport. Leaflet's `_clipPoints()` empties `_parts` for a line outside the renderer's bounds, so it was **never drawn at all**. Verified per line: stored lng `-540..-180` against raw `-180..180`, and `emptyParts: 73 of 144`. **THE FIX IS A UNIFORM SHIFT BY WHOLE TURNS, after the chaining** — moving every vertex by the same multiple of 360 preserves the adjacency the chaining exists to create, and it only fires when the line ends up more than 180° from the centre, i.e. exactly when it has been pushed a turn away. **AFTER, same link, same measurement: global lines 38 dropped → 0 dropped, 38 drawn; drawable geometry 71 → 138 of 144; sampled ink along the lines 23.3 % → 65.6 %; lines below 30 % painted 44 → 0; canvas ink 8,545 → 21,331.** **`fault-layer.js` CARRIES ITS OWN COPY OF THE SAME ALGORITHM**, and the parity test runs the same input through both — so the fix went into both, or the suite would have caught it (it did: reverting the isobar copy alone fails `the two copies of this algorithm agree`). **A REAL TRAP, and it is why this took a while:** the first projection check reported *"the canvas has ink over its whole bbox, so nothing is clipped"* — which is true and meaningless, because the ink that IS there comes from the 71 lines that did render. **The measurement that found the bug was sampling the canvas ALONG the API's own geometry**, not counting total ink. Tests: **`isobar-layer.bun.test.js` (35, +2 new, mutation-checked)**, suite **1900 pass / 0 fail**. |
@@ -1224,7 +1278,7 @@ known licence and a known update cycle, it does not go on the map.
 
 | Overlay | Source | Licence | Verified by |
 |---|---|---|---|
-| ⛅ Isobars | **NOAA NCEP GFS `PRMSL` (0.25°)** — and, **selectable by the reader since 2026-11-04**, **ECMWF IFS (0.1°)** or **NOAA HRRR (3 km)** | GFS + HRRR: public domain. **ECMWF IFS: CC BY 4.0 — attribution required** (named in the map's attribution bar) | `worker/gfs_verify.py::isobar_check()` — re-decodes the raw GRIB and checks each published line against it (isobars.py has no `verify()` of its own; this row used to claim it did). **The field is re-read on the SOURCE'S OWN GRID** — the GFS lines are cut from the 0.25° PRMSL, so the check reads the 0.25° message, not the 1° one (reading the 1° field made the audit report a **1.35 hPa** false alarm against lines that are accurate to **0.03 hPa**). Published at a **0.05 hPa lattice** since 11-06 — the finest set the
+| ⛅ Isobars | **NOAA NCEP GFS `PRMSL` (0.25°)** — and, **selectable by the reader since 2026-11-04**, **ECMWF IFS (0.1°)** or **NOAA HRRR (3 km)** | GFS + HRRR: public domain. **ECMWF IFS: CC BY 4.0 — attribution required** (named in the map's attribution bar) | `worker/gfs_verify.py::isobar_check()` — re-decodes the raw GRIB and checks each published line against it (isobars.py has no `verify()` of its own; this row used to claim it did). **The field is re-read on the SOURCE'S OWN GRID** — the GFS lines are cut from the 0.25° PRMSL, so the check reads the 0.25° message, not the 1° one (reading the 1° field made the audit report a **1.35 hPa** false alarm against lines that are accurate to **0.03 hPa**). **THE MERGE TOLERANCE FOLLOWS WHATEVER GRID ARRIVES** (`merge_tol_for(spacing)` = `max(MERGE_TOL_DEG, spacing)`) — the GFS fetch falls back to the 1° product when NOMADS has not published the fine one yet, and a 0.25° tolerance on a 1° grid shatters the chart (11-29 System Health row). **WHICH PRODUCT WAS USED IS RECORDED IN `weather_isobars_build.product`** (migration `2026-11-29-weather-isobars-product.sql`, backfilled from the published geometry) — the column the no-op guard reads to upgrade a coarse build and the API reads to name the resolution in `source_label`, so the provenance claim in this row is now carried by the data rather than inferred from it; `NULL` means *unknown* and is never a reason to rebuild. The gate on this row is what proves the lines still match the field they claim to be cut from. Published at a **0.05 hPa lattice** since 11-06 — the finest set the
 ladder's GCD needs, so `step=0.1` really does draw a line every 0.10 hPa
 (the API thins it to 0.1 / 0.25 / 0.5 / 1 / 2 / 4 / 8 / 16) — same source,
 same licence, same gate, whose tolerances are **0.4 / 0.25 / 0.6** again
@@ -1238,8 +1292,8 @@ same licence, same gate, whose tolerances are **0.4 / 0.25 / 0.6** again
 | 🟫 Soil type (HWSD v2.2) | FAO & IIASA Harmonized World Soil Database v2.2 (~1 km, 30 arc-second, 34 WRB groups) | CC BY 4.0 | Hotlinked WMTS (no local copy to gate) — but the 34-class table is pinned against the service's own `GetLegendGraphic` by `hwsd-layer.bun.test.js`, and the probe reports "unknown colour" instead of guessing when a pixel matches no published swatch |
 | 🌾 Cropland (ESA) | ESA WorldCover 10 m | CC BY 4.0 | `scripts/cropland_build.py::verify()` — North China Plain, US corn belt |
 | 🪨 Geology | Macrostrat carto tiles | CC BY 4.0 | Hotlinked polygons, probe reads unit/age/lithology |
-| 🧭 Magnetic field | NOAA/BGS WMM2025 | Public domain | `worker/magmap.py::verify()` — NOAA's own ~100 published test points across **D, I, X/Y/Z, F, H and all four annual rates** (D/I to 0.005°, F/H to 0.0007 nT), plus the relationship gates: F ≥ H ≥ 0, F ≥ \|Z\|, the ramp brackets every cell the wash paints, and no plane overflows Int16 |
-| 🌊 Hydrological basins | **FAO (HydroSHEDS / Hydro1K) — two sources:** the 2012 "Major hydrological basins of the world" (235 named basins) and the 2022 "Hydrological basins of the world" (**281 internally drained sub-basins**, `TO_BAS = -888` — a column only the 2022 file has) | CC BY-SA 4.0 (both) | `scripts/basin_build.py::verify()` — **per level**: major/detailed get **15** place probes and a 40–200 M km² total; internal/internal-detailed get **14** (Sahara, Aral, Balkhash, Dasht-e Kavir, Qinghai, Turpan, Lop Nur, Gobi, Great Salt Lake, Lake Frome, Borkou, Kyzylkum, Omuramba Ovambo, Egyptian desert) and a 14–26 M km² total, plus an **every-feature-is-`interior`** check so a failed `TO_BAS` filter cannot publish a mixed population under a name that promises one |
+| 🧭 Magnetic field | NOAA/BGS WMM2025 | Public domain | `worker/magmap.py::verify()` — NOAA's own ~100 published test points across **D, I, X/Y/Z, F, H and all four annual rates** (D/I to 0.005°, F/H to 0.0007 nT), plus the relationship gates: F ≥ H ≥ 0, F ≥ \|Z\|, the ramp brackets every cell the wash paints, and no plane overflows Int16. **Line files re-cut 11-29** with the grid-aware merge tolerance (one cell, not a 0.25° floor on a 1° grid) — same source, same licence, same gate; see *The merge tolerance follows the grid* below. |
+| 🌊 Hydrological basins | **FAO (HydroSHEDS / Hydro1K) — two sources:** the 2012 "Major hydrological basins of the world" (235 named basins) and the 2022 "Hydrological basins of the world" (**281 internally drained sub-basins**, `TO_BAS = -888` — a column only the 2022 file has) | CC BY-SA 4.0 (both) | `scripts/basin_build.py::verify()` — **per level**: major/detailed get **15** place probes and a 40–200 M km² total; internal/internal-detailed get **14** (Sahara, Aral, Balkhash, Dasht-e Kavir, Qinghai, Turpan, Lop Nur, Gobi, Great Salt Lake, Lake Frome, Borkou, Kyzylkum, Omuramba Ovambo, Egyptian desert) and — **since the internal levels became `MAJOR ∪ INTERNAL` (516 features, 140–180 M km²)** — a **500–540** feature count. The old **every-feature-is-`interior`** check could not survive a deliberately mixed level, so it is **`min_kind=("interior", 270)`**: the same teeth (a `TO_BAS` filter that selected nothing leaves 8 interior features, one that selected everything leaves 8,076 — both fail the count range, and `min_kind` independently fails "the 281 are not present"). The **place probes now accept a point contained by ANY basin**, because the union overlaps — a Sahara point sits inside both a coarse major basin and a fine endorheic one, and first-hit-wins would reject a correct build on file order alone (for the major levels nothing overlaps, so behaviour there is unchanged). **No source, no licence and no attribution moved**: still FAO/HydroSHEDS, still CC BY-SA 4.0, still two source zips — only what is published *from* them changed |
 | 🌊 **Rivers (FAO 2026)** | **FAO AQUASTAT — "Rivers (Global, edition 2026)", from HydroRIVERS (HydroSHEDS)** — every river reach on Earth with a catchment of 10 km² or an average flow of 0.1 m³/s. **The lines are rendered from our OWN copy of the network below z4** (the whole edition — 8,477,883 reaches — was paged out of the publisher's WFS and rendered into a static PNG pyramid; see `scripts/river_network_fetch.py` and `scripts/river_tiles_build.py`), and above z4 they come from the publisher's own WMS (`data.apps.fao.org/map/gsrv/gsrv1/aquamaps/wms`, layer `river_network`) through our caching proxy — the network is more than a million reaches and cannot be shipped as data | **CC BY 4.0** (attribution required — it is printed in the map's attribution bar) | `scripts/river_network_build.py::verify()` — the **six great rivers are probed against the SOURCE geometry** (the Amazon within 0.08°, the Nile 0.03°, the Congo 0.03°, the Yangtze 0.10°, the Danube 0.11°, the Mississippi 0.04°), the **four detail levels must draw four DIFFERENT pictures** (measured 38 KB / 73 KB / 144 KB / 226 KB over the lower Amazon), and the **published style's gap is confirmed every build**: a GetMap for the reaches of order 7 and finer comes back with **zero opaque pixels** under the publisher's own style, while our SLD draws them |
 | 🤝 Facebook friendships | NOAA SOS Explorer | Public domain | `scripts/facebook_build.py::verify()` — source + tile gates, 13 probes |
 | 🌍 Languages | Glottolog (MPI) | CC BY-SA 4.0 | `scripts/languages_build.py::verify()` — 6 known languages in known places |
@@ -1252,6 +1306,7 @@ same licence, same gate, whose tolerances are **0.4 / 0.25 / 0.6** again
 | 🌍 **Language regions** | Glottolog (MPI) territories × Natural Earth 50 m admin-0 | **CC BY-SA 4.0** (Glottolog) + **Public domain** (Natural Earth) | `scripts/languages_regions_build.py::verify()` — known languages land in their known region, the representative point is inside its own polygon, the axes are not swapped |
 | 🛰️ **NASA overlays** (rain rate / true-colour satellite / night lights) | NASA GIBS — GPM IMERG, VIIRS SNPP corrected reflectance, VIIRS Black Marble | **Public domain** (US Government work) | `api/src/routes/tileProxy.ts` — the proxy probes a **canary tile** (a fixed one over central Africa, covered by every one of these products) to find the most recent **PUBLISHED** date, because GIBS publishes the true-colour satellite a day or two behind and "yesterday" was a whole layer of 404s; it retries a 404 before believing it (GIBS's CDN is flaky — the same URL answered 404, 200, 200, 404 in four identical requests), and it answers a **missing** tile with a transparent PNG so the browser logs nothing |
 | 🦠 **Phytoplankton** | MIT Darwin Project / MITgcm / ECCO-2, 1994-1999 | **MIT Licence** | `scripts/phytoplankton_build.py::verify()` — 31 checks: ocean modelled and land **not**, all four types, Southern Ocean diatom-dominated, gyres at low biomass, large species carry more phosphorus |
+| 🧍 **Population density** | FAO GeoPortal WMTS `WPOP-GLOBAL2-D` (WorldPop Global 2, R2025A v1), 30 arc-second — served through our own `/api/tile/mirror/worldpop/` cache | **CC BY 4.0** (attribution only) | No builder: the tiles are pre-coloured by FAO and hotlinked, so there is no grid of ours to `verify()`. What IS gated: `api/tests/tile-mirror.test.ts` pins the mirror's ceiling to the LAYER's declared `MAX_NATIVE_ZOOM` (15) so the two cannot drift and blank the layer past z13, and `globe-attribution.bun.test.js` pins the credit to WorldPop's own wording. FAO's depth was probed at z13-z16 over Paris/Dhaka/Lagos on 2026-11-29: real varied colour through z16, one flat colour from z17. |
 
 **The `verify()` gates are not decoration.** Each builder refuses to
 publish if a probe fails — a flipped axis, a broken density channel or a
@@ -2377,7 +2432,10 @@ ocean-current — was **invisible** to *"added to the flat map but
 neither ported nor listed in `NOT_PORTED`"*. HWSD is the first
 generic-loop module with no literal registration in app.js to fall
 through that hole; the scanner now accepts both forms, and HWSD carries
-a `NOT_PORTED` entry (hotlinked FAO WMTS — same shape as WorldPop).
+a `NOT_PORTED` entry (hotlinked FAO WMTS). WorldPop used to be
+listed beside it with the same reason — until 2026-11-29, when the
+tile mirror made it an XYZ template the globe could drape; HWSD is
+still a raw WMTS GetTile plus a Leaflet-side 34-class legend and probe.
 
 **Opacity has no key of its own.** `overlay-opacity.js`'s
 `xyzo.overlayOpacity` (keyed by `LAYER_NAME`) is the single store that
@@ -2941,6 +2999,95 @@ walks straight through the meeting point — share one level, and the
 stolen by the mid-levels. Inclination lives in [−90, +90] with no
 wrap, so it is contoured directly.
 
+### The merge tolerance follows the grid (2026-11-29)
+
+`worker/magmap.py` carries **`GRID_STEP_DEG = 1.0`** and
+**`MERGE_TOL_DEG = 0.25`** — and `MERGE_TOL_DEG` is documented as
+*"one grid cell"*. On this grid one cell is 1°, so the constant is a
+**quarter of the thing it is meant to measure**: pieces a whole cell
+apart were being tested against a quarter of one, and the merge passed
+on almost nothing. The number was carried over from the isobar
+pipeline, where one cell genuinely IS 0.25° — the same defect the
+pressure lines hit through their 1° fallback, except here it is
+permanent rather than a fallback.
+
+**THE MEASUREMENT** (counting only same-level endpoint pairs that are
+close AND continue in the same heading — a real break, not two
+contours passing by):
+
+| | lines | directional breaks | sharp corners (>40°) | zero-length segs |
+|---|---|---|---|---|
+| before (0.25 floor) | 4,880 | 3,679 | 41 (0.080 %) | 0 |
+| **after (one cell + guards)** | **3,532** | **2,412** | **18 (0.034 %)** | **0** |
+
+```python
+merge_lines(results, tol=merge_tol_for(GRID_STEP_DEG))
+```
+
+#### Widening the tolerance alone was a regression
+
+At one cell with nothing else changed the breaks fell to 1,455 — but
+sharp corners went **41 → 1,287 (0.080 % → 2.312 %)** with a **173.9°**
+reversal in the output. `_join_pieces()`'s projection test bounds how
+far *along* the previous piece the partner begins; it has never
+bounded how far *off* it sits, and a search radius of a whole cell will
+weld a sideways strand into the line as a staircase. **Two guards, each
+measured:**
+
+- **`JOIN_PERP_FRACTION = 0.25`** — the partner must start *on* the
+  previous piece's path, not merely within `tol` of its end. This
+  alone takes sharp corners to 424.
+- **`JOIN_TURN_MAX_DEG = 30`** — applied to **both** corners the join
+  touches: at `cut`, **and at `b[1]`**, whose neighbour changes when
+  `b` is welded on. Together: **18**, better than the pre-fix 41.
+
+#### Three traps, all hit while measuring this
+
+1. **Measure the turn on the line that gets drawn.** The first guard
+   compared the two pieces' own headings before joining them — an
+   approximation that moved the count only 1,282 → 1,197. Running it
+   on `merged` is the whole difference.
+2. **`lines_to_geojson()` rounds to 3 decimals.** Two distinct points
+   centimetres apart collapse into one, leaving a **zero-length
+   segment**: invisible when drawn, but its turn is undefined noise —
+   that is what the 173.9° "corner" was. Deduplicated in
+   `_dedup_consecutive()` where the collapse happens; published files
+   now carry **0**.
+3. **The worst vertex left is not a defect.** It is a genuine contour
+   **TIP** — isoporics-i level 0.05 at ~124°E 84°N, where the line
+   doubles back on itself — and the pre-fix set carries the *same* tip
+   at 86°. A tip turns hard because it is a tip. Chasing it down would
+   be tuning against geometry rather than against a join.
+
+#### The reported gap
+
+The one concrete break anyone had located: level 22 near **(158°E,
+45°S)**, four pieces with holes of 0.25° / 0.38° / 0.96° between them.
+Verified as genuine by **direction rather than distance** — the three
+junctions turn only **6.5° / 3.0° / 20.7°**, so the contour carries
+straight on across the hole. Playwright at zoom 9 on that spot:
+**before**, two line ends with open water between them; **after**, one
+continuous curve.
+
+#### Rebuild and gates
+
+```bash
+set -a && . /etc/xyzo/xyzo.env && set +a   # XYZO_DB_DSN lives here
+python3 -m worker.magmap                  # ~10 s; verify() runs first
+```
+
+`verify()` gates every build including `--dry-run`, so a bad model
+never reaches the map. Tests: `worker/tests/test_magmap.py`
+**89 → 94** (+5) — `merge_tol_for` and its floor, both production call
+sites, a straight continuation that MUST still merge (the control), and
+the two guards. **All three new gates are mutation-checked**: removing
+`merge_tol_for`, guard 2 or guard 3 each takes the suite red.
+Suites: **184 pass** (magmap + isobars + gfs_verify), frontend
+**1950 pass / 0 fail**.
+
+**The residual is recorded as Q-N60**, with the reason its count is an
+upper bound.
+
 ### The selector: four components × two modes
 
 The layers dropdown carries **two chip rows** under the legend, not eight
@@ -3332,10 +3479,24 @@ populations are different MAPS:
 |---|---|---|---|
 | `major` | 235 named drainage regions @ 0.05° | `basins_major.geojson` | 6.1 MB |
 | `detailed` | 235 named @ 0.01° | `basins_detailed.geojson` | 12.8 MB |
-| `internal` | **281 internally drained** @ 0.05° | `basins_internal.geojson` | 0.3 MB |
-| `internal-detailed` | **281 internally drained** @ 0.01° | `basins_internal-detailed.geojson` | 1.6 MB |
+| `internal` | **516 = 235 major ∪ 281 internally drained** @ 0.05° | `basins_internal.geojson` | 6.4 MB |
+| `internal-detailed` | **516 = 235 ∪ 281** @ 0.01° | `basins_internal-detailed.geojson` | 14.1 MB |
 
-The **internal** levels are the publisher's own `TO_BAS = -888` sub-basins
+**THE INTERNAL LEVELS ARE `MAJOR ∪ INTERNAL`, NOT AN ALTERNATIVE TO
+MAJOR** (2026-11-28). They used to hold the 281 alone, so choosing
+"Internal" *removed* Major's 235 and left the humid world bare — which
+reads as "the basins did not load". The owner's spec was explicit:
+*"it should show all the stuff from [major] as well as new INTERNAL
+basins"*. `_union_with_major()` in the builder appends the
+tolerance-matched major sibling **after the level is built and before
+its stats are recorded**, so `meta.json`, the legend and `verify()`
+all describe the merged file. The cost is the major file's size: the
+internal levels went **0.3 → 6.4 MB** and **1.6 → 14.1 MB**, which is
+the price of showing what Major shows. The 281 are still selected by
+FAO's own `TO_BAS = -888` — only what sits *beside* them changed.
+
+The **281 endorheic** members of those levels are the publisher's own
+`TO_BAS = -888` sub-basins
 (Sahara, Borkou, Aral Sea, Lop Nur, Great Salt Lake, Lake Frome, …) — see
 the 11-21 row in **System Health**. They exist because an **endorheic**
 basin (one that drains to itself) only exists in **arid, landlocked**
@@ -4302,6 +4463,7 @@ overlays as the flat map:
 |---|---|
 | Köppen, Soil (9 properties + switcher), Cropland, Land Cover | Web Mercator raster pyramids, warped by the globe |
 | Geology (Macrostrat) | external XYZ tiles (`tiles.macrostrat.org`) |
+| Population (WorldPop, 1 km) | our own `/api/tile/mirror/worldpop/…` XYZ route — the same bytes the flat map fetches (added 2026-11-29) |
 | NASA Satellite / Rain / Night | external GIBS XYZ tiles, date baked at load |
 | Rivers, Hydrological Basins, Magnetic lines | GeoJSON, reprojected natively |
 | Isobars | fetched once from `/api/weather/isobars`, coloured by level |
@@ -4488,6 +4650,91 @@ trip. Four causes, all fixed:
 
 Two audits pin it: `scripts/globe_handoff_check.py` (**6/6**, was 2/6)
 and `scripts/shared_link_parity.py` (**0 lost**, both directions).
+
+### Satellite view of a clicked point (2026-11-29)
+
+The globe offers what the flat map offers: click a point on empty
+ground and a chip appears — **🛰️ View satellite of this spot** — and
+clicking it opens the satellite popup: a nested Esri mini map of that
+exact spot plus **Google Satellite ↗**, **Bing Aerial ↗** and
+**Copy coords**. A pin's story popup carries the same offer as a
+**🛰️ Satellite** button in its action row.
+
+- **`globe.html` loads neither `app.js` nor `styles.css`**, so the
+  whole feature lives in `globe.js` + `globe.css`: its own
+  `openSatellitePopup()`, its own chip, its own copies of
+  `googleSatelliteUrl()` / `bingAerialUrl()`. The two URL builders
+  are pure functions of two numbers, so
+  `public_html/tests/globe-satellite.bun.test.js` **EXECUTES both
+  copies** (app.js's and globe.js's) on the same inputs and demands
+  identical output — the same parity arrangement the fault/isobar
+  `wrapLine` pair uses. A second implementation is a second source of
+  truth; the parity test is what keeps this one honest.
+- **The chip mirrors the flat map's two-phase shape.**
+  `pointer-events: none` for 520 ms — the double-click-zoom window,
+  so the second click of a double-click reaches the map through it —
+  then `.is-satellite` (`pointer-events: auto`) and an auto-hide
+  3200 ms later. It is removed on `movestart` / `zoomstart` /
+  `dblclick` / `projectiontransition`: it is pinned in container
+  pixels, so any camera move makes its position a lie. Right-click is
+  never intercepted (no `contextmenu` listener exists in `globe.js`
+  — the test asserts it), so Inspect / Save image survive.
+- **A pin click never spawns the chip.** MapLibre fires ONE `click`
+  and every listener sees it, so the offer asks the same
+  `queryRenderedFeatures(e.point, { layers: ["pins"] })` question the
+  delegated pins listener asks and stands down when the answer is a
+  pin — the story popup has its own button, which `remove()`s the
+  popup before opening the satellite one (one popup at a time).
+- **The mini map is a second MapLibre instance — its own WebGL
+  context** — so it is a SINGLETON (`_satPopup` / `_satMiniMap`), the
+  host is found through `popup.getElement().querySelector(
+  ".sat-popup-map")` and never by a document-wide id (the flat map's
+  "already initialized" rule), the build runs on a 60 ms timer
+  **cancelled if the popup closed first**, and `popup.on("close")`
+  destroys it. The audit asserts `{popupOpen:false, miniOpen:false}`
+  after close: a leaked context eventually makes the browser refuse
+  to create another.
+- **The tiles are our own mirror** (`/api/tile/mirror/esri-imagery/…`
+  — request-driven cache, `docs/DATA_LICENSES.md` §Esri), and the
+  attribution **"Source: Esri, Maxar, Earthstar Geographics"** ships
+  in the mini map's style — attribution travels with the tiles, the
+  licence test's rule.
+- **`scrollZoom` stays ON in the mini map — the one deliberate
+  divergence from 2D.** The flat map sets `scrollWheelZoom: false`
+  because its popup sits INSIDE Leaflet's map container and the wheel
+  has to keep reaching the outer map; MapLibre binds map events on
+  the CANVAS container, a SIBLING of the popup, so a wheel over this
+  popup can never reach the globe — disabling it would only leave a
+  dead zone.
+- **`maxWidth` is clamped to the viewport**
+  (`min(420, max(240, innerWidth − 24))`): MapLibre's default 240 px
+  is far too narrow for a mini map.
+
+**The gate is MEASURED, not asserted.** `scripts/globe_satellite_check.py`
+drives the live globe and timestamps the chip's class change with an
+in-page MutationObserver: **519.9 ms**. A rAF sampler was tried first
+and is wrong here — headless WebGL frames are ~200 ms apart, so it
+measures frame spacing and reported **160 ms on a real 520 ms gate**.
+The audit's other traps, all in its header: `map.project()` is
+CONTAINER-relative while Playwright clicks in PAGE pixels (`#globe`
+starts at `left:296px` on a wide screen — the first version measured
+a product bug from a 296 px offset); `__globePinsLoaded()` flips true
+before the style re-renders, so a "pin-free" point chosen
+immediately contains pins 200 ms later (the suppression was right,
+the audit was racing — a 1500 ms render wait fixed it); and
+`wait_for_selector()` takes no `polling=` (TypeError, swallowed by a
+bare `except`), so every wait is `wait_for_function(polling=50)` and
+prints its own exception instead of masquerading as a product
+failure.
+
+```bash
+python3 scripts/globe_satellite_check.py                    # 19 checks, live site
+bun test public_html/tests/globe-satellite.bun.test.js      # 12
+```
+
+Pinned by `public_html/tests/globe-satellite.bun.test.js` (12,
+mutation-checked) and measured by `scripts/globe_satellite_check.py`
+(19/19).
 
 ## Caddy: missing tiles answer transparent, not 404 (2026-10-28)
 
@@ -5303,6 +5550,183 @@ million reaches) happen **once** instead of once per reader:
 composes.** The layer the reader actually touches — the labels, the
 level, the legend, the export, the HUD — is client-side; the picture
 itself is a cached artefact the server produced once.
+
+### The isobars shatter when the grid gets coarse (2026-11-29)
+
+Owner, on his own link: *"it looks like our pressure lines or
+isometric pressure lines are not connecting correctly do you see how
+the green lines look all messed up in this area?"* — with a Playwright
+screenshot of the Gulf of Mexico.
+
+**The chart was fine. The grid under it was not the one the tolerances
+were written for.**
+
+NOMADS' filter server answered **404 for the 0.25° PRMSL** on the 06Z
+cycle at 01:28 — the fine product had not landed yet, the 1° one had —
+so `fetch_grib_field()` fell back, as designed:
+
+```
+filter server could not serve 0p25 (0p25: HTTP 404)
+decoded GFS MSLP 181x360 (1p00): 955.3..1049.6 hPa
+```
+
+The contouring then ran over a **1° grid** with tolerances written for
+**0.25°**. `MERGE_TOL_DEG = 0.25` is documented as *"one grid cell"* —
+and on a 1° grid one cell is 1°. Pieces a whole cell apart were being
+tested against a quarter of a cell:
+
+| same-level piece ends | inside 0.25° | inside 1° (one cell) |
+|---|---|---|
+| share | **5.2 %** | **25.8 %** |
+
+So the merge joined almost nothing, and the chart came out as
+**59,945 lines of which 43.6 % were six points or fewer** — against
+ECMWF's **0.3 %** on its own grid. Every strand stopped and started.
+
+**The fingerprint that said "this is a 1° grid"**: on a 1° grid every
+marching-squares crossing lands on a grid line, so every endpoint
+carries an integer coordinate. **119,890 of 119,890 endpoints had one;
+54,837 of 59,945 had both.** ECMWF, on 0.1°, has **147** both-int of
+18,993. And five different pressure levels were terminating on *the
+same point* — (-94, 27) — which real isobars cannot do, and which is
+exactly the "fanning" in the screenshot.
+
+#### The fix: the tolerance follows the grid
+
+```python
+def merge_tol_for(spacing_deg: float) -> float:
+    return max(MERGE_TOL_DEG, spacing_deg)
+```
+
+The same move `smooth_sigma_cells()` already made for the blur — a
+quantity expressed in CELLS has to be converted against the grid it is
+given, not against the grid it was calibrated on.
+
+**Measured on that real 1° field**, whole world, 0.05 hPa:
+
+| | lines | stubs (≤6 pts) | near-but-broken pairs |
+|---|---|---|---|
+| as shipped (0.25° floor) | 59,945 | **43.6 %** | 50,704 |
+| **grid-aware merge** | **11,405** | **0.5 %** | **6,937** |
+| the 0.25° product itself | 20,239 | 0.4 % | 15,416 |
+
+**THE BRIDGE TOLERANCE DOES NOT SCALE, AND THAT WAS MEASURED, NOT
+ASSUMED.** Widening `BRIDGE_TOL_DEG` alone makes the chart **worse**
+(66,869 lines, 33,038 stubs): `filter_short_chains()` runs *after*
+the merge, so a wide bridge keeps short pieces the merge never joined.
+With the merge scaled, scaling the bridge changes nothing — identical
+output. So only `merge_tol_for()` exists.
+
+**The 0.25° and 0.1° sources are untouched.** `max()` returns their
+own constant, so both rebuild bit-for-bit identical — which is why the
+rebuild below changed nothing about the normal path.
+
+#### The trap: a fallback that is invisible in the data — NOW RECORDED
+
+The fallback is *correct* — a coarse chart beats no chart — but when
+this shipped **nothing in the published rows said which product was
+used**, so the only evidence was the geometry itself. **That half is
+fixed the same day** (11-29): `weather_isobars_build.product` records
+`0p25` / `1p00` / `0p1` with every publish, `needs_rebuild()` lets a
+coarse build redo itself once the fine file lands, and the API's
+`source_label` follows the data instead of the source name. Full
+details, the nine `needs_rebuild()` cases and the four gates are in the
+**11-29 System Health row** (*NOTHING RECORDED WHICH GRIB PRODUCT WON*).
+
+**Three things to check when a chart looks wrong:**
+
+0. **`SELECT product, run_time FROM weather_isobars_build;`** — the
+   answer, now. `1p00` on the GFS row is the whole diagnosis in one
+   cell; `NULL` means a build older than the migration, which is not a
+   verdict either way.
+1. **`journalctl -u xyzo-isobars | grep "decoded GFS MSLP"`** — it
+   prints `721x1440 (0p25)` or `181x360 (1p00)`, and now also logs the
+   rebuild when a finer file arrives: *"GFS … is published as 1p00 but
+   0p25 is now available — rebuilding"*.
+2. **The endpoint lattice.** On a 1° grid every endpoint carries an
+   integer coordinate. This is cheap to check from psql and it does not
+   depend on the chart looking wrong:
+
+   ```sql
+   SELECT count(*) FILTER (WHERE abs(ST_X(ST_EndPoint(geom)) - round(ST_X(ST_EndPoint(geom)))) < 1e-9
+                        AND abs(ST_Y(ST_EndPoint(geom)) - round(ST_Y(ST_EndPoint(geom)))) < 1e-9) AS both_int,
+          count(*) AS total
+   FROM weather_isobars WHERE source = 'gfs';
+   ```
+
+   **After the fix: 957 of 20,239 (4.7 %). Before: 54,837 of 59,945
+   (91.5 %).**
+
+#### Rebuilding after the fine product lands — automatic now
+
+**The guard used to be unable to upgrade.** It compares `run_time` and
+`interval_hpa`, and neither says anything about the file, so once the
+1° set was published for a cycle the worker correctly said *"already
+published"* — and went on saying it when 0.25° appeared minutes later.
+The coarse chart stuck for the whole cycle and had to be repaired by
+hand.
+
+**It compares the product too now.** `find_latest_run()` already HEAD-
+probed every candidate file to pick the cycle; it now returns the
+finest suffix that answered, and `needs_rebuild(stored, available)`
+answers *is the published set coarser than what is on offer?* — never
+for an unknown (`NULL`), never to downgrade a fine build, never when
+only the coarse file exists (or it would re-contour the world every 15
+minutes for an answer that cannot change). The worker then logs the
+rebuild and does it on the next tick.
+
+**Forcing it by hand still works**, and is what was used for this
+incident (the product column did not exist yet):
+
+```bash
+set -a && . /etc/xyzo/xyzo.env && set +a   # XYZO_DB_DSN lives here
+python3 -m worker.isobars --source gfs --run 2026112906
+```
+
+`--run` bypasses the guard; `find_latest_run()` is skipped. Takes
+~10 min. Verified after: **59,945 → 20,239 rows, stubs 43.6 % → 0.4 %,
+integer-lattice endpoints 91.5 % → 4.7 %**, and
+`python3 -m worker.gfs_verify --field pressure` green at **p95 0.019 /
+mean 0.003 hPa** on its own 0.25° field.
+
+#### Proof on the owner's own URL
+
+Playwright, the same view before and after:
+
+| | items | stubs | vertices/line |
+|---|---|---|---|
+| before | 216 | **121 (56 %)** | 53.3 |
+| after | 104 | **0** | **598.6** |
+
+Before: lines crossing each other and stopping mid-field. After:
+parallel, unbroken, continuous.
+
+#### What the test bound had to move to, and why that is not a weakening
+
+`test_the_rounding_is_the_last_word` pins the *order* of the
+contouring steps by setting its sharp-corner bound **between the two
+orders**. At the tolerance this grid now gets, those two are:
+
+```
+this order (merge → round → thin)     0.48 %
+the old order (round → thin → merge)  2.16 %
+```
+
+**4.5x separation**, against the old bound's 2.2x (0.23 vs 0.51). The
+absolute number rose because a one-cell merge *joins more* — 97
+continuous lines instead of 383 fragments, 10,167 vertices instead of
+8,817, **and no stubs at all (0 against 110)** — so there are simply
+more vertices to turn. The gate discriminates better than it did.
+
+Two new gates pin the fix itself:
+
+- `test_the_merge_tolerance_is_one_grid_cell` — the rule, including
+  "never below the calibrated floor" for any spacing.
+- `test_a_coarse_grid_does_not_shatter_the_chart` — the regression,
+  on a synthetic 1° field: stub share must stay under 5 %.
+
+Tests: `worker/tests/test_isobars.py` **48 → 50**, `test_gfs_verify*`
+**90 pass**, frontend **1938 pass / 0 fail** (111 files).
 
 ### The isobars: the METADATA cost more than the data (2026-11-10)
 
@@ -6241,7 +6665,7 @@ Pinned by `bun tests/test_mobile_pins.js` (21 assertions) and
 | `worker/health_monitor.py` | Detect & recover from crashes (`--cpu-guard` = load-pause writer, `*/2` cron) |
 | `worker/pin_moderate.py` | Stage-2 deep moderation of community submissions (freq/URL/LLM) |
 | `worker/timer_watchdog.py` | Restart dead timers / stuck services |
-| `worker/isobars.py` | Pressure contours: fetch the GFS MSLP, contour it at 1 hPa (superset; the API thins to 2/4/8/16 via `step`), **merge → round → thin**, store the lines |
+| `worker/isobars.py` | Pressure contours: fetch the GFS MSLP (**0.25°, falling back to 1°**), contour it at the 0.05 hPa lattice (the API thins to 0.1/0.25/0.5/1/2/4/8/16 via `step`), **merge → round → thin** with `merge_tol_for(spacing)` so the merge tolerance follows the grid, store the lines **with the `product` they were cut from**, and let `needs_rebuild(stored, available)` redo a coarse cycle once the fine file lands |
 | `worker/tempmap.py` | Temperature field: fetch the GFS 2 m analysis, write the grid + ramp metadata |
 | `worker/magmap.py` | Magnetic field (WMM2025): synthesize D/I/SV, contour isogonics + isoclinics (**no timer — static model**) |
 | `worker/nn_infer.py` | Neural network inference pipeline (10min timeout) |
@@ -8771,7 +9195,258 @@ bash scripts/ci.sh --only security           # the CI stage
 
 **WHAT IT DOES NOT COVER** is in **Q-N50**.
 
-## Known Issues & Next Steps (updated 2026-11-28)
+## Known Issues & Next Steps (updated 2026-11-29)
+
+Q-N67. **THE SATELLITE OVERLAY WORKS AGAIN — BUT ITS IMAGERY IS
+    27 DAYS OLD AND NOTHING SAYS SO.** (2026-11-29.) Fixed the
+    blank-overlay half of this in System Health 11-29 (walk-back
+    window 14 → 45 days); what remains is the READING. NASA's
+    `VIIRS_SNPP_CorrectedReflectance_TrueColor` has published nothing
+    since **2026-11-02** — confirmed from GIBS's own WMTS
+    capabilities (`<Default>2026-11-02</Default>`), against a
+    `2026-11-29` request. The proxy therefore serves the 11-02 image
+    for every recent request, which is right (a real picture beats a
+    hole) and is exactly what `X-Tile-Date` reports.
+
+    **The header is never read.** `grep x-tile-date public_html/*.js`
+    finds nothing — the client does not display it, so a reader sees
+    satellite imagery that looks current and is four weeks old. The
+    same honesty rule as the ocean-currents overlay, which now names
+    its composite date in the legend for precisely this reason
+    (AGENTS.md: *"an identifier is not a claim of freshness"*).
+
+    **Not done this session** because it is a UI decision, not a
+    defect: the owner was offered *"Extend AND show the date to
+    readers"* and chose the extension alone. The fix when wanted is
+    small — read `X-Tile-Date` on the tile response and print it
+    beside the layer's attribution (the flat map already has an
+    attribution bar to print it in), or add it to the layers-dropdown
+    row the way the ocean currents do. **Check whether NASA has
+    resumed first**: if `<Default>` has moved past 11-02 the question
+    is moot and this entry should be deleted rather than carried.
+
+Q-N66. **THE API SUITE FAILS ~70 TESTS IN A FULL RUN AND EVERY ONE
+    OF THEM PASSES ALONE.** (2026-11-29.) `bun test` in `api/` runs
+    the 63 files **in parallel against one database** (`src/db.ts`
+    says so: max-concurrency 20, shared module registry), and
+    `tests/helpers.ts::truncateAll()` does
+    `TRUNCATE … RESTART IDENTITY CASCADE` in `beforeEach`/`beforeAll`
+    for most files — so one file's wipe lands between another file's
+    seed and its assertion. **The proof that it is a race and not
+    breakage is in the shape of the failures:** the *names change
+    between runs* (5 different tests failed in run 2 than in run 1),
+    and each passes when its file is run on its own (`pins` 12/12,
+    `admin` 10/10, `weather-isobars` 27/27). It has been recorded in
+    AGENTS.md since 09-28 as *"suite needs per-file schemas or serial
+    mode"*.
+
+    **ONE INSTANCE OF IT WAS A REAL BUG AND IS FIXED (11-29).**
+    `tests/collab.test.ts` swapped `getDb()` for a stub with
+    `mock.module()` and "undid" it with `mock.restore()` — **which does
+    not reverse `mock.module`** (measured: a probe gets the stub back
+    after a restore). Because the files share one registry, that stub
+    emptied **every other file's tables** for the rest of the process,
+    and `weather-isobars.test.ts` failed **8** tests in a full run
+    while passing 27/27 alone — **3 of them on a clean checkout too**.
+    It is a pass-through now (fake for `collab_*` SQL, real pool for
+    everything else), which took the suite from **135 fail to 70** and
+    that file to **0**.
+    See the 11-29 System Health row.
+
+    **What is still open is the mechanism, not any one file.** The
+    candidates, in order of how much they would buy: **(a) serial mode**
+    — `bun test --concurrent=false` or a per-file runner — the suite
+    costs ~95 s today, so serialising it is the cheapest correct
+    answer and the one to try first; **(b) per-file schemas** — each
+    file gets its own `search_path`, so a `TRUNCATE` cannot reach a
+    sibling's rows; **(c) stop truncating** — most files only need
+    their own tables empty, and a `DELETE FROM … WHERE` scoped to the
+    fixture's own marker would need no exclusive lock at all. **Until
+    one of them lands, a full-run failure is NOT evidence of a
+    regression** — read the file on its own before believing it, and
+    never "fix" a test by relaxing an assertion that a race made fail.
+
+Q-N65. **THE COLOUR-STYLE PICKER IS FLAT-MAP ONLY — the globe's
+    population row has a checkbox and an opacity slider and nothing
+    else.** (2026-11-29.) The 2D population row offers six colour
+    styles (As published / Rainbow / Vivid / Thermal / Greyscale /
+    Sepia) because FAO serves the tiles pre-coloured and the style is
+    a CSS **filter** on the pane (`population-layer.js::setFilter`,
+    `ramp-styles.js::FILTER_STYLES`). `globe.html` loads neither file,
+    and MapLibre has no pane to filter — a raster layer takes
+    `raster-hue-rotate` / `raster-saturation` / `raster-contrast`,
+    which is not the same set of effects and would drift from the flat
+    map's the moment a seventh style was added there.
+
+    **Impact:** a reader who sets Sepia in 2D and switches to 3D gets
+    the unfiltered picture, with no indication why. The DATA and the
+    opacity still agree — only the cosmetic style is lost.
+
+    **Not done deliberately, not an oversight:** porting it properly
+    means either sharing `ramp-styles.js` between the two pages (and
+    proving CSS filters and MapLibre paint properties produce the same
+    image, which they will not) or baking six tile pyramids. Neither
+    is worth it for a cosmetic control; if it is ever wanted, the
+    honest shape is a MapLibre paint-property table whose values are
+    pinned to the CSS ones by a test, exactly as `ISO_INKS` pins the
+    globe's isobar inks to the flat map's.
+
+Q-N64. **THE NATURAL "BLUE TILES" REPRO NEVER FIRED — three
+    instrumented runs, zero broken tiles.** (2026-11-29.)
+    The owner's report (*"sometimes on playwright … after say 1 min or
+    2 min"*) could not be caught live. `scripts/blue_tile_check.py`
+    ran his exact link three times — screenshots at 15/45/75/105/135/
+    165 s, per-tile `X-Tile-Mirror` logging, blue-cluster
+    classification — and every run loaded **72/72 tiles with 0 tile
+    errors and 0 console errors**; the blue pixel count was CONSTANT
+    from t=15 to t=165 (≈2,290 samples: the UI accent at a fixed spot,
+    delta water in the satellite imagery, and the WorldPop palette
+    itself — see System Health 11-29 for the measured 47–72 % blue).
+    `scripts/tile_tail_audit.py` (the 11-19 instrument) on the same
+    link: everything finished by **8.5 s, 0 pending, 0 broken**.
+
+    **The failure is real** — the owner has now seen it twice, and the
+    11-20 staging bug carried the same symptom — **but it is
+    intermittent**, most plausibly a transient mirror rate-limit /
+    upstream-timeout window that only opens under load (the mirror's
+    cold-tile `rateOk()` path answers `placeholder("rate_limited")`
+    with a 1×1 transparent PNG when the disk cache is cold). The
+    60-2 s self-heal (System Health, 11-29) restores any tile that
+    does die, within 60 s, whatever reason carries it — so this is
+    recorded as *understood but not caught*, not as an open defect in
+    the map.
+
+    **THE INSTRUMENT IS FIXED FOR THE NEXT OCCURRENCE.**
+    `blue_tile_check.py`'s response log now works — **`r.headers` and
+    `r.status` are PROPERTIES in the Python Playwright API**; calling
+    them raised TypeError, a bare `except` swallowed it, and both
+    diagnostic lists printed EMPTY for two whole runs, which reads
+    exactly like a clean server. It also records the `X-Tile-Mirror`
+    reason for every tile response (`hit` / `placeholder;
+    rate_limited` / `upstream_error` / `cancelled_or_unreachable` —
+    the server telling you WHY a tile died), and `elementFromPoint`
+    at the biggest blue cluster's TRUE centroid (the first version
+    SUMMED cell coordinates instead of averaging — off-screen
+    centroids, so the probe answered null).
+
+    **If it recurs: run `scripts/blue_tile_check.py` first and read
+    the X-Tile-Mirror column.** Do not re-read the tile-loading code
+    first — three runs say the code path is healthy when the window
+    is closed. (Instrument verified after the fix: **72 tile
+    responses logged with their reasons** — `hit; age=…` — 0 ≥400,
+    0 page errors across the whole 165 s run.)
+
+Q-N62. **THE API WATCHDOG RESTARTS AN API THAT IS STILL BOOTING —
+    and that is what turned a 9-second blip into a 27-second outage.**
+    (2026-11-29, found while chasing the 502 storm above.)
+    `api_watchdog` probes every 2 minutes and restarts on connection
+    refused. At `01:41:41` the API crashed; systemd restarted it and
+    `ExecStartPre=validate-api.sh --quick` finished at `01:41:50` —
+    but the watchdog's next probe at `01:42:02` still saw
+    **connection refused** and restarted AGAIN at `01:42:03`,
+    discarding a process that was moments from listening. Final
+    `listening` was `01:42:08`.
+    **WHY THE FIRST BOOT WAS SLOW IS NOT ESTABLISHED** — the second
+    boot went `Started 01:42:06 → listening 01:42:08` (2 s), so 12 s
+    without a listening socket on the first pass is anomalous and may
+    itself be worth a look (DB migrations under load? the four
+    dispatcher pythons?). NOT DIAGNOSED.
+    **FIX SHAPE (not done):** the watchdog should not restart a unit
+    whose `ActiveEnterTimestamp` is inside its own startup window —
+    a liveness probe that fires before the service can possibly be
+    alive is a false positive, and every false positive here costs a
+    full restart cycle.
+    **IMPACT NOW:** only during an actual crash. The `unhandledRejection`
+    guard means the common case no longer crashes at all, so this is
+    the *amplifier* rather than the trigger — but it will apply to the
+    next real crash too.
+
+Q-N63. **CADDY'S `lb_try_duration` IS 20 s, AND THE LAST OUTAGE WAS
+    27 s — so the 502s got through.** (2026-11-29.)
+    `/etc/caddy/Caddyfile` retries a refused dial for 20 s, which was
+    sized against `ExecStartPre=validate-api.sh --quick` taking under
+    10 s (the 2026-10-23 fix). Measured on this incident: crash
+    `01:41:41 → listening 01:42:08` = **27 s**, because a validate run
+    *and* a watchdog restart both landed in the window. A request that
+    began retrying at the crash gave up at `~01:42:01` and answered
+    **502** — which is exactly the `/api/sysload`, `/api/ai-status`
+    and `/api/version` lines the owner pasted.
+    **NOT RAISED YET, and not obviously the right lever:** pushing it
+    to 30-40 s only moves the boundary — the outage was 27 s because
+    of Q-N62, and fixing *that* is the real answer. A retry window
+    longer than the reader's own patience just trades an immediate 502
+    for a hung request. The SSE stream cannot be rescued by any
+    value: once a stream has begun, an upstream death is an abort, not
+    a dial failure, so `lb_try_duration` never applies to it — the
+    reader sees ERR_QUIC_PROTOCOL_ERROR and EventSource reconnects.
+    **The `unhandledRejection` guard is what removes the common case**
+    (no crash ⇒ no outage ⇒ no 502); this entry records the residual
+    for the next *unavoidable* restart.
+
+Q-N61. **ONE AUDIT RUN EXECUTED A `globe.js` WITHOUT THE SATELLITE
+    FEATURE — while the served file carried it.** (2026-11-29.)
+    `scripts/globe_satellite_check.py` failed ONCE in ~15 runs with
+    the ENTIRE feature absent (no chip, no pin-popup button) and the
+    page reporting **0 errors**, while `curl` on the same token
+    (`globe.js?v=202611291336`) returned the feature on every try
+    and a fresh `fetch()` of the page's own script URL from inside
+    the failing run's successors always says it is there. Every run
+    before and after passed — **19/19 on three consecutive runs**
+    after the render-wait fix. NOT REPRODUCED, NOT EXPLAINED; a
+    missing script or a thrown error would normally surface as a
+    failed request or a page error, and neither appeared.
+
+    **THE INSTRUMENT IS IN PLACE FOR THE NEXT OCCURRENCE.** On any
+    failure the audit now prints `FAILDIAG` — the hook's type
+    (`window.__globeSatellite`), whether a fresh `fetch()` of the
+    script URL THE PAGE LOADED contains `wireSatelliteOffer`, and
+    that URL itself — which separates *"the page executed old code"*
+    from *"the handler did not fire"* in one line. **If it recurs,
+    start at FAILDIAG**; the source was never in doubt, so do not
+    re-read it first.
+Q-N60. **THE MAGNETIC OVERLAY HAD THE SAME DEFECT AS THE ISOBARS — FIXED 11-29; WHAT REMAINS IS A METRIC THAT OVER-COUNTS.** (2026-11-29, closed the same day.)
+    Opened while fixing the pressure lines: `worker/magmap.py` pairs
+    **`GRID_STEP_DEG = 1.0`** with **`MERGE_TOL_DEG = 0.25`** — a
+    quarter-cell tolerance on a whole-cell grid, permanently rather
+    than as a fallback. **THE FIX SHIPPED** (one-cell tolerance plus
+    two measured guards) — full numbers, the two rejected attempts and
+    the three traps are in the **11-29 System Health row**. Headline:
+    **3,679 → 2,412 directional breaks, sharp corners 41 → 18
+    (0.080 % → 0.034 %), 0 zero-length segments**, and the reported
+    gap at level 22 / (158°E, 45°S) closed and verified on the live
+    map at zoom 9.
+
+    **WHAT IS STILL OPEN, AND WHY THE NUMBER IS AN UPPER BOUND.** The
+    **2,412** is counted by a metric that asks *"is there a same-level
+    endpoint within 1° whose heading continues within 60°?"* — and that
+    **cannot tell a real break from two distinct strands of the same
+    level running near each other and roughly aligned.** It was caught
+    by hand: the third level-22 gap scored a 20.7° "continuation", but
+    plotting it showed the two pieces **diverging** (0.07° apart where
+    they cross x=160, 0.38° by x=161) — two contours, not one broken
+    one. So 2,412 is an upper bound; the true residual is lower and
+    was not measured.
+
+    **Where it hurts:** the overlay reads correctly at world zoom and
+    the one gap anyone had actually located is closed; residual breaks,
+    to the extent they are real, show as small stops at country zoom.
+
+    **The lever, and why it was not taken:** a **tail-aware join** —
+    project the partner onto the previous piece's WHOLE tail rather
+    than its last segment — would close 1,287 of the remaining 1,691
+    gaps on the isogonics family (measured). It was rejected because
+    the same sweep showed the last segment is often SHORTER than the
+    search radius, so projecting further back reaches strands that are
+    genuinely separate: widening the reach is the same move that made
+    the sharp-corner count explode, traded for gaps instead of
+    staircases. **What would reopen it:** a proper same-level break
+    metric — one that follows the contour and finds a hole in the
+    coverage rather than comparing two endpoints — so the tail rule
+    could be tuned against something that does not over-count. Until
+    then the guard values (`JOIN_PERP_FRACTION = 0.25`,
+    `JOIN_TURN_MAX_DEG = 30`) are measured against sharp corners and
+    the published break count, and both are pinned by the five
+    mutation-checked tests in `worker/tests/test_magmap.py`.
 Q-N59. **PUBLICATION NAMES ARE STILL USED AS PLACE NAMES — 15,338    articles pinned at one point, and the answer-side geocoder checks    were measured and NOT shipped.** (2026-11-28.)    Two separate things, both left open on purpose.    **(a) THE PUBLICATION-NAME CLASS (~15,338 ON THE MAP).**    `_source_fallback()` writes `src.get("name")` into `location_text`    when an article names no city, so `Silicon Republic, IE` (9,987    articles at 53.3331, -6.2489), `Arab Times Kuwait, KW`, `36Kr    Global, CN`, `Xinhua, CN` and `TechRadar Pro, GB` all became place    names. **This was NOT cleaned up** — it was put to the owner as a    design question (keep the source-HQ pinning, which is what puts    stories on the map without AI, but relabel it honestly — *"Ireland    (Irish Times HQ)"* rather than a fake place) and left **unanswered**.    It is a different bug from the geocoder's: the pin is roughly in the    right country, the LABEL is a lie.    **Where it hurts:** the location badge and the search's place list    offer publication names as if they were towns.    **The lever:** relabel in `_source_fallback()` only — do not remove    the fallback, and do not add these to the geocode gate (they never    reach it; the source path binds coordinates directly).    **(b) THE ANSWER-SIDE GEOCODER CHECKS WERE MEASURED AND REJECTED,    and the numbers are worth keeping so nobody re-proposes them.**    Requiring Nominatim's answer to share a token with the query is the    obvious fix for `AI → Anguilla`. **Measured over the population it    would actually apply to** (our gazetteer does not know the query,    ASCII, no comma — 6.8% of articles): **22 KEEP / 5 REJECT = an 18.5%    false-positive rate.** The rejects were `Kalimantan → Borneo` (same    island) and `Beogradu → Belgrade` (Serbian locative case — correct!),    and it still LET THROUGH `Warum` (German for "why"), `Girlfriend`,    `Looking`, `Small` and `Fidelity → Fidelity Investments`. **A false    reject is the expensive direction here: `geocode_one() → None` marks    the article `status='unlocated'`, which nothing resets** (FIX_NOTES    1.5 parked 76k geocodable articles that way).    **The same measurement killed a gazetteer gate**: requiring the query    to resolve in `world_cities` would reject **7.0% of all articles    (325,011)** including `Azerbaijan`, `Mountain View, US`, `Cupertino,    US` and every street address — because the index is floored at    `population >= 100000`, so it is not a complete gazetteer.    **What shipped instead** is the query-side `NON_PLACE_WORDS` gate    (see the 11-28 System Health row): 108 words, cleared against four    checks, applied BEFORE any network call. **What would reopen it:** a    real gazetteer with no population floor, or Nominatim    `namedetails`/`accept-language` evidence gathered on a sample large    enough to bound the false-reject rate below ~1% — the 27-query sample    behind the number above is too small to ship a terminal decision on.
 Q-N58. **THE SOIL PROPERTY IS STILL NOT IN THE URL — it crosses
     between the views through localStorage, but a SHARED LINK does not
@@ -9625,24 +10300,46 @@ Q-N10. **The ocean currents are not in the Hover HUD's sampler list.**
    frozen ECCO picture**, which is not a field of numbers and cannot
    be sampled — that exclusion is deliberate and stays.
 
-Q-N11. **The isobar audit cannot tell WHICH product the published lines
-   were cut from — and the GFS worker has a 1° fallback.**
-   `worker/isobars.py` asks the filter server for `0p25` first and falls
-   back to `1p00` when it cannot be served, but `weather_isobars` does
-   not record which one answered. The audit now asks for **the same
-   pair in the same order** (`fetch_raw_isobar()`), so it normally
-   agrees with the build — but if the filter server served `0p25` at
-   audit time and `1p00` at build time (or the other way round), the
-   check compares the lines against a field they were not cut from and
-   reports the **same false alarm** the resolution fix removed.
-   *Impact:* low — the `0p25` filter endpoint has answered on every run
-   since the fix, and the audit now prints the grid it used
-   (`grid_deg: 0.25`) so a mismatch is visible rather than silent —
-   but the failure would still look like a data bug. *Remedy:* record
-   the product suffix in the `weather_isobars` row (a column, plus the
-   value the worker used) and have the audit read it. Not done here: it
-   is a schema change and a publish-path change, and the brief for this
-   fix was the check alone.
+Q-N11. **The isobar audit could not tell WHICH product the published
+   lines were cut from — FIXED 11-29, and the product is now recorded
+   for every consumer, not just the audit.**
+   `worker/isobars.py` asks the filter server for `0p25` first and
+   falls back to `1p00` when it cannot be served, and until 11-29
+   **nothing recorded which one answered** — so the audit asked for
+   *the same pair in the same order* and took whatever came back
+   (`fetch_raw_isobar()`). Normally that agrees with the build; if the
+   filter server served `0p25` at audit time and `1p00` at build time
+   (or the other way round) the check compared the lines against a
+   field they were not cut from and reported a **false alarm** — the
+   same 1.35 hPa offset the resolution fix had already removed, because
+   the two products differ by far more than the contouring error.
+
+   **THE REMEDY SHIPPED THE SAME DAY, AND IT IS BIGGER THAN THE AUDIT.**
+   `weather_isobars_build.product` (migration
+   `2026-11-29-weather-isobars-product.sql`) records `0p25` / `1p00` /
+   `0p1` on every publish; **`fetch_raw_isobar(..., product=…)` now
+   fetches exactly that and nothing else**, falling back to the ordered
+   pair only when the product is unknown (a row older than the
+   migration). The column was added to the **build** table rather than
+   one column per `weather_isobars` row as this entry originally
+   proposed — the build table is where build parameters live, it is
+   one row per source instead of one per line, and it is what the
+   no-op guard already reads.
+
+   **THE SAME COLUMN ALSO FIXED TWO THINGS THIS ENTRY NEVER
+   ANTICIPATED** (11-29 System Health row *NOTHING RECORDED WHICH GRIB
+   PRODUCT WON*): the no-op guard can now **upgrade a coarse build**
+   when the fine file lands (`needs_rebuild()`), and the API's
+   `source_label` follows the data instead of the source name, so a 1°
+   chart is no longer credited as 0.25°.
+
+   *Was:* low impact — the audit prints the grid it used
+   (`grid_deg: 0.25`) so a mismatch was visible rather than silent,
+   but it still read as a data bug. *Now:* closed.
+   **Pinned by `worker/tests/test_gfs_verify_isobars.py`** (+2:
+   a recorded product is the one fetched, and an unrecorded one keeps
+   the old order) — **mutation-checked**: ignoring the record takes it
+   red.
 
 Q-N12. **An isobar audit that could not RUN reads as a pass.**
    `main()` puts a check that failed to run (no database, no network, no
