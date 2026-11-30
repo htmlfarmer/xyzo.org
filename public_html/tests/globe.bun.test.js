@@ -223,8 +223,20 @@ describe("3D globe view", () => {
     expect(entries.length).toBeGreaterThanOrEqual(10);
     for (const e of entries) {
       expect(e).toMatch(/type:\s*"(raster|line|fill|mag|isobars|temp|lightning|wind-speed|wind|quake|faults|langregions)"/);
-      // A missing default renders "NaN%" in the readout.
-      expect(e).toMatch(/opacity:\s*0\.\d+/);
+      // A missing default renders "NaN%" in the readout, so the
+      // invariant is a PRESENT number in [0,1] — not specifically a
+      // fraction. The regex used to be /opacity:\s*0\.\d+/, which
+      // rejected `opacity: 1` when population was ported on 2026-11-29:
+      // 1 is its real default (the flat map measures 100% on the
+      // slider), so the gate was failing a correct entry while still
+      // passing anything that wrote `opacity: 0.5`. It now accepts 0,
+      // 0.x and 1 and rejects a missing or out-of-range value.
+      expect(e).toMatch(/opacity:\s*(0(\.\d+)?|1(\.0+)?)(?!\d)/);
+      // …and it must not be a bare `opacity: 100` (a percentage
+      // mistake would render 10000%).
+      const m = e.match(/opacity:\s*([0-9.]+)/);
+      expect(m, "no opacity at all").toBeTruthy();
+      expect(Number(m[1])).toBeLessThanOrEqual(1);
     }
   });
 

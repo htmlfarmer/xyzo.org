@@ -488,25 +488,30 @@ audioRoute.get("/audio/topics", async (c) => {
   }));
 });
 
-// ── POST /api/audio/fetch ────────────────────────────────────────────
-// Trigger an audio fetch cycle (admin only).
-audioRoute.post("/audio/fetch", async (c) => {
-  const sql = getDb();
-
-  // Simple admin check (could use adminAuth middleware)
-  const key = c.req.header("X-Admin-Key");
-  if (!key) return c.json({ error: "admin_required" }, 401);
-
-  const [adminRow] = await sql<{ id: number }[]>`
-    SELECT id FROM admin_keys WHERE key_hash = md5(${key}) AND role IN ('admin', 'super') LIMIT 1
-  `;
-  if (!adminRow) return c.json({ error: "invalid_key" }, 401);
-
-  // Enqueue audio fetch job
-  const { enqueueOrSpawn } = await import("../queue/enqueueOrSpawn");
-  const job = await enqueueOrSpawn("audio_fetch", {});
-  return c.json({ ok: true, job_id: job.id });
-});
+// POST /api/audio/fetch WAS REMOVED (2026-11-29) — and it never worked.
+//
+// It called `enqueueOrSpawn("audio_fetch", {})`, but "audio_fetch" is not a
+// registered job kind: absent from KIND_CONFIG (so enqueueOrSpawn.ts:60 threw
+// `TypeError: undefined is not an object (evaluating 'config.softCap')`) and
+// absent from the Postgres `job_kind` enum (so the INSERT could not have
+// succeeded even with a KIND_CONFIG entry). It IS in worker/dispatcher.py's
+// HANDLERS — which is the one layer that knew about it, and the layer that
+// would never be reached.
+//
+// It had TWO independent defects. Second one: even had the kind resolved,
+// `job.id` is not a field on enqueueOrSpawn's async result
+// ({ kind:'async', requestId, statusUrl }), so the route would have answered
+// `{ ok: true, job_id: undefined }`.
+//
+// The route was also unreachable in practice — nothing in public_html calls
+// /api/audio/*, so no reader and no UI lost a button.
+//
+// worker/audio_fetch.py::run(limit_per_show=30) still exists and its
+// dispatcher HANDLERS entry is untouched, so if the audio pipeline is
+// revived: give it a KIND_CONFIG entry, ALTER TYPE job_kind ADD VALUE
+// 'audio_fetch', write a thin payload->kwargs adapter (dispatcher calls
+// handler(payload, ctx), which does not match run(limit_per_show)), and
+// return `requestId`, not `id`.
 
 // ── GET /api/audio/search ────────────────────────────────────────────
 // Full-text search across shows and episodes.

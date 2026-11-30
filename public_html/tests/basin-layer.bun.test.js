@@ -250,14 +250,20 @@ describe("basin data assets", () => {
     expect(detailed.basins).toBe(major.basins);
     expect(internalFine.basins).toBe(internal.basins);
 
-    // The two populations are genuinely different — that is the whole
-    // point of the internal levels.
+    // The internal levels are MAJOR ∪ INTERNAL (owner, 2026-11-28), so
+    // they differ from major by exactly the 281 endorheic sub-basins
+    // rather than being a different population wholesale.
     expect(internal.basins).not.toBe(major.basins);
-    // …and the internal population is entirely endorheic, which is what
-    // the publisher's `TO_BAS = -888` filter selects for.
-    expect(internal.kind_counts.interior).toBe(internal.basins);
-    expect(internal.kind_counts.river || 0).toBe(0);
-    expect(internal.kind_counts.coast || 0).toBe(0);
+    expect(internal.basins).toBe(major.basins + 281);
+    // Everything major shows is still there …
+    expect(internal.kind_counts.river).toBe(major.kind_counts.river);
+    expect(internal.kind_counts.coast).toBe(major.kind_counts.coast);
+    // …plus the endorheic half: the major level's 8 coarse regions
+    // and the 281 the publisher's `TO_BAS = -888` filter selects.
+    // (The old assertions here demanded river == coast == 0 and
+    // interior == basins — true of the 281-only file, and exactly
+    // what the owner reported as "not showing all the basins".)
+    expect(internal.kind_counts.interior).toBe(major.kind_counts.interior + 281);
 
     // Within a population the finer level is the sharper one: a smaller
     // tolerance and a bigger file.

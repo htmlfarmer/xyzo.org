@@ -30,7 +30,7 @@
 (function () {
   "use strict";
 
-  const V = "202611281044";
+  const V = "202611291851";
   const q = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + V;
 
   // field-bake.js owns the canonical Web-Mercator bake and the ramp.
@@ -196,6 +196,102 @@
 
   // ── overlays ──────────────────────────────────────────────────────────
   // The same assets the flat map uses, so the two views agree.
+  // ── WHAT EACH OVERLAY IS FROM ─────────────────────────────────────
+  //
+  // MapLibre's attribution control prints `source.attribution`, and
+  // ONLY for a source whose layer is currently visible — so a credit
+  // appears and disappears with its checkbox, exactly as Leaflet's
+  // control does. That is the whole mechanism; there is nothing else
+  // to keep in sync.
+  //
+  // Attribution is assigned to the source object AFTER addSource,
+  // never passed in the spec: the IMAGE source schema has no
+  // `attribution` property, so passing one is a validation ERROR that
+  // refuses to create the source at all (measured: `sources.c: unknown
+  // property "attribution"`, and no layer). Raster and GeoJSON accept
+  // it in the spec, but one path for all three is worth more than two
+  // paths that agree today — see creditSource().
+  //
+  // The strings are the FLAT MAP'S OWN, so the two views credit the
+  // same source in the same words. Two of them cannot be a flat
+  // string and are resolved instead: SOIL follows the property in
+  // effect (ISRIC vs OpenLandMap) and ISOBARS follows the analysis
+  // the API actually answered with — which is not always the one
+  // asked for (source=hrrr outside CONUS falls back to gfs).
+  const OVERLAY_ATTRIBUTION = {
+    koppen: "Köppen-Geiger: Beck et al. (2018), CC BY 4.0",
+    cropland: "ESA WorldCover 10 m v200 (2021) — CC BY 4.0",
+    landcover: "ESA WorldCover 10 m v200 (2021) — CC BY 4.0",
+    geology: "Macrostrat (CC BY 4.0, UW Macrostrat Lab)",
+    "nasa-sat": "© NASA GIBS / Suomi NPP VIIRS",
+    "nasa-rain": "© NASA GIBS / GPM IMERG",
+    "nasa-night": "© NASA GIBS / Black Marble",
+    facebook: "© NOAA SOS Explorer — Facebook Friendships",
+    population:
+      "Population density: WorldPop, University of Southampton — CC BY 4.0",
+    rivers: "Natural Earth (public domain)",
+    basins: "FAO — Major hydrological basins of the world (CC BY-SA 4.0)",
+    mag: "NOAA NCEI / BGS — World Magnetic Model 2025",
+    temp: "NOAA NCEP GFS — 2 m air temperature",
+    lightning: "WWLLN / ARVE Research — Global Lightning Climatology v2",
+    "wind-speed": "NOAA NCEP GFS",
+    wind: "NOAA NCEP GFS — 10 m wind",
+    "ocean-current":
+      "OSCAR Sea Surface Velocity (ESR / NASA PO.DAAC) via NOAA CoastWatch",
+    earthquakes:
+      "U.S. Geological Survey, Earthquake Hazards Program (public domain)",
+    faults:
+      "USGS Earthquake Hazards Program (public domain) · GEM GAF-DB (CC BY-SA 4.0)",
+    "language-regions":
+      "Glottolog (CC BY-SA 4.0) · Natural Earth (public domain)",
+  };
+
+  // ISOBAR credits, verbatim from isobar-layer.js's SOURCE_ATTRIBUTIONS
+  // — the two copies are pinned equal by tests/isobar-credit.bun.test.js,
+  // because ECMWF's Terms of Use require THEIR wording, prominently.
+  const ISO_ATTRIBUTION = {
+    ecmwf:
+      "Pressure lines based on data and products of the European Centre for " +
+      "Medium-Range Weather Forecasts (ECMWF) — CC BY 4.0",
+    gfs: "Pressure lines: NOAA NCEP GFS analysis — public domain",
+    hrrr: "Pressure lines: NOAA HRRR 3 km analysis — public domain",
+  };
+
+  // The SOIL credit, mirroring soil-layer.js's PROP_ATTRIBUTION +
+  // default: nine properties are ISRIC's, the USDA orders are
+  // OpenLandMap's, and a credit that names the wrong publisher is a
+  // licence breach in the most visible place on the page.
+  function soilAttribution(prop) {
+    return prop === "usda"
+      ? "OpenLandMap-soildb (OpenGeoHub Foundation) — CC BY 4.0"
+      : "SoilGrids 2.0 (ISRIC) — CC BY 4.0";
+  }
+
+  // The credit an overlay should carry RIGHT NOW. Dynamic for the two
+  // overlays whose source is not one publisher: SOIL follows the
+  // property in effect (pass `saved` so a globe-only reader's choice
+  // counts, exactly as the tiles do) and ISOBARS follows the analysis
+  // in use.
+  function attributionFor(o, saved) {
+    if (!o) return null;
+    if (o.key === "soil") {
+      return soilAttribution(soilPropFor(o, saved && saved.prop));
+    }
+    if (o.key === "isobars") {
+      return ISO_ATTRIBUTION[isoSourceInUse] || ISO_ATTRIBUTION.gfs;
+    }
+    return OVERLAY_ATTRIBUTION[o.key] || null;
+  }
+
+  // ONE way onto a source, for every source type. Sets the credit and
+  // returns silently when there is nothing to credit or the source is
+  // not there yet (loaders create theirs later).
+  function creditSource(id, text) {
+    if (!text) return;
+    const s = map.getSource(id);
+    if (s) s.attribution = text;
+  }
+
   const OVERLAYS = [
     {
       key: "koppen",
@@ -281,6 +377,26 @@
       tiles: [q("/data/facebook/tiles/{z}/{x}/{y}.png")],
       maxzoom: 5,
       opacity: 0.6,
+    },
+    {
+      key: "population",
+      label: "🧍 Population density (WorldPop, 1 km)",
+      type: "raster",
+      // Served through OUR OWN mirror, exactly as the flat map does —
+      // so the two views fetch the same bytes from the same cache.
+      // No `q()` token: an /api/ route is not a static asset, and the
+      // geology entry beside it omits it for the same reason.
+      tiles: ["/api/tile/mirror/worldpop/{z}/{x}/{y}"],
+      // The mirror serves to z15 (see tileMirror.ts) and the flat
+      // layer's MAX_NATIVE_ZOOM is 15 — one ceiling, declared once
+      // per file, pinned apart by tile-mirror.test.ts. Past it
+      // MapLibre overzooms the z15 tile rather than asking for a
+      // placeholder, so the picture never goes blank.
+      maxzoom: 15,
+      // 1.0 is the flat map's own default (population-layer.js's
+      // state.opacity, measured at 100% on the slider) — the two
+      // views must open on the same strength.
+      opacity: 1,
     },
     {
       key: "rivers",
@@ -751,6 +867,26 @@
         : null;
       windControllers[o.key] = ctrl;
       if (ctrl && startEnabled) ctrl.setEnabled(true);
+      //
+      // …and because it has no MapLibre source, it has nowhere for a
+      // credit to live. MapLibre shows a source's attribution only
+      // while a layer USING it is visible, so an empty GeoJSON source
+      // plus a zero-feature line layer gives the credit exactly the
+      // checkbox-tracking behaviour every other overlay has — the
+      // layer draws nothing, it exists purely to be visible or not.
+      // applyVisibility() toggles it alongside the canvas.
+      map.addSource(o.key + "-credit", {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+      });
+      creditSource(o.key + "-credit", attributionFor(o, saved));
+      map.addLayer({
+        id: o.key + "-credit",
+        type: "line",
+        source: o.key + "-credit",
+        layout: { visibility: startEnabled ? "visible" : "none" },
+        paint: { "line-color": "#ffffff", "line-width": 0 },
+      });
     } else if (o.type === "quake") {
       // The earthquake catalogue: circles whose radius grows with the
       // magnitude and whose colour cools with the age — the same
@@ -823,6 +959,19 @@
         },
       });
     }
+
+    // Credit every source this overlay owns, whichever branch made it.
+    // MapLibre prints a source's attribution only while one of its
+    // layers is VISIBLE, so the credit appears and disappears with the
+    // checkbox — the same behaviour Leaflet's control has, and the
+    // reason a hidden layer must not leave its credit behind.
+    //
+    // Sources created LATER — the baked image fields, the wind-speed
+    // grid, the isobars' real analysis — credit themselves when they
+    // arrive, because they do not exist yet on this line.
+    const credit = attributionFor(o, saved);
+    creditSource(o.key, credit);
+    creditSource(o.key + "-lines", credit);   // the mag contours
   }
 
   // The three GeoJSON overlays: fetch the published file and hand it to
@@ -862,6 +1011,11 @@
         const st = overlayState["wind-speed"];
         return { opacity: st ? st.opacity : 0.4, enabled: !!(st && st.enabled) };
       });
+      // The source lives in globe-wind.js, so the credit is applied
+      // here — after it exists, before anything else reads it.
+      creditSource("wind-speed",
+                   attributionFor(overlayState["wind-speed"] &&
+                                  overlayState["wind-speed"].def));
       windSpeedReady = true;
     } catch (_) { /* offline or bad grid — the layer stays absent */ }
   }
@@ -1050,6 +1204,13 @@
         { cache: "default" });
       if (!res.ok) return;
       const data = await res.json();
+      // CREDIT THE ANALYSIS THAT ACTUALLY ANSWERED, not the one asked
+      // for: `source=hrrr` outside CONUS falls back to gfs, so naming
+      // HRRR on a GFS chart would credit the wrong publisher — and
+      // ECMWF's Terms of Use require THEIR wording, prominently.
+      // data.source is the server's own verdict (weather.ts sends it).
+      creditSource("isobars", ISO_ATTRIBUTION[data.source] ||
+                              ISO_ATTRIBUTION.gfs);
       const features = [];
       for (const item of data.items || []) {
         const coords = item.coordinates;
@@ -1124,6 +1285,7 @@
         url: canvas.toDataURL("image/png"),
         coordinates: XYZO_FIELD_BAKE.mercatorQuad(),
       });
+      creditSource("temp", attributionFor(overlayState.temp && overlayState.temp.def));
       const st = overlayState.temp;
       map.addLayer({
         id: "temp",
@@ -1237,6 +1399,7 @@
         url: canvas.toDataURL("image/png"),
         coordinates: XYZO_FIELD_BAKE.mercatorQuad(),
       });
+      creditSource("lightning", attributionFor(overlayState.lightning && overlayState.lightning.def));
       const st = overlayState.lightning;
       map.addLayer({
         id: "lightning",
@@ -1556,6 +1719,7 @@
         url: canvas.toDataURL("image/png"),
         coordinates: XYZO_FIELD_BAKE.mercatorQuad(),
       });
+      creditSource("mag-wash", attributionFor(overlayState.mag && overlayState.mag.def));
       const st = overlayState.mag;
       map.addLayer({
         id: "mag-wash",
@@ -1751,6 +1915,7 @@
     for (const o of OVERLAYS) addOverlay(o);
     addPins();
     wirePinPopup();
+    wireSatelliteOffer();
     loadPins();
     loadIsobars();
     loadBasins();
@@ -1782,15 +1947,31 @@
       f.geometry.coordinates[1].toFixed(4) + "," +
       f.geometry.coordinates[0].toFixed(4) + ",8/pin=" +
       encodeURIComponent(p.id);
-    new maplibregl.Popup({ offset: 10, closeButton: true })
+    const popup = new maplibregl.Popup({ offset: 10, closeButton: true })
       .setLngLat(f.geometry.coordinates)
       .setHTML(
         '<div class="globe-popup">' +
         '<div class="globe-popup-title">' + esc(p.title) + "</div>" +
         '<div class="globe-popup-meta">' + esc(p.place) + " · " + esc(p.category) + "</div>" +
+        '<div class="globe-popup-actions">' +
         '<a class="globe-popup-link" href="' + link + '">Open on the flat map →</a>' +
+        '<button type="button" class="globe-sat-btn">🛰️ Satellite</button>' +
+        "</div>" +
         "</div>")
       .addTo(map);
+    // The satellite button: delegated from the POPUP element (the flat
+    // map's rule — content can be rebuilt, the element outlives it).
+    const pel = popup.getElement();
+    if (pel) {
+      pel.addEventListener("click", (ev) => {
+        const btn = ev.target.closest && ev.target.closest(".globe-sat-btn");
+        if (!btn) return;
+        ev.stopPropagation();
+        const c = f.geometry.coordinates; // [lng, lat]
+        popup.remove(); // one popup at a time — they share an anchor
+        openSatellitePopup({ lat: c[1], lng: c[0] });
+      });
+    }
   });
   map.on("mouseenter", "pins", () => { map.getCanvas().style.cursor = "pointer"; });
   map.on("mouseleave", "pins", () => { map.getCanvas().style.cursor = ""; });
@@ -1832,6 +2013,239 @@
   map.on("mouseleave", "pins", () => setHoverRing(null));
   }
 
+  // ── satellite view of a clicked point (the flat map's satellite popup, ported) ──
+  // globe.html does NOT load app.js — or styles.css — so this file carries
+  // its own copy of the two deep-link builders and its own popup markup.
+  // The builders are pure functions of two numbers, so the test
+  // public_html/tests/globe-satellite.bun.test.js EXECUTES both copies
+  // (app.js's and this file's) against the same inputs and demands
+  // identical output — the same parity arrangement the fault/isobar
+  // wrapLine pair uses. The styles live in globe.css for the same reason
+  // the console-guard does: the globe page never loads styles.css.
+
+  function googleSatelliteUrl(latlng) {
+    const lat = latlng.lat.toFixed(5);
+    const lng = ((((latlng.lng + 180) % 360) + 360) % 360 - 180).toFixed(5);
+    return `https://www.google.com/maps/@${lat},${lng},16z/data=!3m1!1e3`;
+  }
+
+  function bingAerialUrl(latlng) {
+    const lat = latlng.lat.toFixed(5);
+    const lng = ((((latlng.lng + 180) % 360) + 360) % 360 - 180).toFixed(5);
+    return `https://www.bing.com/maps?cp=${lat}~${lng}&lvl=16&style=a`;
+  }
+
+  // ONE satellite popup at a time — and one mini map, which the popup owns.
+  // Each mini map is its own WebGL context, so a stale popup would leak one.
+  let _satPopup = null;
+  let _satMiniMap = null;
+  let _satMiniTimer = 0;
+
+  function dropSatMini() {
+    clearTimeout(_satMiniTimer);
+    _satMiniTimer = 0;
+    if (_satMiniMap) {
+      try { _satMiniMap.remove(); } catch (_) { /* already gone */ }
+      _satMiniMap = null;
+    }
+  }
+
+  function buildSatMini(host, lat, lng) {
+    if (!host) return;
+    dropSatMini();
+    try {
+      _satMiniMap = new maplibregl.Map({
+        container: host,
+        style: {
+          version: 8,
+          sources: {
+            sat: {
+              type: "raster",
+              tiles: ["/api/tile/mirror/esri-imagery/{z}/{x}/{y}"],
+              tileSize: 256,
+              maxzoom: 19,
+              attribution: "Source: Esri, Maxar, Earthstar Geographics",
+            },
+          },
+          layers: [{ id: "sat", type: "raster", source: "sat" }],
+        },
+        center: [lng, lat],
+        zoom: 12,
+        attributionControl: true,
+        dragRotate: false,
+        pitch: 0,
+        bearing: 0,
+        keyboard: false,
+        // scrollZoom stays ON, unlike the flat map's mini map
+        // (scrollWheelZoom: false). The flat map disables it because the
+        // popup sits INSIDE Leaflet's map container, so the wheel has to
+        // keep reaching the OUTER map. MapLibre binds every map event on
+        // the CANVAS container — a SIBLING of the popup — so a wheel over
+        // this popup can never reach the globe; disabling it here would
+        // only leave a dead zone.
+      });
+    } catch (err) {
+      _satMiniMap = null;
+      // A device at the browser's WebGL-context limit fails HERE — the
+      // popup still shows its Google/Bing links, which are the escape
+      // hatch anyway. Logged, never thrown: a red line the reader can
+      // neither silence nor act on.
+      if (window.XLog && window.XLog.warn) window.XLog.warn("[globe-satellite] mini map failed:", err);
+    }
+  }
+
+  function openSatellitePopup(latlng) {
+    if (!latlng || typeof maplibregl === "undefined") return;
+    hideSatelliteChip();
+    // ONE at a time: a second popup would be a second WebGL context.
+    if (_satPopup) { try { _satPopup.remove(); } catch (_) {} _satPopup = null; }
+    dropSatMini(); // belt: the close handler should already have done it
+
+    const lat = Number(latlng.lat), lng = Number(latlng.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    const lat5 = lat.toFixed(5);
+    const lng5 = ((((lng + 180) % 360) + 360) % 360 - 180).toFixed(5);
+    const gUrl = googleSatelliteUrl({ lat, lng });
+    const bUrl = bingAerialUrl({ lat, lng });
+
+    const content =
+      '<div class="sat-popup">' +
+        '<div class="sat-popup-head">' +
+          '<span class="sat-popup-title">🛰️ Satellite · ' + lat5 + ", " + lng5 + "</span>" +
+        "</div>" +
+        '<div class="sat-popup-map"></div>' +
+        '<div class="sat-popup-links">' +
+          '<a href="' + gUrl + '" target="_blank" rel="noopener noreferrer">Google Satellite ↗</a>' +
+          '<a href="' + bUrl + '" target="_blank" rel="noopener noreferrer">Bing Aerial ↗</a>' +
+          '<button type="button" class="sat-popup-copy">Copy coords</button>' +
+        "</div>" +
+      "</div>";
+
+    // maxWidth: the flat map clamps to the viewport (popupMaxWidthForViewport);
+    // MapLibre's default is 240px — far too narrow for a mini map.
+    const popup = new maplibregl.Popup({
+      maxWidth: Math.min(420, Math.max(240, window.innerWidth - 24)) + "px",
+      closeButton: true,   // house rule: every popup renders a close button
+      closeOnClick: true,  // clicking the globe dismisses it (MapLibre default, stated for the test)
+    })
+      .setLngLat([lng, lat])
+      .setHTML(content)
+      .addTo(map);
+    _satPopup = popup;
+
+    // The mini map's host is found THROUGH THE POPUP — the flat map's
+    // "already initialized" rule, same reason: never a document-wide id
+    // lookup, because more than one popup can be in the DOM at once.
+    const host = popup.getElement() && popup.getElement().querySelector(".sat-popup-map");
+    // One tick for layout (the flat map waits 60 ms for Leaflet's open
+    // animation; MapLibre has none, but the build is still CANCELLED if
+    // the popup closes first — a closed popup's timer must not initialise
+    // a map in a container on its way out).
+    _satMiniTimer = setTimeout(() => {
+      _satMiniTimer = 0;
+      if (_satPopup !== popup) return; // closed before the build ran
+      buildSatMini(host, lat, lng);
+    }, 60);
+
+    popup.on("close", () => {
+      if (_satPopup === popup) _satPopup = null;
+      dropSatMini();
+    });
+
+    // Copy-coords, delegated from the popup element (the flat map's rule).
+    if (host) {
+      const root = popup.getElement();
+      root.addEventListener("click", (ev) => {
+        const copy = ev.target.closest && ev.target.closest(".sat-popup-copy");
+        if (!copy) return;
+        ev.stopPropagation();
+        const text = lat5 + ", " + lng5;
+        const done = () => {
+          copy.textContent = "✓ Copied";
+          setTimeout(() => { copy.textContent = "Copy coords"; }, 1500);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done).catch(() => {});
+        }
+      });
+    }
+  }
+
+  // ── the lone-click offer (the flat map's chip, ported) ──────────────────
+  // Same two-phase shape as the flat map's: the chip is NOT clickable for
+  // the first 520 ms — the double-click-zoom window — so the second click
+  // of a double-click reaches the map through it and zooms.
+  let _satChip = null;
+  let _satChipAt = null;    // {lat, lng} the chip points at
+  let _satChipGate = 0;     // 520 ms → becomes clickable
+  let _satChipHide = 0;     // 3200 ms after that → gone
+
+  function hideSatelliteChip() {
+    clearTimeout(_satChipGate);
+    clearTimeout(_satChipHide);
+    _satChipGate = 0;
+    _satChipHide = 0;
+    if (_satChip) { _satChip.remove(); _satChip = null; }
+    _satChipAt = null;
+  }
+
+  function showSatelliteChip(point, lngLat) {
+    const host = map.getContainer();
+    if (!host || !point || !lngLat) return;
+    hideSatelliteChip();
+    const chip = document.createElement("div");
+    chip.className = "globe-sat-chip visible";
+    chip.setAttribute("role", "status");
+    chip.textContent = "🛰️ View satellite of this spot";
+    chip.style.left = point.x + "px";
+    chip.style.top = Math.max(8, point.y - 36) + "px";
+    chip.addEventListener("click", (ev) => {
+      // The chip lives inside the map container — a bubbling click must
+      // never be seen as a map tap (the flat map's rule, kept here).
+      if (!chip.classList.contains("is-satellite")) return;
+      ev.stopPropagation();
+      ev.preventDefault();
+      const at = _satChipAt;
+      hideSatelliteChip();
+      if (at) openSatellitePopup(at);
+    });
+    host.appendChild(chip);
+    _satChip = chip;
+    _satChipAt = { lat: Number(lngLat.lat), lng: Number(lngLat.lng) };
+    _satChipGate = setTimeout(() => {
+      _satChipGate = 0;
+      if (!_satChip) return;
+      _satChip.classList.add("is-satellite");
+      _satChipHide = setTimeout(hideSatelliteChip, 3200);
+    }, 520);
+  }
+
+  function wireSatelliteOffer() {
+    map.on("click", (e) => {
+      // A click on a PIN fires this handler too — MapLibre fires one
+      // "click" event and every listener sees it. Ask the same question
+      // the pins listener asks (the delegated listener runs the identical
+      // point query, which is exactly how the pin popup opened), and
+      // stand down when the answer is a pin: the story popup carries its
+      // own satellite button.
+      try {
+        const layers = ["pins"].filter((l) => map.getLayer(l));
+        if (layers.length) {
+          const hits = map.queryRenderedFeatures(e.point, { layers });
+          if (hits && hits.length) return;
+        }
+      } catch (_) { /* no style yet — treat as an empty click */ }
+      showSatelliteChip(e.point, e.lngLat);
+    });
+    // The chip is pinned in CONTAINER pixels — any camera move makes its
+    // position a lie, and a double-click zoom is a camera move.
+    map.on("movestart", hideSatelliteChip);
+    map.on("zoomstart", hideSatelliteChip);
+    map.on("dblclick", hideSatelliteChip);
+    // A projection switch re-renders the geography under the same pixel.
+    map.on("projectiontransition", hideSatelliteChip);
+  }
+
   // ── controls ──────────────────────────────────────────────────────────
   function persistOverlay(key) {
     const st = overlayState[key];
@@ -1846,6 +2260,15 @@
       // animation has its own controller.
       const ctrl = windControllers[o.key];
       if (ctrl) ctrl.setEnabled(on);
+      // The credit layer exists only so the attribution has something
+      // visible to hang on (see addOverlay). Toggle it with the
+      // canvas, or the credit would stay on screen after the reader
+      // switched the overlay off — the exact thing MapLibre's
+      // visible-source rule exists to prevent.
+      if (map.getLayer(o.key + "-credit")) {
+        map.setLayoutProperty(o.key + "-credit", "visibility",
+                              on ? "visible" : "none");
+      }
       return;
     }
     for (const id of layerIdsFor(o)) {
@@ -1969,6 +2392,11 @@
               tileSize: 256,
               maxzoom: o.maxzoom,
             });
+            // Re-credit with the NEW property's publisher: nine
+            // properties are ISRIC's, the USDA orders are
+            // OpenLandMap's, and a source re-added without its
+            // attribution would take the credit off the map with it.
+            creditSource(o.key, soilAttribution(p));
             map.addLayer({
               id: o.key,
               type: "raster",
@@ -2457,6 +2885,13 @@
 
   window.__globeMap = map;
   window.__globePinsLoaded = () => pinsLoaded;
+  // Test hooks: the satellite popup owns a nested map (a WebGL context),
+  // so the audit needs to see whether closing it really destroyed that
+  // map — a DOM count cannot, the content is detached with the popup.
+  window.__globeSatellite = () => ({
+    popupOpen: !!_satPopup,
+    miniOpen: !!_satMiniMap,
+  });
   // Test hooks: the animation controllers are keyed by overlay, and a
   // test needs to see WHICH one a switch reaches.
   window.__globeAnimations = windControllers;

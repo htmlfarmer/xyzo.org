@@ -142,15 +142,25 @@ describe("the basin detail level is a real difference", () => {
       expect(coarse.basins).toBe(fine.basins);
     }
 
-    // The two populations differ — that is the point of the internal
-    // levels: 281 endorheic basins against the 235 named ones.
+    // The internal levels are MAJOR ∪ INTERNAL, not an alternative to
+    // major (owner, 2026-11-28: "it should show all the stuff from
+    // [major] as well as new INTERNAL basins"). So they still differ
+    // from major — 516 against 235 — and everything major shows is
+    // still there, PLUS the 281 endorheic sub-basins the publisher's
+    // TO_BAS = -888 filter selects.
     expect(byId.internal.basins).not.toBe(byId.major.basins);
     expect(byId["internal-detailed"].kind_counts).toBeTruthy();
-    // …and every internal feature is an endorheic basin, which is what
-    // the TO_BAS = -888 filter is for.
-    expect(byId["internal-detailed"].kind_counts.interior).toBe(
-      byId["internal-detailed"].basins
-    );
+    const fine = byId["internal-detailed"];
+    const maj = byId.detailed;
+    // The major half carried through unchanged …
+    expect(fine.basins).toBe(maj.basins + 281);
+    expect(fine.kind_counts.river).toBe(maj.kind_counts.river);
+    expect(fine.kind_counts.coast).toBe(maj.kind_counts.coast);
+    // …and the endorheic half is the major level's 8 coarse regions
+    // plus the 281 fine ones — NOT 516, which is what the old
+    // "every feature is endorheic" assertion would now be measuring
+    // against a level that is deliberately mixed.
+    expect(fine.kind_counts.interior).toBe(maj.kind_counts.interior + 281);
   });
 
   test("the internal levels select on FAO's own TO_BAS sentinel", () => {

@@ -225,7 +225,17 @@ describe("the basin key describes the picture on the map", () => {
     expect(fetched.some((u) => u.includes("basins_major.geojson"))).toBe(false);
     // The key now describes THAT file.
     expect(afterLoad.foot).toContain(`${INTERNAL.basins} FAO basins`);
-    expect(afterLoad.rows).toEqual(["Interior (endorheic) basin (281)"]);
+    // THREE ROWS, because the level is MAJOR ∪ INTERNAL now: the
+    // owner asked for "all the stuff from [major] as well as new
+    // INTERNAL basins" (2026-11-28), so the map draws 235 major +
+    // 281 endorheic = 516 and the key must describe THAT picture.
+    // A key offering one row over a map showing three kinds would
+    // be the same defect this test exists for, in reverse.
+    expect(afterLoad.rows).toEqual([
+      "River basin (146)",
+      "Coastal / oceanic drainage (81)",
+      "Interior (endorheic) basin (289)",
+    ]);
     expect(afterLoad.chips).toContain("internal=true");
     expect(BL.getLevel()).toBe("internal");
     // Before the file landed the key described the published default —
@@ -266,7 +276,11 @@ describe("the basin key describes the picture on the map", () => {
     await settle();
     const key = read();
     expect(key.foot).toContain(`${INTERNAL.basins} FAO basins`);
-    expect(key.rows).toEqual(["Interior (endorheic) basin (281)"]);
+    expect(key.rows).toEqual([
+      "River basin (146)",
+      "Coastal / oceanic drainage (81)",
+      "Interior (endorheic) basin (289)",
+    ]);
     expect(key.chips).toContain("internal=true");
     expect(key.chips).not.toContain("major=true");
   });

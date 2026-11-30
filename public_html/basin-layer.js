@@ -48,7 +48,7 @@
   "use strict";
 
   const BASE = "/data/basins";
-  const BUILD = "202611201";
+  const BUILD = "202611281";
   const META_URL = BASE + "/meta.json?v=" + BUILD;
   // The GeoJSON URL depends on which DETAIL LEVEL is selected, so it
   // comes from meta.json's `levels[].file` rather than being fixed here.

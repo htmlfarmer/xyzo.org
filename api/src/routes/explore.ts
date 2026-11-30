@@ -276,21 +276,35 @@ exploreRoute.post(
       `[add-sources] added=${added} skipped=${skipped} errors=${errors.length}`,
     );
 
-    // Trigger a fetch cycle for newly-added sources so articles appear
-    // quickly on the map instead of waiting for the next timer tick.
-    if (added > 0) {
-      setTimeout(() => {
-        try {
-          enqueueOrSpawn(
-            "fetch",
-            { limit: 0 },
-            { waitMs: 0, enqueuedBy: "api/add-sources/fetch" },
-          );
-        } catch (e) {
-          console.error("[add-sources] Failed to trigger fetch:", e);
-        }
-      }, 1000); // 1s delay so INSERT is committed before fetch claims the rows
-    }
+    // NO "trigger a fetch cycle" HERE — and the reason is worth keeping.
+    //
+    // This used to call `enqueueOrSpawn("fetch", …)` on a 1s timer. "fetch"
+    // was never a registered job kind: it is absent from KIND_CONFIG, from
+    // the Postgres `job_kind` enum AND from worker/dispatcher.py's HANDLERS,
+    // so KIND_CONFIG["fetch"] was `undefined` and enqueueOrSpawn.ts:60 threw
+    //   TypeError: undefined is not an object (evaluating 'config.softCap')
+    //
+    // It took the whole API down rather than failing one request, because
+    // the call sat inside `setTimeout` wrapped in try/catch — but
+    // enqueueOrSpawn is ASYNC, so the throw became a rejected promise that a
+    // synchronous try/catch cannot catch, and Bun exits on an unhandled
+    // rejection. MEASURED 2026-11-29 01:41:41: the process exited status=1,
+    // and because the restart (ExecStartPre validate + a watchdog restart)
+    // took 27s against Caddy's 20s `lb_try_duration`, readers got 502 on
+    // /api/sysload, /api/ai-status and /api/version, and the Live Feed's
+    // SSE stream died mid-response as ERR_QUIC_PROTOCOL_ERROR.
+    //
+    // The trigger was also redundant: xyzo-fast-fetcher (5 min) and
+    // xyzo-fetcher (15 min) already claim a source whose `last_polled_at`
+    // IS NULL — which is exactly what a just-inserted row is — so a new
+    // source is picked up on the next tick regardless. A real `fetch` job
+    // would have been worse than useless: fetch_all() sweeps every enabled
+    // source (a 40-60 minute run), which would pin a dispatcher slot.
+    //
+    // If fast-first-fetch is ever wanted again, register "fetch" in all
+    // THREE places — KIND_CONFIG, the `job_kind` enum, dispatcher.HANDLERS
+    // — or it fails at whichever layer it reaches first — and bound it to
+    // the newly-added source ids instead of a full sweep.
 
     return c.json({
       added,
@@ -711,18 +725,14 @@ exploreRoute.post(
       );
 
       if (result.kind === "async") {
-        // Also trigger a fetch cycle for existing sources after a delay
-        setTimeout(() => {
-          try {
-            enqueueOrSpawn(
-              "fetch",
-              { limit: 0 }, // 0 = drain, no per-cycle cap
-              { waitMs: 0, enqueuedBy: "api/auto-discover/fetch" },
-            );
-          } catch (e) {
-            console.error("[auto-discover] Failed to trigger fetch:", e);
-          }
-        }, 5000); // 5 second delay
+        // NO fetch trigger on this path either — see the long note at
+        // /explore-region/add-sources above. This 5s timer was the one that
+        // actually crashed production: auto-discover found low coverage at
+        // 01:41:36 on 2026-11-29, the timer fired at 01:41:41,
+        // enqueueOrSpawn("fetch") threw on the unregistered kind, the
+        // rejection went unhandled and Bun exited — 27s of 502s followed.
+        // The discovery job itself (explore_region) is the part that matters
+        // and it is still enqueued above.
 
         return c.json({
           has_coverage: false,

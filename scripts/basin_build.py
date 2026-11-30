@@ -216,6 +216,11 @@ SOURCE_SPECS = {
         "name_col": "sub_name",
         "where": INTERNAL_WHERE,
         "kind": KIND_INTERIOR,
+        # The published level is MAJOR ∪ INTERNAL, not the 281 alone —
+        # see _union_with_major(). The 281 are still selected by the
+        # WHERE above; this flag only says to add the sibling major
+        # level on top once the level has been built.
+        "union_major": True,
     },
 }
 
@@ -515,6 +520,89 @@ def _build_level(shp: str, tmpdir: str, simplify: float, coord_precision: int,
     return features, kinds, total_area, problems
 
 
+def _major_sibling(simplify: float) -> str | None:
+    """The MAJOR level published at the SAME tolerance as this one.
+
+    The four levels are two populations x two precisions, so every
+    internal level has exactly one major sibling (0.05 -> major,
+    0.01 -> detailed). Matched on the TOLERANCE, not on the id: an
+    id-matching rule is the trap the smoothFactor fix records — the
+    tolerance is the fact, the id is only its name.
+    """
+    for lid, _label, tol, src_key, *_ in DETAIL_LEVELS:
+        if src_key == "major" and abs(float(tol) - float(simplify)) < 1e-9:
+            return os.path.join(OUT_DIR, f"basins_{lid}.geojson")
+    return None
+
+
+def _union_with_major(out_geojson: str, simplify: float) -> tuple[list, dict, float]:
+    """Append the tolerance-matched MAJOR basins to an internal level.
+
+    OWNER SPEC (2026-11-28), on the two links that differ only in
+    `basins=internal` vs `basins=major`:
+
+        "notice that its not showing all the internal basins still?
+         it should show all the stuff from [major] as well as new
+         INTERNAL basins!??!"
+
+    The two levels were MUTUALLY EXCLUSIVE, and that is what he saw:
+    Major tiles ~147 M km2 of land, Internal covers ~20 M km2 of arid
+    country, so switching to Internal blanked the humid world — eastern
+    North America, Europe, the Amazon, the Congo, India, South-East
+    Asia all went bare. It read as "the data did not load", but the
+    data was complete (281 published == 281 in the source, verified
+    name-by-name); the LEVELS were simply alternatives rather than
+    detail on top of each other.
+
+    So an internal level is now MAJOR ∪ INTERNAL: everything Major
+    shows, plus the 281 endorheic sub-basins drawn over it.
+
+    ORDER IS LOAD-BEARING: major goes FIRST so the finer internal
+    outlines paint ON TOP of the coarse network instead of under it.
+
+    Returns (features, kinds, total_area_km2) recomputed over the
+    union — the caller writes them into meta.json, so the legend's
+    count and the gate's area check both describe the merged file.
+    """
+    major_path = _major_sibling(simplify)
+    if not major_path or not os.path.exists(major_path):
+        raise SystemExit(
+            f"cannot union {out_geojson}: no major level published at "
+            f"{simplify} deg (looked for {major_path}). Build the major "
+            f"levels first — they are the other half of this level."
+        )
+    with open(major_path) as fh:
+        major_feats = json.load(fh)["features"]
+    with open(out_geojson) as fh:
+        internal_feats = json.load(fh)["features"]
+
+    merged = list(major_feats) + list(internal_feats)
+    merged.sort(key=lambda f: -f["properties"]["area_km2"])
+
+    kinds: dict = {}
+    total = 0.0
+    features = []
+    for f in merged:
+        p = f["properties"]
+        kinds[p["kind"]] = kinds.get(p["kind"], 0) + 1
+        total += float(p.get("area_km2") or 0)
+        features.append({
+            "name": p["name"],
+            "kind": p["kind"],
+            "area_km2": p["area_km2"],
+            "n_polys": p.get("n_polys", 0),
+        })
+
+    with open(out_geojson, "w") as fh:
+        json.dump({"type": "FeatureCollection", "features": merged}, fh,
+                  separators=(",", ":"))
+
+    log(f"  unioned with {os.path.basename(major_path)}: "
+        f"{len(major_feats)} major + {len(internal_feats)} internal "
+        f"= {len(merged)} basins, {total / 1e6:.1f} M km2")
+    return features, kinds, total
+
+
 def build(coord_precision: int = 4) -> dict:
     """Build every detail level and the shared meta.json."""
     tmpdir, shps = extract_source()
@@ -539,6 +627,18 @@ def build(coord_precision: int = 4) -> dict:
                 shp, tmpdir, tol, coord_precision, out_geojson, spec)
             for pr in problems:
                 log(f"build problem ({lid}): {pr}")
+            # AN INTERNAL LEVEL IS MAJOR ∪ INTERNAL, not an alternative to
+            # it (owner, 2026-11-28: "it should show all the stuff from
+            # [major] as well as new INTERNAL basins"). Done HERE, after
+            # the level has been built and before its stats are recorded,
+            # so meta.json, the legend count and verify() all describe the
+            # MERGED file rather than the 281-feature input.
+            #
+            # It reads the already-published major sibling, so the major
+            # levels are not rebuilt for this — and it must run AFTER them
+            # (DETAIL_LEVELS lists major first, so it has).
+            if spec.get("union_major"):
+                features, kinds, total = _union_with_major(out_geojson, tol)
             size = os.path.getsize(out_geojson)
             log(f"[{lid}] {len(features)} basins, {total / 1e6:.1f} M km2, "
                 f"{size / 1e6:.1f} MB")
@@ -632,10 +732,29 @@ LEVEL_EXPECT = {
                      all_kind=None),
     "detailed": dict(count=(200, 400), area=(40, 200), probes=PROBES,
                      all_kind=None),
-    "internal": dict(count=(270, 295), area=(14, 26),
-                     probes=INTERNAL_PROBES, all_kind=KIND_INTERIOR),
-    "internal-detailed": dict(count=(270, 295), area=(14, 26),
-                              probes=INTERNAL_PROBES, all_kind=KIND_INTERIOR),
+    # THE INTERNAL LEVELS ARE MAJOR ∪ INTERNAL NOW (see
+    # _union_with_major), so three of the old expectations had to move
+    # WITH the file rather than be weakened in place:
+    #
+    #   count 270-295  -> 500-540   (235 major + 281 internal = 516)
+    #   area 14-26     -> 140-180   (147 + 19.7 ≈ 167 M km²)
+    #   all_kind       -> min_kind  (the union is deliberately mixed)
+    #
+    # all_kind CANNOT survive the union: it demanded every feature be
+    # endorheic, and 227 of the 516 now are not. Dropping it outright
+    # would however lose the check it existed for — "a single feature
+    # that is not an endorheic basin means the TO_BAS filter did not
+    # apply" — so it is replaced by min_kind, which keeps the same
+    # teeth: a filter that selected nothing leaves 235 features and 8
+    # interior ones, a filter that selected everything leaves 8,076 —
+    # BOTH fail the count range, and min_kind independently fails the
+    # "281 endorheic basins are actually present" half.
+    "internal": dict(count=(500, 540), area=(140, 180),
+                     probes=INTERNAL_PROBES, all_kind=None,
+                     min_kind=(KIND_INTERIOR, 270)),
+    "internal-detailed": dict(count=(500, 540), area=(140, 180),
+                              probes=INTERNAL_PROBES, all_kind=None,
+                              min_kind=(KIND_INTERIOR, 270)),
 }
 
 
@@ -685,24 +804,58 @@ def verify(geojson_path: str, meta: dict, level: str = "major") -> None:
                 f"(first: {wrong[0]!r}) — the internal filter did not apply"
             )
 
+    # THE UNION CANNOT USE all_kind (it is deliberately mixed), so the
+    # "the TO_BAS filter actually applied" half of that check lives
+    # here instead: at least N features must carry the endorheic kind.
+    # A filter that selected nothing, or selected everything, fails the
+    # count range first — this catches the subtler case where the count
+    # is right but the SELECTION is wrong.
+    if exp.get("min_kind"):
+        kind_name, minimum = exp["min_kind"]
+        lyr.ResetReading()
+        n = sum(1 for f in lyr if f.GetField("kind") == kind_name)
+        if n < minimum:
+            problems.append(
+                f"only {n} {kind_name} basins (expected at least "
+                f"{minimum}) — the internal filter did not apply"
+            )
+
     # Known places must land in a plausible basin.
+    #
+    # THE UNION OVERLAPS, so a probe point can sit inside MORE THAN ONE
+    # basin: (20, 0) in the Sahara is inside both a coarse major
+    # basin and a fine endorheic sub-basin. The old loop took the FIRST
+    # containing feature and failed if its name was not on the list —
+    # which would reject a CORRECT union build purely on file order.
+    # Accept the point if ANY containing basin is one the probe expects,
+    # and stop at the first acceptable match so the common case stays
+    # as fast as it was. For the major levels nothing overlaps, so
+    # there is exactly one containing feature and behaviour is
+    # unchanged — this can only ever turn a failure into a pass for a
+    # point that genuinely sits in an expected basin.
     for lon, lat, expect in exp["probes"]:
         pt = ogr.CreateGeometryFromWkt(f"POINT ({lon} {lat})")
         lyr.ResetReading()
-        hit = None
+        hits = []
+        ok = False
         for feat in lyr:
             try:
                 inside = feat.GetGeometryRef().Contains(pt)
             except Exception:
                 # A topology error must not be mistaken for "not in a basin"
                 inside = False
-            if inside:
-                hit = feat.GetField("name")
+            if not inside:
+                continue
+            name = feat.GetField("name")
+            hits.append(name)
+            if any(e.lower() in name.lower() for e in expect):
+                ok = True
                 break
-        if not hit:
+        if not hits:
             problems.append(f"probe ({lon},{lat}) hit no basin (expected {expect})")
-        elif not any(e.lower() in hit.lower() for e in expect):
-            problems.append(f"probe ({lon},{lat}) → {hit!r}, expected one of {expect!r}")
+        elif not ok:
+            problems.append(f"probe ({lon},{lat}) → {hits[:3]!r}, "
+                            f"expected one of {expect!r}")
 
     # The basins must cover a sane fraction of the land surface.
     # Earth's land is ~149 M km² and the major levels hold the NAMED

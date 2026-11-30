@@ -257,15 +257,21 @@ describe("what the globe cannot draw rides home in the back link", () => {
   H.registerGlobeKeys(GLOBE_KEYS);
 
   test("unrenderable overlays are put back into the back link", () => {
-    const incoming = "#1,2,3/overlay=koppen@30,population-density-worldpop-1-km@45,wind-gfs@100";
-    // what the globe actually drew: koppen and wind, no population layer
+    // The example is HWSD, not population: population was the third
+    // name here until 2026-11-29, when it became drawable in 3D — and
+    // an example that says "never renderable there" about a layer the
+    // globe now draws is a comment lying to the next reader. HWSD is
+    // still in NOT_PORTED, so it is unrenderable in BOTH the real globe
+    // and this test's stub.
+    const incoming = "#1,2,3/overlay=koppen@30,soil-type-hwsd-v2-2@45,wind-gfs@100";
+    // what the globe actually drew: koppen and wind, no soil-type layer
     const globeHash = "#1,2,3/overlay=koppen@30,wind@100";
     const href = H.flatHref(globeHash, incoming);
     expect(href).toContain("koppen@30");
     // rendered on the globe, so it comes back through the translation
     expect(href).toContain("wind-gfs@100");
     // never renderable there, so it comes back through the carry
-    expect(href).toContain("population-density-worldpop-1-km@45");
+    expect(href).toContain("soil-type-hwsd-v2-2@45");
   });
 
   test("an overlay the globe CAN draw but was switched off is not resurrected", () => {

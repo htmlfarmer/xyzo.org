@@ -174,7 +174,20 @@ const MIRRORS: Record<string, Mirror> = {
   worldpop: {
     label: "FAO/WorldPop population (CC BY 4.0)",
     ttlMs: 7 * DAY,
-    maxZoom: 13,
+    // MUST NOT BE BELOW population-layer.js's MAX_NATIVE_ZOOM (15), or
+    // the layer asks for z14/z15 tiles and gets a transparent
+    // placeholder back — the overlay goes BLANK while its checkbox says
+    // it is on. It was 13 while the layer asked to 15, so zooming past
+    // z13 silently dropped the layer (measured 2026-11-29: 24 tile
+    // requests at z14, every one 'x-tile-mirror: placeholder; beyond
+    // maxZoom 13', and the on/off screenshots differed by 60 pixels —
+    // the attribution credit, nothing else).
+    //
+    // FAO was probed at z13-z16 over Paris, Dhaka and Lagos: real,
+    // varied colour through z16 (20 distinct colours at z13, 6 at z14,
+    // 5 at z15), then a single flat colour from z17 up — so 15 is the
+    // layer's own ceiling and the origin has it.
+    maxZoom: 15,
     up: (z, x, y) =>
       `${FAO_WMTS}?layer=fao-gismgr/WPOP/mapsets/WPOP-GLOBAL2-D` +
       "&tilematrixset=WebMercatorQuad" +

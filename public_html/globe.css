@@ -200,6 +200,100 @@ html, body {
   text-decoration: none;
 }
 .globe-popup-link:hover { text-decoration: underline; }
+.globe-popup-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.globe-sat-btn {
+  background: transparent;
+  border: 1px solid rgba(94, 234, 212, 0.35);
+  border-radius: 6px;
+  color: #5eead4;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+.globe-sat-btn:hover { background: rgba(94, 234, 212, 0.12); }
+
+/* ── satellite view of a clicked point (the flat map's satellite popup, ported) ──
+   The globe page loads ONLY globe.css — styles.css never reaches it, so
+   every .sat-popup* rule the flat map has must exist here too. */
+.globe-sat-chip {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border-radius: 6px;
+  background: rgba(11, 15, 20, 0.95);
+  border: 1px solid #5eead4;
+  color: #e6edf3;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+.globe-sat-chip.visible { opacity: 1; }
+.globe-sat-chip.is-satellite { pointer-events: auto; cursor: pointer; }
+.globe-sat-chip.is-satellite:hover { background: rgba(17, 24, 39, 0.98); }
+
+.sat-popup { min-width: 280px; }
+.sat-popup-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+  padding-right: 22px; /* clear MapLibre's ✕ */
+}
+.sat-popup-title {
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  color: #e6edf3;
+}
+.sat-popup-map {
+  width: 100%;
+  height: 240px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #0b0f14; /* first-paint while Esri's tiles land */
+  position: relative;
+}
+.sat-popup-map .maplibregl-ctrl-attribution { font-size: 11px; }
+.sat-popup-links {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 7px;
+  font-size: 12px;
+}
+.sat-popup-links a {
+  color: #5eead4;
+  text-decoration: none;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sat-popup-links a:hover { text-decoration: underline; }
+.sat-popup-copy {
+  margin-left: auto;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 4px;
+  color: #9fb0c0;
+  font-size: 11px;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+.sat-popup-copy:hover { color: #e6edf3; border-color: rgba(255, 255, 255, 0.45); }
 
 /* MapLibre's default popup is white with dark text — unreadable against
    our dark theme. Restyle the whole popup shell (content + tip + close)

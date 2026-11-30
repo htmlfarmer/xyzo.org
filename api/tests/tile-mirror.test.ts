@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { Hono } from "hono";
 import {
   tileMirrorRoute,
@@ -132,3 +134,51 @@ describe("GET /api/tile/mirror/:mapId/:z/:x/:y", () => {
     expect((await res.arrayBuffer()).byteLength).toBeGreaterThan(0);
   });
 });
+
+/**
+ * A mirror ceiling BELOW the layer's own native zoom is a silent,
+ * invisible failure: the layer asks for z14, the mirror answers 200 with
+ * a transparent placeholder, the checkbox stays ticked and the overlay
+ * is simply not there. Nothing errors — the map just has a hole in it.
+ *
+ * That is exactly what shipped: population-layer.js declared
+ * MAX_NATIVE_ZOOM = 15 while this file said 13, so the layer went blank
+ * from z14 up (measured 2026-11-29). The two numbers live in different
+ * files, in different packages, so nothing could see them disagree.
+ *
+ * This test is the sightline. It reads the LAYER's declaration rather
+ * than restating 15, because a copied constant is the second source of
+ * truth that drifts — the number has to come from the file that uses it.
+ */
+describe("a mirror ceiling can never sit below the layer that reads it", () => {
+  const layerSrc = readFileSync(
+    path.join(import.meta.dir, "..", "..", "public_html", "population-layer.js"),
+    "utf8"
+  );
+
+  function nativeZoomOf(src: string, name: string): number {
+    const m = src.match(new RegExp(name + "\\s*=\\s*(\\d+)"));
+    if (!m) throw new Error(name + " not found in population-layer.js");
+    return Number(m[1]);
+  }
+
+  test("worldpop serves at least as deep as the population layer asks", () => {
+    const wants = nativeZoomOf(layerSrc, "MAX_NATIVE_ZOOM");
+    const serves = mirrorSources().find((s) => s.id === "worldpop");
+    expect(serves, "worldpop is not in the mirror").toBeTruthy();
+    expect(
+      serves!.maxZoom,
+      "population-layer.js asks to z" + wants +
+        " but the mirror stops at z" + serves!.maxZoom
+    ).toBeGreaterThanOrEqual(wants);
+  });
+
+  test("the layer ceiling is within what the origin was probed to serve", () => {
+    // FAO was probed at z13-z16 over three dense cities: real varied
+    // colour through z16, a single flat colour from z17 up. If someone
+    // raises MAX_NATIVE_ZOOM past what the origin serves, the mirror
+    // forwards the request and gets flat tiles back.
+    expect(nativeZoomOf(layerSrc, "MAX_NATIVE_ZOOM")).toBeLessThanOrEqual(16);
+  });
+});
+

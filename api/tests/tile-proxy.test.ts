@@ -89,13 +89,23 @@ describe("GET /api/tile/:dataset/:date/:z/:y/:x", () => {
   });
 
   test("the satellite resolves a PUBLISHED date, not the requested one", async () => {
-    // GIBS publishes the true-colour satellite a day or two behind, so
-    // "yesterday" used to be a whole layer of 404s and the overlay
-    // silently drew nothing. The proxy walks the date back until one
-    // answers — and says which date it used.
+    // GIBS publishes the true-colour satellite behind the request, so
+    // "today" is often a whole layer of 404s and the overlay silently
+    // drew nothing. The proxy walks the date back until one answers —
+    // and says which date it used.
+    //
+    // THE DATE IS COMPUTED, NOT LITERAL. It used to be the hard-coded
+    // "2026-11-03", which passed while that date was inside the walk's
+    // window and then went red on its own: by 2026-11-29 it was 26 days
+    // old (past the old fortnight), so no walk-back ran at all — and
+    // NASA had separately stalled at 2026-11-02, so the requested tile
+    // did not exist either. A date baked into a test is a date with an
+    // expiry; today() keeps this exercising the walk for as long as the
+    // suite runs.
+    const today = new Date().toISOString().slice(0, 10);
     let date: string | null = null;
     for (let i = 0; i < 4 && !date; i++) {
-      const res = await app.request("/api/tile/satellite/2026-11-03/4/6/8");
+      const res = await app.request("/api/tile/satellite/" + today + "/4/6/8");
       expect(res.status).toBe(200);
       const d = res.headers.get("x-tile-date");
       if (!d) continue;   // the upstream flaked — the placeholder
@@ -105,7 +115,41 @@ describe("GET /api/tile/:dataset/:date/:z/:y/:x", () => {
     expect(date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     // Never LATER than the one asked for: the proxy walks BACK, never
     // forward.
-    expect(date! <= "2026-11-03").toBe(true);
+    expect(date! <= today).toBe(true);
+  });
+
+  test("a pinned historical date beats a CACHED recent resolution", async () => {
+    // THE BUG THIS PINS: resolveDate() consulted its cache BEFORE the
+    // "a historical date is served as asked" rule. The cache holds the
+    // resolution of a RECENT request, and its guard is
+    // `hit.date >= requested` — which is true for EVERY date older than
+    // the cached one. So one recent request poisoned the whole hour:
+    // asking for 2010 answered with the cached 2026 date, GIBS 404'd on
+    // it, and a tile the origin HELD came back as the blank placeholder.
+    //
+    // Measured 2026-11-29 (satellite): the proxy answered 70 bytes for
+    // 2026-10-01, 2026-09-15 and 2026-11-02 while GIBS returned
+    // 15.6 KB / 14.0 KB / 16.8 KB for those exact three.
+    //
+    // IMERG (rain) is used rather than the satellite because it is
+    // healthy — this asserts the ORDERING, not GIBS's publishing state.
+    //
+    // Step 1 seeds the cache with a RECENT resolution: only a recent
+    // request runs the walk-back, and only the walk-back writes.
+    const recent = await app.request("/api/tile/rain/2026-11-28/2/1/2");
+    expect(recent.status).toBe(200);
+
+    // Step 2: an old date IMERG has had since 2000-06-01.
+    const old = await app.request("/api/tile/rain/2010-01-01/2/1/2");
+    expect(old.status).toBe(200);
+    expect(
+      old.headers.get("x-tile-date"),
+      "a pinned historical date must be served as its OWN date, not the cached recent one"
+    ).toBe("2010-01-01");
+    // …and therefore a real tile, not the placeholder.
+    expect(old.headers.get("x-proxy-placeholder")).toBeNull();
+    const buf = new Uint8Array(await old.arrayBuffer());
+    expect(buf.length).toBeGreaterThan(500);
   });
 
   test("the night lights keep their PINNED date", async () => {

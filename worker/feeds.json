@@ -20634,6 +20634,68 @@
       "region": "europe",
       "enabled": true,
       "homepage_url": "https://www.themoscowtimes.com/news"
+    },
+    {
+      "name": "Elon, Explained",
+      "feed_url": "https://elonexplained.com/feed.xml",
+      "country": "US",
+      "language": "en",
+      "region": "unknown",
+      "enabled": true,
+      "homepage_url": "https://elonexplained.com/"
+    },
+    {
+      "name": "The Musk Wire",
+      "feed_url": "https://themuskwire.com/feed.xml",
+      "country": "US",
+      "language": "en",
+      "region": "unknown",
+      "enabled": true,
+      "homepage_url": "https://themuskwire.com"
+    },
+    {
+      "name": "Actualite.cd",
+      "feed_url": "https://actualite.cd/feed",
+      "country": "CD",
+      "language": "en",
+      "region": "unknown",
+      "enabled": true,
+      "homepage_url": "https://actualite.cd/"
+    },
+    {
+      "name": "CDnews",
+      "feed_url": "https://www.cdnews.ro/feed",
+      "country": "CD",
+      "language": "en",
+      "region": "unknown",
+      "enabled": true,
+      "homepage_url": "https://www.cdnews.ro"
+    },
+    {
+      "name": "bellavista - RSS",
+      "feed_url": "https://bellavistaar.gov/rss.xml",
+      "country": "AG",
+      "language": "en",
+      "region": "unknown",
+      "enabled": true
+    },
+    {
+      "name": "Presbyterian Church of Bella Vista",
+      "feed_url": "https://pcbv.org/feed",
+      "country": "AG",
+      "language": "en",
+      "region": "unknown",
+      "enabled": true,
+      "homepage_url": "https://pcbv.org"
+    },
+    {
+      "name": "The Independent",
+      "feed_url": "https://www.the-independent.com/rss",
+      "country": "CD",
+      "language": "en",
+      "region": "unknown",
+      "enabled": true,
+      "homepage_url": "https://www.the-independent.com/rss"
     }
   ]
 }

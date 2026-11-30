@@ -723,6 +723,9 @@ POST /api/ai/chat  {"message":"?"}    ← Ask the AI anything</pre>
        service worker installed only after a successful online visit is
        the whole point. -->
   <script src="offline.js?v=202611281044" defer></script>
+  <!-- tile-heal.js: retries dead map tiles every 60 s (Leaflet never
+       retries them itself — a failed tile sat there until the reader panned). -->
+  <script src="tile-heal.js?v=202611291804" defer></script>
   <!-- ramp-styles.js holds the palettes; overlay-palette.js mounts the
        picker that uses them. ramp-styles FIRST — without it
        window.RampStyles is undefined and the picker returns silently,
@@ -795,7 +798,7 @@ POST /api/ai/chat  {"message":"?"}    ← Ask the AI anything</pre>
   <script src="mag-layer.js?v=202611281044" defer></script>
   <!-- basin-layer.js must load BEFORE app.js: app.js registers the
        overlay from window.BasinLayer at parse time. -->
-  <script src="basin-layer.js?v=202611281044" defer></script>
+  <script src="basin-layer.js?v=202611281426" defer></script>
   <!-- geology-layer.js must load BEFORE app.js: app.js registers the
        Macrostrat bedrock + USGS contacts overlays at parse time. -->
   <script src="geology-layer.js?v=202611281044" defer></script>
@@ -854,7 +857,7 @@ POST /api/ai/chat  {"message":"?"}    ← Ask the AI anything</pre>
   <!-- view-handoff.js carries overlay state between the flat map and
        /globe. It must load BEFORE app.js (which builds the globe
        button's href from it), and it also loads on globe.html. -->
-  <script src="view-handoff.js?v=202611281044" defer></script>
+  <script src="view-handoff.js?v=202611291851" defer></script>
   <!-- generic-layers.js names the window.*Layer modules app.js registers
        through its shared loop — it must load BEFORE app.js reads it.
        population-layer.js (WorldPop 1 km, hotlinked WMTS) is one of

@@ -82,6 +82,12 @@
     "ocean-current": "ocean-currents-live",
     earthquakes: "earthquakes-usgs",
     faults: "tectonic-faults-usgs",
+    // Ported 2026-11-29: the globe draws WorldPop through our own
+    // tile mirror (an XYZ template, the same route its geology uses),
+    // so the layer is no longer one of the three the globe cannot
+    // render. The flat map's slug is derived from LAYER_NAME and is
+    // "population-density-worldpop-1-km"; the globe keys it "population".
+    population: "population-density-worldpop-1-km",
     // Everything the two already share is deliberately ABSENT: a shared
     // slug maps to itself, and putting it in this table would hide a
     // future divergence instead of surfacing it.

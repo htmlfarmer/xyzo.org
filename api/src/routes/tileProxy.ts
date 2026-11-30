@@ -115,6 +115,25 @@ const DATASETS: Record<string, Dataset> = {
  *  is published. */
 const CANARY = { z: 4, x: 8, y: 6 };
 
+/**
+ * How far the date-resolution walk goes, and how old a request must be
+ * before it counts as a deliberate historical choice.
+ *
+ * 45 days because MEASURED, not chosen: on 2026-11-29 NASA's own WMTS
+ * capabilities gave VIIRS_SNPP_CorrectedReflectance_TrueColor a Default
+ * of 2026-11-02 against a request for 11-29 — a 27-day stall, past the
+ * fortnight this used to be, so the walk could not reach the newest real
+ * image and the overlay drew nothing (0 of 540,000 pixels).
+ *
+ * The walk's PROBE is deliberately cheap (one attempt, see the call
+ * site): it may run for every one of these days, and measured cost is
+ * ~833 ms a day at three attempts against ~275 ms at one. The retry the
+ * tile fetch itself keeps is for a FLAKY CDN answering 404 on a tile
+ * that exists — here a miss just lands a day earlier, which is exactly
+ * what the walk is for.
+ */
+const WALK_BACK_DAYS = 45;
+
 // ── the PLACEHOLDER ───────────────────────────────────────────────────
 //
 // The same 1x1 transparent PNG the image proxy uses. A tile that does
@@ -244,26 +263,74 @@ async function fetchTile(
 const inflight = new Map<string, Promise<string>>();
 
 function resolveDate(dataset: string, ds: Dataset, requested: string): Promise<string> {
-  const hit = resolved.get(dataset);
-  if (hit && Date.now() - hit.at < RESOLVED_TTL_MS && hit.date >= requested) {
-    return Promise.resolve(hit.date);
-  }
-
-  // A pinned historical date is served as asked.
+  // A PINNED HISTORICAL DATE IS SERVED AS ASKED — and this guard runs
+  // BEFORE the cache, which is the entire point of its position.
+  //
+  // The cache holds the resolution of a RECENT request, and its test is
+  // `hit.date >= requested` — true for EVERY date older than the cached
+  // one. So consulting it first meant one recent request poisoned the
+  // whole hour: asking for 2010 answered with the cached 2026 date, the
+  // origin 404'd on THAT, and a tile the origin actually held came back
+  // as the blank placeholder. Measured 2026-11-29 (satellite): the proxy
+  // answered 70 bytes for 2026-10-01, 2026-09-15 and 2026-11-02 while
+  // GIBS returned 15.6 KB / 14.0 KB / 16.8 KB for those exact three.
+  //
+  // A pinned date is a deliberate choice, not a lag, so it is never
+  // rewritten — neither by the cache nor by the walk-back below.
   if (!ds.recent) return Promise.resolve(requested);
 
-  // The walk-back only makes sense for a RECENT request — a date more
-  // than a fortnight old is a deliberate choice, not a lag.
-  if (daysBetween(requested, today()) > 14) return Promise.resolve(requested);
+  // The walk-back only makes sense for a RECENT request — a date older
+  // than the window is a deliberate historical choice, not a lag, and is
+  // served as asked (which also keeps a genuinely ancient missing date
+  // from paying for a full walk before it answers blank).
+  //
+  // THE WINDOW IS 45 DAYS, NOT THE FORTNIGHT IT USED TO BE. It was
+  // raised on 2026-11-29 after measuring NASA's own WMTS capabilities:
+  // VIIRS_SNPP_CorrectedReflectance_TrueColor had Default 2026-11-02
+  // while the request was for 11-29 — a 27-day publication stall, twice
+  // the old window. The walk could not reach the newest REAL image, so
+  // the overlay was blank (measured 0 of 540,000 pixels changed between
+  // it on and off) even though the origin still held every tile back to
+  // 2015. 45 days covers a stall of that size with room to spare.
+  if (daysBetween(requested, today()) > WALK_BACK_DAYS) {
+    return Promise.resolve(requested);
+  }
+
+  // Only now is the cache allowed to answer — for a RECENT request, where
+  // serving the newest published date is exactly what was asked for.
+  //
+  // IT REUSES ANY FRESH RESOLUTION, taking whichever of the two dates is
+  // EARLIER. The old test was `hit.date >= requested`, which was fine
+  // while a walk only ever FAILED (it cached `requested`, so the
+  // comparison held) and broke the moment the walk began SUCCEEDING with
+  // an older date: with GIBS stalled at 11-02 the cache held 11-02,
+  // `11-02 >= 11-29` was false, and the 28-day walk re-ran for EVERY
+  // tile of a screenful — measured 1.6-1.9 s on six consecutive
+  // requests instead of once an hour.
+  //
+  // min() keeps both contracts: a cached NEWER date is never handed to
+  // an older request (the proxy never answers later than asked), and a
+  // cached OLDER date is exactly the newest published one the walk
+  // found, so it is served to a request for today.
+  const hit = resolved.get(dataset);
+  if (hit && Date.now() - hit.at < RESOLVED_TTL_MS) {
+    return Promise.resolve(hit.date <= requested ? hit.date : requested);
+  }
 
   const pending = inflight.get(dataset);
   if (pending) return pending;
 
   const p = (async () => {
-    for (let i = 0; i <= 14; i++) {
+    for (let i = 0; i <= WALK_BACK_DAYS; i++) {
       const candidate = i === 0 ? requested : shiftDate(requested, -i);
       try {
-        const res = await fetchTile(ds, candidate, CANARY.z, CANARY.y, CANARY.x, 3);
+        // ONE attempt, not three: the walk may cover all 45 days, and
+        // measured cost is ~833 ms/day at three attempts (12.5 s for the
+        // old 15-day window) against ~275 ms at one. A flaky 404 here
+        // only lands a day earlier — which is the walk's job — whereas
+        // the TILE fetch below keeps its retries, because a tile that
+        // exists must not be reported missing.
+        const res = await fetchTile(ds, candidate, CANARY.z, CANARY.y, CANARY.x, 1);
         if (res && res.ok) {
           resolved.set(dataset, { date: candidate, at: Date.now() });
           return candidate;

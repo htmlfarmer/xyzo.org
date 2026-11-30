@@ -116,6 +116,13 @@ function flatDefaultOpacity(label) {
     "🌍 Köppen Climate": "climate-layer.js",
     "🟫 Soil": "soil-layer.js",
     "🌾 Cropland (ESA)": "cropland-layer.js",
+    // Added 2026-11-29 with the globe port. Without it this overlay
+    // fell through to `return null` — "not statically knowable" — and
+    // the default-opacity check silently SKIPPED the one overlay being
+    // added, so a globe default of 0.3 against the flat map's 1.0 would
+    // have passed. The module declares `opacity: 1` in its state, which
+    // is what the flat map measures on the slider (100%).
+    "🧍 Population density (WorldPop, 1 km)": "population-layer.js",
   };
   const file = modFor[label];
   if (!file) return null;                       // tile layers: in app.js
@@ -175,10 +182,8 @@ const NOT_PORTED = {
     "a wrapping L.GridLayer over two uint8 planes, read by a Leaflet probe",
   "🏙️ City names":
     "drawn on the pin canvas, which is the flat map's own renderer",
-  "🧍 Population density (WorldPop, 1 km)":
-    "hotlinked FAO WMTS — the globe would need its own GetTile template and a per-tile attribution",
   "🟫 Soil type (HWSD v2.2)":
-    "hotlinked FAO WMTS (same shape as WorldPop) — the globe would need its own GetTile template; the 34-class legend and pixel probe are Leaflet-side",
+    "hotlinked FAO WMTS — the globe would need its own GetTile template; the 34-class legend and pixel probe are Leaflet-side. (WorldPop was in this list beside it until 2026-11-29, when the tile mirror made it an XYZ template the globe could drape — see that session's row)",
   "🌊 Rivers (FAO 2026)":
     "hotlinked FAO WMS with a per-request dynamic SLD; MapLibre raster sources need an XYZ {z}/{x}/{y} template",
 };
@@ -313,10 +318,16 @@ describe("a shared link means the same thing in both views", () => {
 
   test("the owner's own link keeps every overlay it can draw in 3D", () => {
     // https://xyzo.org/#72.3024,12.6563,4/… fifteen overlays, of which
-    // the globe can draw twelve. This pins the three that were being
-    // dropped DESPITE being ported (wind, wind speed, ocean currents)
-    // and the three that are genuinely not portable (which
-    // view-handoff now carries home in the back link).
+    // the globe can now draw THIRTEEN. This pins the three that were
+    // being dropped DESPITE being ported (wind, wind speed, ocean
+    // currents) — that class of bug is why the check exists — and the
+    // two that are genuinely not portable (which view-handoff now
+    // carries home in the back link).
+    //
+    // Population joined the drawable set on 2026-11-29: it used to be
+    // the third name below, dropped for want of an XYZ template, until
+    // the tile mirror gave the globe one. If it reappears in `dropped`,
+    // the alias in view-handoff.js or the OVERLAYS entry is gone.
     const link = "wind-gfs@100,basins@100,population-density-worldpop-1-km@45," +
       "koppen@30,cropland-esa@50,land-cover-esa@35,soil-type-hwsd-v2-2@25," +
       "soil-soilgrids@15,ocean-currents-live@100,nasa-rain@30," +
@@ -327,13 +338,16 @@ describe("a shared link means the same thing in both views", () => {
       .split("/").find((p) => p.startsWith("overlay="))
       .slice(8).split(",").map((e) => e.split("@")[0]);
     const dropped = translated.filter((k) => !globeKeys.has(k));
-    // population / hwsd / fao-rivers are the only three the globe has no
-    // layer for; anything else being here is the bug again.
+    // hwsd / fao-rivers are the only two the globe has no layer for;
+    // anything else being here is the bug again.
     expect(dropped.sort()).toEqual([
-      "population-density-worldpop-1-km",
       "rivers-fao-2026",
       "soil-type-hwsd-v2-2",
     ]);
+    // …and population must NOT be among them: it is drawable now, so
+    // the round trip has to keep it rather than amputate it.
+    expect(translated).toContain("population");
+    expect(globeKeys.has("population")).toBe(true);
   });
 
   test("a bare key (no @opacity) survives without inventing an opacity", () => {
