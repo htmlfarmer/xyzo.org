@@ -605,3 +605,117 @@ describe("which analysis is served", () => {
     expect(["gfs", "hrrr"]).toContain(body.source);
   });
 });
+
+// ── the label follows the DATA, not the source name ──────────────────────
+//
+// 2026-11-29: the GFS fetch fell back to the 1 degree product (NOMADS
+// had not published the 0.25 degree file for that cycle), the lines were
+// contoured from 1 degree, and the corner credit said "NOAA GFS 0.25"
+// anyway — because SOURCE_LABELS is a static per-SOURCE string. The
+// build row now records WHICH file won, so the label follows it.
+describe("the label names the resolution actually cut", () => {
+  const URL_ = "/api/weather/isobars?bbox=-10,45,10,60&step=1&source=gfs";
+
+  async function setProduct(product: string | null) {
+    const sql = getDb();
+    await sql`
+      DELETE FROM weather_isobars_build WHERE source = ${FIXTURE_SOURCE}
+    `;
+    if (product !== null) {
+      // `built` is PINNED to a fixed instant on purpose. It is part of
+      // the stats cache key alongside `product`, so letting it tick with
+      // every call would make the cache-miss test below pass for the
+      // wrong reason — a key that moved because of `built` proves
+      // nothing about `product` being in it.
+      await sql`
+        INSERT INTO weather_isobars_build (source, run_time, interval_hpa, product, built)
+        VALUES (${FIXTURE_SOURCE}, ${FIXTURE_RUN_TIME}, 1, ${product},
+                ${FIXTURE_RUN_TIME})
+      `;
+    }
+  }
+
+  afterAll(async () => {
+    // Leave the table as we found it: no build row. Every other test in
+    // this file (and the next run) assumes the fixture's rows are the
+    // only identity the route can see.
+    await setProduct(null);
+  });
+
+  test("a coarse fallback is labelled coarse", async () => {
+    await setProduct("1p00");
+    const body: any = await (await makeApp().request(URL_)).json();
+    expect(body.source).toBe("gfs");
+    expect(body.source_label,
+      "a chart contoured from the 1 degree file must not be credited as 0.25")
+      .toBe("NOAA GFS 1°");
+  });
+
+  test("the normal product is labelled at its own resolution", async () => {
+    await setProduct("0p25");
+    const body: any = await (await makeApp().request(URL_)).json();
+    expect(body.source_label).toBe("NOAA GFS 0.25°");
+  });
+
+  test("an unknown product falls back to the source's documented one", async () => {
+    // No build row at all: a test database seeds the lines directly and
+    // writes no build record. Refusing to name the source would leave
+    // the corner credit blank, which is worse than naming the resolution
+    // GFS is documented to use.
+    await setProduct(null);
+    const body: any = await (await makeApp().request(URL_)).json();
+    expect(body.source_label).toBe("NOAA GFS 0.25°");
+  });
+
+  test("the meta endpoint agrees with the response", async () => {
+    // Two routes print this credit (the corner credit and the source
+    // picker). If they can disagree, the picker promises a resolution
+    // the lines do not have.
+    await setProduct("1p00");
+    const meta: any = await (await makeApp().request("/api/weather/isobars/meta")).json();
+    expect(meta.sources.gfs.label).toBe("NOAA GFS 1°");
+
+    const body: any = await (await makeApp().request(URL_)).json();
+    expect(body.source_label).toBe(meta.sources.gfs.label);
+  });
+
+  test("the meta endpoint PUBLISHES the product the audit reads", async () => {
+    // worker/gfs_verify.py fetches the recorded product so it compares
+    // the stored contours against the field they were actually cut
+    // from (Q-N11). It reads this field out of /weather/isobars/meta —
+    // so a meta payload that drops it silently restores the old
+    // guessing, and nothing downstream would say so.
+    await setProduct("1p00");
+    const meta: any = await (await makeApp().request("/api/weather/isobars/meta")).json();
+    expect(meta.sources.gfs.product).toBe("1p00");
+
+    await setProduct("0p25");
+    const fine: any = await (
+      await makeApp().request("/api/weather/isobars/meta")
+    ).json();
+    expect(fine.sources.gfs.product).toBe("0p25");
+  });
+
+  test("an unknown product is published as null, not as a guess", async () => {
+    // The audit treats null as "keep the old ordered-pair behaviour".
+    // Publishing the source's documented resolution here instead would
+    // make an unknown build LOOK known, and the audit would fetch a
+    // product the lines may never have been cut from.
+    await setProduct(null);
+    const meta: any = await (await makeApp().request("/api/weather/isobars/meta")).json();
+    expect(meta.sources.gfs.product).toBeNull();
+  });
+
+  test("a product change alone invalidates the cached label", async () => {
+    // readPublished() caches stats against the build rows, and `product`
+    // joins that key. Here NOTHING else in the key moves — same run_time,
+    // same interval, same `built` — so if the label still said 1p00 the
+    // cache was keyed on something that does not describe the label.
+    await setProduct("1p00");
+    const coarse: any = await (await makeApp().request(URL_)).json();
+    await setProduct("0p25");
+    const fine: any = await (await makeApp().request(URL_)).json();
+    expect(coarse.source_label).toBe("NOAA GFS 1°");
+    expect(fine.source_label).toBe("NOAA GFS 0.25°");
+  });
+});

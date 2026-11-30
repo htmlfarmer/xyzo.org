@@ -174,9 +174,51 @@ BRIDGE_TOL_DEG = 0.35
 
 # Two pieces whose ends come within this distance belong to the same
 # isobar and are merged into one line. One grid cell: the whole world
-# collapses from ~5,000 pieces to ~250 continuous isobars, and the
-# result is stable from 0.25° all the way to 1.0°.
+# collapses from ~5,000 pieces to ~250 continuous isobars.
 MERGE_TOL_DEG = 0.25
+
+# `MERGE_TOL_DEG` IS A FLOOR, NOT A WIDTH — see merge_tol_for() below.
+# It was calibrated against the 0.25° GFS grid, where one cell IS
+# 0.25°. The old comment here claimed the merge was "stable from 0.25°
+# all the way to 1.0°"; it is not, and the 1° fallback is not
+# hypothetical — see merge_tol_for() for the measurement.
+
+
+def merge_tol_for(spacing_deg: float) -> float:
+    """The merge tolerance for a field on a grid of this spacing.
+
+    `contour_isobars()` can be handed ANY grid: `fetch_grib_field()`
+    deliberately falls back from GFS 0.25° to the 1° product when
+    NOMADS' filter server cannot serve the fine one (a 404 on the 0.25°
+    file while 1° is up — measured 2026-11-29, 06Z cycle). The chart
+    must be well-formed on whichever grid arrives, and the merge is the
+    rule that has to follow the grid: it is documented as "one grid
+    cell", and a cell is not 0.25° everywhere.
+
+    Measured on that real 1° fallback, whole world, 0.05 hPa:
+
+        as shipped (0.25° floor)   59,945 lines, 43.6 % <= 6 points
+        this function              11,405 lines,  0.5 % <= 6 points
+        the 0.25° product itself   20,239 lines,  0.4 % <= 6 points
+
+    The broken shape is the one the owner reported: isobars shattered
+    into thousands of stubs that never rejoin, because pieces one grid
+    cell (1°) apart were being tested against a 0.25° tolerance — only
+    5.2 % of same-level piece ends fell inside it, against 25.8 % inside
+    one cell. The line stops and starts instead of running through.
+
+    **BRIDGE_TOL_DEG deliberately does NOT scale with the grid.**
+    Measured on the same 1° field: scaling it alone makes the chart
+    WORSE (66,869 lines, 33,038 stubs, 62,324 near-but-broken pairs)
+    because `filter_short_chains()` runs AFTER the merge — a wide
+    bridge tolerance keeps short pieces that the merge has not joined,
+    which is more stubs, not fewer. With the merge scaled, scaling the
+    bridge changes nothing at all (identical output), so it stays put.
+
+    The 0.25° and 0.1° sources are untouched: `max()` returns their own
+    constant, so both rebuild bit-for-bit identical.
+    """
+    return max(MERGE_TOL_DEG, spacing_deg)
 
 
 # Gaussian smoothing of the pressure field BEFORE contouring, expressed in
@@ -220,11 +262,20 @@ def _nomads_dirs(max_days_back: int = 3) -> Iterable[tuple[str, str]]:
         current -= timedelta(hours=6)
 
 
-def find_latest_run(force_run: str | None = None) -> tuple[str, str] | None:
-    """Return (YYYYMMDD, HH) of the newest GFS run that is actually on disk.
+def find_latest_run(force_run: str | None = None) -> tuple[str, str, str | None] | None:
+    """Return (YYYYMMDD, HH, suffix) of the newest usable GFS run.
 
     The nominal cycle can be missing (NCEP republishes, cycles slip), so
     every candidate is probed with a HEAD request before it is accepted.
+
+    The SUFFIX is the finest product NOMADS currently serves for that
+    cycle — `0p25` when the fine file is up, `1p00` when only the coarse
+    one is. GFS_PRODUCTS is ordered finest-first, so the first probe to
+    answer 200 IS the answer. `find_latest_run` already made these HEAD
+    probes; it simply used to throw the result away, which is why the
+    no-op guard could not see that a finer file had arrived for the
+    cycle it had already published. None under `--run`, where nothing
+    is probed.
     """
     if force_run:
         # YYYYMMDDHH is 10 characters — GFS cycles are two digits
@@ -235,7 +286,7 @@ def find_latest_run(force_run: str | None = None) -> tuple[str, str] | None:
         # (the trailing hour is then zero-padded by the caller).
         if len(force_run) not in (9, 10):
             raise ValueError("--run must be YYYYMMDDHH")
-        return force_run[:8], force_run[8:]
+        return force_run[:8], force_run[8:], None
 
     import httpx
 
@@ -250,8 +301,44 @@ def find_latest_run(force_run: str | None = None) -> tuple[str, str] | None:
                     log.debug("HEAD %s failed: %s", url, exc)
                     continue
                 if resp.status_code == 200:
-                    return date_str, cycle
+                    return date_str, cycle, suffix
     return None
+
+
+# GFS_PRODUCTS is ordered finest-first, so a product's INDEX is how
+# coarse it is: 0 = 0.25°, 1 = 1°. Lower is better.
+_PRODUCT_ORDER = {suffix: i for i, (suffix, _f, _s) in enumerate(GFS_PRODUCTS)}
+
+
+def needs_rebuild(stored_product: str | None, available_product: str | None) -> bool:
+    """True only when we KNOW the published set is coarser than the cycle
+    now offers — i.e. a finer file arrived after we published a fallback.
+
+    Both readings are deliberate, and both are about NOT looping:
+
+    * An UNKNOWN product (a NULL — a row written before the column
+      existed, or a caller that did not know) never triggers a rebuild.
+      We cannot say the published set is coarser if we do not know what
+      it is, and guessing "coarser" would rebuild on every tick for a
+      row that can never answer.
+    * A stored product FINER than what is available never triggers one
+      either. If 0p25 was published and NOMADS later serves only 1p00
+      for that cycle, rebuilding would DOWNGRADE the chart to fix a
+      problem it does not have.
+
+    The case this exists for: the GFS fetch fell back to 1° at 01:28 on
+    2026-11-29 because NOMADS had not published the fine file, the guard
+    compared run_time + interval (both unchanged) and reported "already
+    published", and the coarse set stayed on the map for the rest of
+    the cycle even though 0p25 landed shortly after.
+    """
+    if stored_product is None or available_product is None:
+        return False
+    stored = _PRODUCT_ORDER.get(stored_product)
+    available = _PRODUCT_ORDER.get(available_product)
+    if stored is None or available is None:
+        return False
+    return stored > available
 
 
 def fetch_grib_field(
@@ -1292,7 +1379,16 @@ def contour_isobars(grid, lats, lons, interval: float = ISO_INTERVAL_HPA):
     """Contour the whole field. Returns [(level_hpa, [(lon, lat), ...]), ...]."""
     import numpy as np
 
-    grid = smooth_field(grid, grid_spacing_deg(lats, lons))
+    # The grid's own spacing drives the blur AND the merge tolerance.
+    # This function is handed whichever product arrived — 0.25°, 0.1°
+    # or the 1° fallback — and a rule expressed in CELLS has to follow
+    # it, or the chart degrades on the coarse grid while looking
+    # perfect on the fine one. BRIDGE_TOL_DEG deliberately does NOT
+    # follow: see merge_tol_for() for the measurement.
+    spacing = grid_spacing_deg(lats, lons)
+    merge_tol = merge_tol_for(spacing)
+
+    grid = smooth_field(grid, spacing)
 
     # Drop the polar rows. Every longitude on a pole row shares one
     # latitude, so a contour that lands there comes out as a perfectly
@@ -1397,7 +1493,8 @@ def contour_isobars(grid, lats, lons, interval: float = ISO_INTERVAL_HPA):
     # offset from the pressure field 0.195 -> 0.170 hPa) because a
     # continuous contour is a better contour than four pieces of one.
     merged = merge_isobars(
-        [(level, points) for level, chains in by_level.items() for points in chains]
+        [(level, points) for level, chains in by_level.items() for points in chains],
+        tol=merge_tol,
     )
     merged_by_level: dict[int, list[list[tuple[float, float]]]] = defaultdict(list)
     for level, points in merged:
@@ -1427,7 +1524,8 @@ def contour_isobars(grid, lats, lons, interval: float = ISO_INTERVAL_HPA):
 
 # ── Persistence ─────────────────────────────────────────────────────────
 def store_isobars(lines, run_time: datetime, source: str = "gfs",
-                  interval: float = ISO_INTERVAL_HPA) -> int:
+                  interval: float = ISO_INTERVAL_HPA,
+                  product: str | None = None) -> int:
     """Replace one source's stored isobars with a fresh set.
 
     Returns the row count. The DELETE and the INSERTs share one
@@ -1436,6 +1534,13 @@ def store_isobars(lines, run_time: datetime, source: str = "gfs",
     The delete is scoped to `source`: the worker stores GFS (the fresher
     analysis) and ECMWF IFS 0.1° (the finer one) side by side, and one
     source's refresh must not wipe the other's lines.
+
+    `product` is WHICH file the lines were cut from — `0p25` or `1p00`
+    for GFS, `0p1` for ECMWF. It is a build parameter like `interval`,
+    and it has to be written with them: without it the no-op guard
+    cannot tell a coarse build from a fine one, and the API cannot say
+    which resolution the reader is being given. Pass None only when the
+    answer is genuinely unknown — NULL means unknown, never "rebuild".
     """
     payload = []
     for level, points in lines:
@@ -1450,24 +1555,30 @@ def store_isobars(lines, run_time: datetime, source: str = "gfs",
                 "VALUES (%s, ST_GeomFromText(%s), %s, %s)",
                 payload,
             )
-        # Record WHAT was built, not just when. The cycle and the
-        # product say the analysis is unchanged; the INTERVAL says how
-        # it was cut. Moving the interval from 1 hPa to 0.5 hPa left
-        # both unchanged, so the no-op guard declared "already
-        # published" and the finer set never shipped.
+        # Record WHAT was built, not just when. The CYCLE says the
+        # analysis is new, the INTERVAL says how it was cut, and the
+        # PRODUCT says which file it came from — the GFS fetch falls
+        # back from 0p25 to 1p00, and a chart cut from the coarse one
+        # is not the chart the API's label claims. All three belong
+        # here: moving the interval from 1 hPa to 0.5 hPa left the
+        # first two unchanged and the finer set never shipped; not
+        # recording the product left a 1° set published as 0.25° for a
+        # whole cycle.
         cur.execute(
-            "INSERT INTO weather_isobars_build (source, run_time, interval_hpa, built) "
-            "VALUES (%s, %s, %s, now()) "
+            "INSERT INTO weather_isobars_build "
+            "  (source, run_time, interval_hpa, product, built) "
+            "VALUES (%s, %s, %s, %s, now()) "
             "ON CONFLICT (source) DO UPDATE SET "
             "  run_time = EXCLUDED.run_time, "
             "  interval_hpa = EXCLUDED.interval_hpa, "
+            "  product = EXCLUDED.product, "
             "  built = now()",
-            (source, run_time, float(interval)),
+            (source, run_time, float(interval), product),
         )
     return len(payload)
 
 
-def stored_build(source: str) -> tuple[str | None, float | None]:
+def stored_build(source: str) -> tuple[str | None, float | None, str | None]:
     """(run_time, interval_hpa) for one source — what was last built.
 
     The cheap "nothing changed" path. The timer polls every 15 minutes
@@ -1477,34 +1588,41 @@ def stored_build(source: str) -> tuple[str | None, float | None]:
     re-contour the whole world every fifteen minutes to produce the
     same lines.
 
-    BOTH the cycle AND the interval count: the cycle says the analysis
-    is new, the interval says it was cut differently. Moving from 1 hPa
-    to 0.5 hPa left both of the first two unchanged, so a cycle-only
-    comparison declared "already published" and the finer set never
-    shipped. `weather_isobars_build` is where the parameters live.
+    ALL THREE count: the cycle says the analysis is new, the interval
+    says it was cut differently, the product says which file it came
+    from. Moving from 1 hPa to 0.5 hPa left the first two unchanged, so
+    a cycle-only comparison declared "already published" and the finer
+    set never shipped — and not recording the product left a 1° set
+    published while the label said 0.25°, unrecoverable until the next
+    cycle. `weather_isobars_build` is where the parameters live.
+
+    Returns (run_time, interval_hpa, product); any may be None.
     """
     try:
         with connect() as conn, conn.cursor() as cur:
             cur.execute(
-                "SELECT run_time, interval_hpa FROM weather_isobars_build "
+                "SELECT run_time, interval_hpa, product FROM weather_isobars_build "
                 "WHERE source = %s",
                 (source,),
             )
             row = cur.fetchone()
             if not row:
-                return None, None
+                return None, None, None
             value = row["run_time"] if isinstance(row, dict) else row[0]
             if value is None:
-                return None, None
+                return None, None, None
             if isinstance(value, datetime):
                 stamp = value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             else:
                 stamp = str(value)
             interval = row["interval_hpa"] if isinstance(row, dict) else row[1]
-            return stamp, (float(interval) if interval is not None else None)
+            product = row["product"] if isinstance(row, dict) else row[2]
+            return (stamp,
+                    (float(interval) if interval is not None else None),
+                    (str(product) if product is not None else None))
     except Exception as exc:  # a missing table must not stop the build
         log.warning("could not read the published build for %s: %s", source, exc)
-        return None, None
+        return None, None, None
 
 
 def stored_run_time(source: str) -> str | None:
@@ -1539,7 +1657,7 @@ def _build_ecmwf(dry_run: bool = False, force_run: str | None = None) -> bool:
     # minutes of every quarter hour re-cutting the same world.
     if not dry_run and force_run is None:
         want = f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:8]}T{cycle.zfill(2)}:00:00Z"
-        got_stamp, got_interval = stored_build("ecmwf")
+        got_stamp, got_interval, _got_product = stored_build("ecmwf")
         if got_stamp == want and got_interval == ISO_INTERVAL_HPA:
             log.info("ECMWF IFS analysis %s at %g hPa already published — skipping the fetch",
                      want, ISO_INTERVAL_HPA)
@@ -1561,7 +1679,7 @@ def _build_ecmwf(dry_run: bool = False, force_run: str | None = None) -> bool:
         print(f"polylines     : {len(lines)}")
         return True
 
-    stored = store_isobars(lines, run_time, "ecmwf")
+    stored = store_isobars(lines, run_time, "ecmwf", product=ecmwf.RESOLUTION)
     log.info("stored %d ECMWF isobar rows", stored)
     print(f"stored {stored} ECMWF isobar rows for {run_time.isoformat()}")
     return True
@@ -1573,8 +1691,9 @@ def _build_gfs(dry_run: bool = False, force_run: str | None = None) -> bool:
     if run_ref is None:
         log.warning("no GFS run found on NOMADS — keeping the previous lines")
         return False
-    date_str, cycle = run_ref
-    log.info("using GFS run %s %sZ", date_str, cycle)
+    date_str, cycle, available_product = run_ref
+    log.info("using GFS run %s %sZ (finest product on offer: %s)",
+             date_str, cycle, available_product or "unknown")
 
     # The cheap "nothing changed" path — the same guard the wind and
     # temperature overlays have. The timer polls every 15 minutes so a
@@ -1583,11 +1702,19 @@ def _build_gfs(dry_run: bool = False, force_run: str | None = None) -> bool:
     # whole world every fifteen minutes for the same lines.
     if not dry_run and force_run is None:
         want = f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:8]}T{cycle.zfill(2)}:00:00Z"
-        got_stamp, got_interval = stored_build("gfs")
+        got_stamp, got_interval, got_product = stored_build("gfs")
         if got_stamp == want and got_interval == ISO_INTERVAL_HPA:
-            log.info("GFS analysis %s at %g hPa already published — skipping the fetch",
-                     want, ISO_INTERVAL_HPA)
-            return True
+            if needs_rebuild(got_product, available_product):
+                # The finer file landed AFTER we published the fallback.
+                # Re-do the cycle at the resolution the label claims.
+                log.info(
+                    "GFS %s is published as %s but %s is now available — rebuilding",
+                    want, got_product, available_product,
+                )
+            else:
+                log.info("GFS analysis %s at %g hPa already published (%s) — skipping the fetch",
+                         want, ISO_INTERVAL_HPA, got_product or "product unknown")
+                return True
 
     grib, product = fetch_mslp_grib(date_str, cycle)
     grid, lats, lons, run_time = decode_mslp(grib)
@@ -1606,7 +1733,7 @@ def _build_gfs(dry_run: bool = False, force_run: str | None = None) -> bool:
         print(f"polylines     : {len(lines)}")
         return True
 
-    stored = store_isobars(lines, run_time, "gfs")
+    stored = store_isobars(lines, run_time, "gfs", product=product)
     log.info("stored %d GFS isobar rows", stored)
     print(f"stored {stored} GFS isobar rows for {run_time.isoformat()}")
     return True

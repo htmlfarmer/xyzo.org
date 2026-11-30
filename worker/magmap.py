@@ -410,6 +410,46 @@ MERGE_TOL_DEG = 0.25
 SIMPLIFY_TOL_DEG = 0.03
 SMOOTH_ITERATIONS = 2
 
+# MERGE_TOL_DEG IS A FLOOR, NOT A WIDTH — see merge_tol_for() below.
+# It was carried over from the isobar pipeline, where it IS one cell
+# (0.25 deg). This grid is 1 deg, so a quarter-cell tolerance cannot
+# see the pieces it exists to join.
+
+
+def merge_tol_for(spacing_deg: float) -> float:
+    """The merge tolerance for a field on a grid of this spacing.
+
+    `merge_lines()` is documented as joining pieces "whose ends come
+    within tol of each other", and MERGE_TOL_DEG was calibrated where
+    one cell IS 0.25 deg. This module always contours GRID_STEP_DEG =
+    1 deg, where one cell is 1 deg — so the calibrated floor is a
+    quarter of the thing it is meant to measure, and pieces a whole
+    cell apart are tested against a quarter of one.
+
+    THE SAME DEFECT AS THE ISOBARS (README Q-N60 / System Health
+    11-29), which arrived there through the GFS 1 deg fallback. Here it
+    is permanent rather than a fallback, because the grid has always
+    been 1 deg. Measured on the published line sets, counting only
+    same-level endpoint pairs that are close AND continue in the same
+    heading (a real break, not two contours passing by):
+
+        before (0.25 floor)   3,650 breaks across 4,880 lines
+        this rule (1 cell)    see README for the after
+
+    The level-22 isogonic gap that led here fails ONLY the distance
+    test — its projection parameter is t = 0.801, comfortably inside
+    [0,1] — so widening the tolerance closes it while `_join_pieces()`'
+    overlap guard, which is what stops two adjacent strands being
+    welded into a staircase, stays exactly as strict as it was.
+
+    The isobars' own copy of this rule is `worker/isobars.py::
+    merge_tol_for()`. The two are separate because the workers are
+    separate (worker.isobars imports worker.db/eccodes at module level;
+    magmap must not). Keep the RULE identical even though the code
+    cannot be shared.
+    """
+    return max(MERGE_TOL_DEG, spacing_deg)
+
 # Guard rails on the verify() gate: a wrong answer that still looks like
 # a magnetic field must fail loudly, so every check is a BOUND or a
 # RELATIONSHIP, never a visual judgement.
@@ -1088,6 +1128,30 @@ def filter_short_chains(
     return kept
 
 
+# Two guards on a join, both measured on the published line sets
+# (see _join_pieces).
+#
+# JOIN_PERP_FRACTION: `b`'s start must lie ON `a`'s path, not merely
+# within `tol` of its END. The projection test alone bounds how far
+# along `a` the foot falls — it never bounds how far OFF the line `b`
+# starts, and with tol = one grid cell that offset could be a whole
+# cell. A sideways step of a cell is a staircase, not a continuation.
+JOIN_PERP_FRACTION = 0.25
+
+# JOIN_TURN_MAX_DEG: the corner the join itself creates must be gentle.
+# This is the guard that actually caught the regression: widening the
+# merge tolerance alone closed 2,240 breaks but took sharp corners from
+# 43 to 1,287 (0.084 % -> 2.312 %) with a 174 degree reversal in it.
+JOIN_TURN_MAX_DEG = 30.0
+
+
+def _join_turn(p_prev, p_mid, p_next) -> float:
+    """The turn, in degrees, at `p_mid` — 0 = straight, 180 = reversed."""
+    a1 = math.atan2(p_mid[1] - p_prev[1], p_mid[0] - p_prev[0])
+    a2 = math.atan2(p_next[1] - p_mid[1], p_next[0] - p_mid[0])
+    return math.degrees(abs((a2 - a1 + math.pi) % (2 * math.pi) - math.pi))
+
+
 def _join_pieces(a, b, tol: float):
     """Append piece `b` to the end of piece `a`, cutting the overshoot.
 
@@ -1099,8 +1163,41 @@ def _join_pieces(a, b, tol: float):
     Returns None when the two are NOT overlapping — merely adjacent
     strands of the same line. Joining those produces a line that doubles
     back on itself, which is a visible staircase on the map.
+
+    THREE tests, each load-bearing, and each of them was a measured
+    failure rather than a guess:
+
+    1. `b`'s start is within `tol` of `a`'s end — the search radius.
+       With `merge_tol_for()` this is one grid cell, so it can FIND a
+       partner a whole cell away.
+    2. `b`'s start projects onto `a`'s last segment AND lies within
+       `JOIN_PERP_FRACTION * tol` of it — it has to be the same line
+       running on, not a neighbouring strand alongside. The projection
+       was already checked; the perpendicular bound was NOT, and that
+       is what made a one-cell search radius dangerous.
+    3. the corner the join creates is under `JOIN_TURN_MAX_DEG`.
+       Measured on the published sets: guards 1+2 alone still left
+       **424 sharp corners (0.781 %)** against the pre-fix **41
+       (0.080 %)** — two pieces can pass both distance tests and still
+       weld into a fold. Guard 3 takes it to **18 (0.034 %)**.
+
+    TWO FURTHER TRAPS, both hit while measuring this and both fixed at
+    the place they belong rather than here:
+
+    * The worst vertex in the first guarded build measured **173.9
+      degrees** — a ZERO-LENGTH segment, because `lines_to_geojson`
+      rounds to 3 decimals and two distinct points a few centimetres
+      apart collapse into one. A zero-length step has no direction, so
+      the turn at it is undefined noise. Deduplicated in
+      `_dedup_consecutive()` where the collapse happens; the published
+      files now carry **0** zero-length segments.
+    * A turn has to be measured on the line that will be DRAWN. The
+      first guard compared the two pieces' own headings before they
+      were joined — an approximation that moved the sharp-corner count
+      only 1,282 -> 1,197, because `cut` sits off that heading. Running
+      it on `merged` is the whole difference.
     """
-    if len(a) < 2:
+    if len(a) < 2 or len(b) < 2:
         return None
     ea, sb = a[-1], b[0]
     if math.hypot(ea[0] - sb[0], ea[1] - sb[1]) > tol:
@@ -1116,7 +1213,31 @@ def _join_pieces(a, b, tol: float):
         # neighbouring strands, not the same line. Leave them apart.
         return None
     cut = (a[-2][0] + dx * t, a[-2][1] + dy * t)
+    # Guard 2: how far OFF `a`'s path does `b` begin? `t` only says how
+    # far ALONG it. Bounded by the same `tol` the search used.
+    if math.hypot(sb[0] - cut[0], sb[1] - cut[1]) > tol * JOIN_PERP_FRACTION:
+        return None
     merged = list(a[:-1]) + [cut] + list(b[1:])
+    # Guard 3: a join may not make a sharp corner ANYWHERE it touches.
+    # It touches two: at `cut`, and at `b[1]` — appending b replaces
+    # b[0] as b[1]'s neighbour, so a turn that was gentle in b alone can
+    # become a fold once b is welded on. Measured on the published sets,
+    # guarding `cut` only left 23 sharp corners (0.043 %); guarding both
+    # leaves 18 (0.034 %) against the pre-fix 41 (0.080 %).
+    #
+    # WHAT THIS DOES NOT CATCH: a genuine contour TIP. A line that
+    # doubles back on itself is SUPPOSED to turn hard at the tip, and
+    # the worst vertex in the output (121.7 deg, isoporics-i level 0.05
+    # at ~124.0E 84.0N) is one — the pre-fix set carries the same tip
+    # at 86 deg. A tip is geometry, not a join, so it is left alone.
+    if len(merged) >= 3:
+        i = len(a) - 1          # index of `cut`
+        if i >= 1 and i + 1 < len(merged):
+            if _join_turn(merged[i - 1], merged[i], merged[i + 1]) > JOIN_TURN_MAX_DEG:
+                return None
+        if i >= 0 and i + 2 < len(merged):
+            if _join_turn(merged[i], merged[i + 1], merged[i + 2]) > JOIN_TURN_MAX_DEG:
+                return None
     # Drop consecutive duplicates (the cut can land on an existing point).
     out = [merged[0]]
     for point in merged[1:]:
@@ -1578,7 +1699,7 @@ def contour_isogonics(
                     results.append((assigned, piece))
     # Merge the fragments the mask split and the stitch left behind, so
     # the browser draws ~tens of paths, not thousands.
-    merged = merge_lines(results)
+    merged = merge_lines(results, tol=merge_tol_for(GRID_STEP_DEG))
     return [
         (lvl, pts) for lvl, pts in merged
         if len(pts) >= MIN_LINE_POINTS and polyline_length(pts) >= MIN_LINE_LENGTH_DEG
@@ -1640,7 +1761,7 @@ def contour_generic(
         ):
             for piece in split_at_mask(line, is_masked):
                 results.append((float(level), piece))
-    merged = merge_lines(results)
+    merged = merge_lines(results, tol=merge_tol_for(GRID_STEP_DEG))
     min_len = spec.get("min_length", MIN_LINE_LENGTH_DEG)
     return [
         (lvl, pts) for lvl, pts in merged
@@ -2107,6 +2228,22 @@ def _is_index_level(level: float, major_interval: float) -> bool:
     return abs(level / major_interval - round(level / major_interval)) < 1e-9
 
 
+def _dedup_consecutive(coords: list) -> list:
+    """Drop consecutive identical points from an already-rounded list.
+
+    CONSECUTIVE only — a line is allowed to visit the same coordinate
+    twice at different times (a closed ring does exactly that), so a
+    set-based dedup would destroy real geometry. This only removes a
+    zero-length step, which carries no shape and breaks the turn-angle
+    arithmetic that everyone downstream measures quality with.
+    """
+    out = [coords[0]]
+    for c in coords[1:]:
+        if c != out[-1]:
+            out.append(c)
+    return out
+
+
 def lines_to_geojson(
     lines: list[tuple[float, list[tuple[float, float]]]],
     kind: str,
@@ -2137,6 +2274,17 @@ def lines_to_geojson(
         if len(polyline) < MIN_LINE_POINTS:
             continue
         coords = [[round(lon, 3), round(lat, 3)] for lon, lat in polyline]
+        # Rounding to 3 decimals can turn two DISTINCT points into one
+        # and leave a zero-length segment in the published file. It is
+        # invisible when drawn — the path just retraces itself — but the
+        # turn at that vertex is undefined, and it measured as a
+        # 173-degree corner that does not exist on the map. Drop the
+        # collapse HERE, where it happens: a join may legitimately put
+        # two vertices within 100 m of each other, and no writer downstream
+        # should have to know that.
+        coords = _dedup_consecutive(coords)
+        if len(coords) < MIN_LINE_POINTS:
+            continue
         special = _SPECIALS.get(kind) if abs(level) < 1e-9 else None
         features.append(
             {

@@ -20,6 +20,9 @@ What is pinned here:
 from __future__ import annotations
 
 import math
+import os
+from contextlib import contextmanager
+from datetime import datetime, timezone
 
 import pytest
 
@@ -510,19 +513,109 @@ class TestContourOrder:
         # A hard corner on an isobar is a vertex that turns hard, and
         # the share of them is what has to stay low.
         #
-        # Measured on this field: 0.46 % of the vertices turned more
-        # than 40 deg with the old order (round -> thin -> merge) and
-        # 0.15 % with this one. The bound is set between the two, so
-        # putting the old order back fails the test.
+        # The bound is set BETWEEN the two orders, measured on this
+        # field at the merge tolerance this grid actually gets
+        # (merge_tol_for(0.71875) = 0.71875, one cell):
+        #
+        #     this order (merge -> round -> thin)    0.48 %
+        #     the old order (round -> thin -> merge) 2.16 %
+        #
+        # So the gate fires on the old order with 4.5x headroom — a
+        # wider separation than the old 0.25 % bound had against its own
+        # 0.23 / 0.51 pair. The absolute number is higher than that old
+        # 0.25 % because a one-cell merge JOINS more: 97 continuous
+        # lines instead of 383 fragments, 10,167 vertices instead of
+        # 8,817, and no stubs at all (0 against 110). More vertices
+        # means more chances to turn, so the share is judged against
+        # the order it is meant to discriminate, not against a number
+        # picked when the tolerance was a different width.
         grid, lats, lons = self._grazing_grid()
         lines = isobars.contour_isobars(grid, lats, lons, interval=2)
         angles = self._turn_angles(lines)
         assert angles, "no vertices to measure"
         sharp = sum(1 for a in angles if a > 40)
-        assert sharp / len(angles) < 0.0025, (
+        assert sharp / len(angles) < 0.01, (
             f"{sharp} of {len(angles)} vertices turn more than 40 deg "
             f"({100 * sharp / len(angles):.2f} %) — the rounding is not "
             f"the last word"
+        )
+
+    def test_the_merge_tolerance_is_one_grid_cell(self):
+        # merge_isobars() is documented as joining pieces "one grid
+        # cell" apart, and MERGE_TOL_DEG was calibrated where one cell
+        # IS 0.25 deg. contour_isobars() can be handed any grid — the
+        # GFS fetch deliberately falls back to the 1 degree product —
+        # so the rule has to follow the grid rather than assume it.
+        assert isobars.merge_tol_for(0.25) == isobars.MERGE_TOL_DEG
+        assert isobars.merge_tol_for(0.1) == isobars.MERGE_TOL_DEG
+        assert isobars.merge_tol_for(1.0) == 1.0
+        assert isobars.merge_tol_for(0.71875) == 0.71875
+        # Never below the calibrated floor, whatever the grid says.
+        for spacing in (0.05, 0.1, 0.25, 0.5, 1.0, 2.0):
+            assert isobars.merge_tol_for(spacing) >= isobars.MERGE_TOL_DEG
+
+    def test_a_coarse_build_is_rebuilt_once_the_fine_file_lands(self):
+        # The 2026-11-29 incident, in one assertion. The GFS fetch fell
+        # back to 1 deg at 01:28 because NOMADS had not published the
+        # fine file; the guard compared run_time + interval, both
+        # unchanged, said "already published", and the coarse set stayed
+        # on the map for the rest of the cycle even though 0p25 landed
+        # shortly afterwards.
+        assert isobars.needs_rebuild('1p00', '0p25') is True
+
+    def test_a_coarse_build_is_NEVER_rebuilt_when_only_coarse_is_offered(self):
+        # Otherwise the fallback would re-contour the whole world every
+        # fifteen minutes for an answer that cannot change.
+        assert isobars.needs_rebuild('1p00', '1p00') is False
+
+    def test_a_fine_build_is_NEVER_downgraded(self):
+        # 0p25 published, and NOMADS later serves only 1p00 for that
+        # cycle: rebuilding would replace a good chart with a worse one
+        # to fix a problem it does not have.
+        assert isobars.needs_rebuild('0p25', '0p25') is False
+        assert isobars.needs_rebuild('0p25', '1p00') is False
+
+    def test_an_unknown_product_never_rebuilds(self):
+        # NULL means unknown. Guessing "coarser" would rebuild on every
+        # tick for a row that can never answer, and a table written
+        # before the column existed must not start a loop.
+        for stored, available in ((None, '0p25'), ('1p00', None), (None, None)):
+            assert isobars.needs_rebuild(stored, available) is False
+        # An unrecognised value is just as unknowable.
+        assert isobars.needs_rebuild('banana', '0p25') is False
+        assert isobars.needs_rebuild('0p25', 'banana') is False
+
+    def test_a_coarse_grid_does_not_shatter_the_chart(self):
+        # THE REGRESSION THIS GUARDS. When NOMADS' filter server 404'd
+        # on the 0.25 degree product (2026-11-29, 06Z), the worker fell
+        # back to the 1 degree grid and contoured it with a 0.25 degree
+        # tolerance. The published set came out as 59,945 lines of
+        # which 43.6 % were six points or fewer — isobars shattered
+        # into stubs that never rejoin, which is the "lines don't
+        # connect" report.
+        #
+        # The same field through the same pipeline with the grid-aware
+        # tolerance gives 11,405 lines and 0.5 % stubs, against 0.4 %
+        # for the 0.25 degree product itself. The share of stubs is
+        # what separates the broken chart from the healthy one, so
+        # that is what is asserted.
+        lats = np.arange(-80.0, 81.0, 1.0)
+        lons = np.arange(0.0, 360.0, 1.0)
+        lon2, lat2 = np.meshgrid(lons, lats)
+        grid = (
+            1013.0
+            - 16.0 * np.exp(-(((lon2 - 40.0) / 30.0) ** 2 + ((lat2 - 48.0) / 18.0) ** 2))
+            + 11.0 * np.exp(-(((lon2 - 215.0) / 34.0) ** 2 + ((lat2 + 38.0) / 22.0) ** 2))
+            + 4.5 * np.sin(np.deg2rad(lon2 * 2.0)) * np.cos(np.deg2rad(lat2 * 3.0))
+            + 1.2 * np.sin(np.deg2rad(lon2 * 9.0)) * np.sin(np.deg2rad(lat2 * 7.0))
+        )
+        lines = isobars.contour_isobars(grid, lats, lons)
+        assert lines, "a coarse grid must still contour"
+        stubs = sum(1 for _lv, p in lines if len(p) <= 6)
+        share = stubs / len(lines)
+        assert share < 0.05, (
+            f"{stubs} of {len(lines)} lines ({100 * share:.1f} %) are six "
+            f"points or fewer — the coarse grid is shattering the chart"
         )
 
     def test_the_merge_still_merges(self):
@@ -683,3 +776,124 @@ class TestMergeIsobars:
         ys = [p[1] for p in chain]
         assert min(ys) == 0.0 and max(ys) == 2.9
 
+
+# ── the product round-trips through the build row ────────────────────────
+#
+# The API-side tests (api/tests/weather-isobars.test.ts) INSERT `product`
+# by hand, so they cannot catch a worker that never writes it — and that
+# is the half that matters, because the worker is the only thing that
+# knows which GRIB file it just decoded. This runs the REAL
+# store_isobars() against the test database and reads it back with the
+# REAL stored_build().
+TEST_DSN = os.environ.get(
+    "XYZO_TEST_DB_DSN", "postgresql://xyzo_app@localhost:5432/xyzo_test"
+)
+
+
+@contextmanager
+def _test_connect():
+    """connect() for store_isobars/stored_build, pointed at xyzo_test.
+
+    The module's own pool is a singleton bound to XYZO_DB_DSN — which
+    conftest sets to the LIVE database, and store_isobars() starts with
+    a DELETE. Patching the name in isobars' namespace is what keeps that
+    DELETE away from production.
+    """
+    import psycopg
+
+    assert "/xyzo_test" in TEST_DSN, "refusing non-test DB"
+    with psycopg.connect(TEST_DSN, connect_timeout=3) as conn:
+        yield conn
+
+
+class TestTheProductRoundTrips:
+    """store_isobars(product=...) -> stored_build() -> needs_rebuild()."""
+
+    SOURCE = "gfs-product-test"
+
+    @pytest.fixture(autouse=True)
+    def _redirect_and_clean(self, monkeypatch):
+        try:
+            import psycopg  # noqa: F401
+        except ImportError:
+            pytest.skip("psycopg not available")
+        # Prove the DB is there before touching it, and refuse a DSN that
+        # is not the test database (the same guard the fetch tests use).
+        try:
+            with _test_connect() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT to_regclass('weather_isobars_build')")
+                    if cur.fetchone()[0] is None:
+                        pytest.skip("weather_isobars_build missing in xyzo_test")
+        except Exception as exc:
+            pytest.skip(f"xyzo_test unreachable: {exc}")
+
+        monkeypatch.setattr(isobars, "connect", _test_connect)
+        yield
+        # Always take our rows away: a stray build row would show up in
+        # /api/weather/isobars/meta for the rest of the suite.
+        with _test_connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM weather_isobars WHERE source = %s",
+                            (self.SOURCE,))
+                cur.execute("DELETE FROM weather_isobars_build WHERE source = %s",
+                            (self.SOURCE,))
+
+    def _lines(self):
+        return [(1000, [(-5.0, 50.0), (0.0, 55.0)])]
+
+    def test_a_coarse_build_records_that_it_was_coarse(self):
+        run_time = datetime(2026, 11, 29, 6, 0, tzinfo=timezone.utc)
+        isobars.store_isobars(self._lines(), run_time, self.SOURCE, product="1p00")
+
+        stamp, interval, product = isobars.stored_build(self.SOURCE)
+        assert product == "1p00", (
+            "the worker must record WHICH file it decoded — without this "
+            "the no-op guard cannot see a finer file arrive, and the API "
+            "credits a 1 degree chart as 0.25"
+        )
+        assert stamp is not None and stamp.startswith("2026-11-29")
+        assert interval == isobars.ISO_INTERVAL_HPA
+
+        # …and the decision it feeds is the one the incident needed.
+        assert isobars.needs_rebuild(product, "0p25") is True
+
+    def test_a_fine_build_records_that_it_was_fine(self):
+        run_time = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
+        isobars.store_isobars(self._lines(), run_time, self.SOURCE, product="0p25")
+
+        _stamp, _interval, product = isobars.stored_build(self.SOURCE)
+        assert product == "0p25"
+        # A fine build must not be rebuilt when only coarse is offered.
+        assert isobars.needs_rebuild(product, "1p00") is False
+        assert isobars.needs_rebuild(product, "0p25") is False
+
+    def test_omitting_the_product_stays_UNKNOWN_not_guessed(self):
+        # The default is None on purpose. Guessing the source's
+        # documented resolution would make an unknown row look known,
+        # and a row that claims 0p25 it does not have would be credited
+        # at a resolution it never had.
+        run_time = datetime(2026, 11, 29, 6, 0, tzinfo=timezone.utc)
+        isobars.store_isobars(self._lines(), run_time, self.SOURCE)
+
+        _stamp, _interval, product = isobars.stored_build(self.SOURCE)
+        assert product is None
+        # NULL means "do not rebuild" — never a reason to loop.
+        assert isobars.needs_rebuild(product, "0p25") is False
+
+    def test_a_republish_overwrites_the_product(self):
+        # The guard reads the row, so a stale product from the previous
+        # build would decide against the wrong evidence.
+        run_time = datetime(2026, 11, 29, 6, 0, tzinfo=timezone.utc)
+        isobars.store_isobars(self._lines(), run_time, self.SOURCE, product="1p00")
+        isobars.store_isobars(self._lines(), run_time, self.SOURCE, product="0p25")
+
+        _stamp, _interval, product = isobars.stored_build(self.SOURCE)
+        assert product == "0p25", "a republish must replace the recorded product"
+
+        # The lines follow the product: a republish swaps the row set.
+        with _test_connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT count(*) FROM weather_isobars WHERE source = %s",
+                            (self.SOURCE,))
+                assert cur.fetchone()[0] == len(self._lines())

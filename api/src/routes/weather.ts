@@ -101,6 +101,26 @@ const SOURCE_LABELS: Record<IsobarSource, string> = {
   hrrr: "NOAA HRRR 3 km",
 };
 
+// The resolution actually cut, which is NOT always the source's
+// documented one: GFS ships 0.25° and falls back to the 1° product
+// when NOMADS has not published the fine file yet (2026-11-29 — the
+// reader was shown "NOAA GFS 0.25°" over a chart contoured from 1°).
+// The build row records which file won, so the label follows the data.
+// An unknown product falls back to the source's documented resolution:
+// a test database seeds the lines directly and writes no build row, and
+// refusing to name a source at all would be worse than naming the one
+// it is documented to use.
+const PRODUCT_LABELS: Record<string, string> = {
+  "0p25": "NOAA GFS 0.25°",
+  "1p00": "NOAA GFS 1°",
+  "0p1": "ECMWF IFS 0.1°",
+};
+
+function labelFor(source: string, product: string | null | undefined): string {
+  if (product && PRODUCT_LABELS[product]) return PRODUCT_LABELS[product];
+  return SOURCE_LABELS[source as IsobarSource] ?? source;
+}
+
 // The HRRR CONUS domain, as its four Lambert corners in lat/lon (from
 // the GRIB header's projection block). It is a TRAPEZOID, not a box: the
 // south edge is narrower than the north edge. A viewport is only served
@@ -190,6 +210,12 @@ function viewportInsideHrrr(
 type SourceStats = {
   source: string;
   runTime: string | null;
+  // WHICH file the lines were cut from. The GFS fetch falls back
+  // from 0p25 to 1p00 when NOMADS has not published the fine one
+  // yet, and the label has to follow the DATA, not the source name.
+  // null when the build row does not say — a test database seeds
+  // the lines directly and writes no build row.
+  product: string | null;
   n: number;
   levelCount: number;
   minLevel: number | null;
@@ -200,6 +226,7 @@ type BuildRow = {
   source: string;
   runTime: string | null;
   interval: number;
+  product: string | null;
   built: string;
 };
 
@@ -210,7 +237,7 @@ async function readPublished(sql: ReturnType<typeof getDb>): Promise<{
   stats: SourceStats[];
 }> {
   const buildRowsRaw = await sql<any[]>`
-    SELECT source, run_time, interval_hpa, built
+    SELECT source, run_time, interval_hpa, product, built
     FROM weather_isobars_build
     ORDER BY source
   `;
@@ -218,16 +245,23 @@ async function readPublished(sql: ReturnType<typeof getDb>): Promise<{
     source: String(b.source),
     runTime: b.run_time ? new Date(b.run_time).toISOString() : null,
     interval: Number(b.interval_hpa),
+    product: b.product != null ? String(b.product) : null,
     built: b.built ? new Date(b.built).toISOString() : "",
   }));
 
-  // The key carries run_time AND interval AND built: a rebuild at the
-  // same analysis but a finer INTERVAL changes nothing else in this
-  // table's identity, and that is exactly the case that table exists to
-  // record (moving 1 hPa -> 0.5 hPa left the cycle unchanged, so the
-  // worker's no-op guard declared "already published" and the finer set
-  // never shipped).
-  const key = builds.map((b) => `${b.source}|${b.runTime}|${b.interval}|${b.built}`).join(",");
+  // The key carries run_time AND interval AND product AND built: a
+  // rebuild at the same analysis but a finer INTERVAL changes nothing
+  // else in this table's identity, and that is exactly the case that
+  // table exists to record (moving 1 hPa -> 0.5 hPa left the cycle
+  // unchanged, so the worker's no-op guard declared "already
+  // published" and the finer set never shipped). `product` belongs in
+  // it for the same reason: it is what the LABEL is derived from, so a
+  // cached stats set built against 1p00 must not serve a label for a
+  // row that now says 0p25. It always moves with `built` today (one
+  // statement writes both), so this is belt-and-braces — but a column
+  // whose value changes the ANSWER belongs in the key of the cache
+  // that answers it.
+  const key = builds.map((b) => `${b.source}|${b.runTime}|${b.interval}|${b.product}|${b.built}`).join(",");
 
   if (builds.length > 0 && statsCache && statsCache.key === key) {
     return { builds, stats: statsCache.stats };
@@ -249,6 +283,7 @@ async function readPublished(sql: ReturnType<typeof getDb>): Promise<{
     bySource.set(String(r.source), {
       source: String(r.source),
       runTime: r.run_time ? new Date(r.run_time).toISOString() : null,
+      product: null,
       n: Number(r.n ?? 0),
       levelCount: Number(r.level_count ?? 0),
       minLevel: r.min_level != null ? Number(r.min_level) : null,
@@ -261,11 +296,15 @@ async function readPublished(sql: ReturnType<typeof getDb>): Promise<{
   // caller falls back exactly as it did when n came from the count.
   for (const b of builds) {
     const cur = bySource.get(b.source);
-    if (cur) cur.runTime = b.runTime;
+    if (cur) {
+      cur.runTime = b.runTime;
+      cur.product = b.product;
+    }
     else
       bySource.set(b.source, {
         source: b.source,
         runTime: b.runTime,
+        product: b.product,
         n: 0,
         levelCount: 0,
         minLevel: null,
@@ -293,7 +332,16 @@ weatherRoute.get("/weather/isobars/meta", async (c) => {
       level_count: s.levelCount,
       min_level: s.minLevel,
       max_level: s.maxLevel,
-      label: SOURCE_LABELS[s.source as IsobarSource] ?? s.source,
+      label: labelFor(s.source, s.product),
+      // WHICH file these lines were cut from. The audit
+      // (worker/gfs_verify.py) reads this so it compares the stored
+      // contours against the very product they are a contour of —
+      // without it the check asks for 0p25 first and takes whatever
+      // comes back, which is a DIFFERENT field from a 1 degree build
+      // and reports a systematic offset that is not there (Q-N11).
+      // null when the build row predates the column: the audit then
+      // keeps its old "ask in the same order" behaviour.
+      product: s.product,
       global: s.source !== "hrrr",
     };
   }
@@ -623,7 +671,7 @@ weatherRoute.get(
       level_count: Number(meta?.levelCount ?? 0),
       // Which analysis these lines came from, and what it is called.
       source,
-      source_label: SOURCE_LABELS[source as IsobarSource] ?? source,
+      source_label: labelFor(source, meta?.product),
       // The area the source covers. HRRR is CONUS-only, so the client
       // needs to know when a pan has carried the viewport out of its
       // domain — otherwise it would keep drawing 3 km lines over the

@@ -9,6 +9,7 @@ relationship checks that catch an axis swap the sparse test points miss.
 from __future__ import annotations
 
 import json
+import inspect
 import math
 import os
 
@@ -453,6 +454,67 @@ class TestMergeLines:
         b = [(50.0, 0.0), (51.0, 0.0)]
         merged = magmap.merge_lines([(0.0, a), (0.0, b)])
         assert len(merged) == 2
+
+    def test_the_merge_tolerance_follows_the_grid(self):
+        # MERGE_TOL_DEG is documented as "one grid cell" and was
+        # calibrated where one cell IS 0.25 deg. This module contours a
+        # 1 deg grid, where that floor is a quarter of a cell — the same
+        # defect the isobars hit through their 1 deg fallback (README
+        # Q-N60). merge_tol_for() is the rule that keeps them in step.
+        # A grid finer than the calibration keeps the floor...
+        assert magmap.merge_tol_for(0.25) == magmap.MERGE_TOL_DEG
+        assert magmap.merge_tol_for(0.1) == magmap.MERGE_TOL_DEG
+        # ...and a coarser one widens it to its own cell. This is the
+        # case that matters: it is 1.0 here, not the 0.25 the constant
+        # still says, and that difference is the whole fix.
+        assert magmap.merge_tol_for(1.0) == 1.0
+        assert magmap.merge_tol_for(magmap.GRID_STEP_DEG) == magmap.GRID_STEP_DEG
+        assert magmap.merge_tol_for(2.0) == 2.0
+        # Never below the calibrated floor, whatever the grid says.
+        for spacing in (0.05, 0.1, 0.25, 0.5, 1.0, 2.0):
+            assert magmap.merge_tol_for(spacing) >= magmap.MERGE_TOL_DEG
+
+    def test_the_production_call_sites_use_the_grid_aware_tolerance(self):
+        # A default argument that nobody passes is a trap: the module
+        # constant is 0.25 while the grid is 1 deg, so both merge sites
+        # must resolve the tolerance from the grid at call time.
+        src = inspect.getsource(magmap)
+        assert src.count(
+            "merge_lines(results, tol=merge_tol_for(GRID_STEP_DEG))"
+        ) == 2, "both contour paths must merge at one grid cell"
+
+    def test_a_straight_continuation_still_merges(self):
+        # The control: an end-to-end pair running on has to join, or the
+        # guards below have simply broken the merge.
+        a = [(0.0, 0.0), (1.0, 0.0)]
+        b = [(1.0, 0.0), (2.0, 0.0)]
+        tol = magmap.merge_tol_for(magmap.GRID_STEP_DEG)
+        merged = magmap.merge_lines([(10.0, a), (10.0, b)], tol=tol)
+        assert len(merged) == 1
+        assert len(merged[0][1]) >= 3
+
+    def test_a_join_that_would_fold_the_line_is_refused(self):
+        # `b` starts back along `a`'s path (so it PASSES the distance and
+        # projection guards) but then heads off at 90 degrees. Welding it
+        # on puts a right angle in the middle of a contour — measured at
+        # 1,267 sharp corners before guard 3 existed.
+        a = [(0.0, 0.0), (1.0, 0.0)]
+        b = [(0.5, 0.05), (0.5, 1.0)]   # starts ON a's segment, then goes north
+        tol = magmap.merge_tol_for(magmap.GRID_STEP_DEG)
+        merged = magmap.merge_lines([(10.0, a), (10.0, b)], tol=tol)
+        assert len(merged) == 2, "a 90 degree fold must not be welded in"
+
+    def test_a_piece_starting_far_off_the_path_is_refused(self):
+        # Guard 2: the projection test only says how far ALONG `a` the
+        # partner begins, never how far OFF it lies. With the search
+        # radius at one grid cell a sideways strand a whole cell away
+        # still projects inside the segment — that is the staircase the
+        # projection guard was written to prevent.
+        a = [(0.0, 0.0), (1.0, 0.0)]
+        b = [(1.0, 0.6), (3.0, 0.6)]   # 0.6 off the path, gentle heading
+        tol = magmap.merge_tol_for(magmap.GRID_STEP_DEG)
+        merged = magmap.merge_lines([(10.0, a), (10.0, b)], tol=tol)
+        assert len(merged) == 2, "a half-cell sideways step must not be welded in"
 
     def test_float_levels_are_supported(self):
         # This field contours at float levels (every 10 deg), unlike the
