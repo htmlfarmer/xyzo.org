@@ -152,6 +152,85 @@ class TestGeostrophicCheck:
         assert bad["median_angle_from_geostrophic_deg"] > \
             good["median_angle_from_geostrophic_deg"] + 20.0, (good, bad)
 
+
+
+
+    def test_the_control_catches_a_mirror_on_REALISTIC_zonal_wind(self):
+        # THE TEST ABOVE CANNOT FAIL ON THE FIELD THAT MATTERS.
+        #
+        # meridional_wind() derives u from synthetic_pressure(), whose
+        # lat term is sin(k*lat): dp/dy is EVEN and f is ODD, so
+        # u = -dpdy/(rho*f) comes out ODD about the equator. Reversing
+        # its rows flips its sign and the check notices at once - which
+        # is why this file stayed green while the shipped control
+        # reported detected=False on every real run.
+        #
+        # Real zonal wind is the opposite. The easterly trades sit in
+        # BOTH hemispheres and the westerlies in both mid-latitudes, so
+        # u is nearly EVEN and reversing its rows barely moves it.
+        # Measured on the 2026-11-29 18Z GFS field: u alone moved the
+        # median 22.4 -> 41.7 deg, under the 45 deg gate.
+        #
+        # So this fixture is built the other way round: the pressure
+        # has an EVEN lat term (cos), making dp/dy ODD and hence u
+        # EVEN - the realistic case - while v stays antisymmetric as
+        # the Hadley cells are. The pair is geostrophically balanced
+        # against that same pressure, so the baseline scores well.
+        lats, lons = lats_lons()
+        lat = np.asarray(lats, dtype=np.float64)[:, None]
+        lon = np.asarray(lons, dtype=np.float64)[None, :]
+        n_rows, n_cols = len(lats), len(lons)
+
+        # dp/dy ODD in lat (derivative of cos) -> u EVEN.
+        dpdy = -AMP_Y * K * np.sin(K * lat) * DEG2RAD / 111320.0
+        cos_lat = np.maximum(np.abs(np.cos(np.radians(lat))), 0.05)
+        dpdx = AMP_X * K * np.cos(K * lon) * DEG2RAD / (111320.0 * cos_lat)
+
+        f = 2.0 * gv.OMEGA * np.sin(np.radians(lat))
+        f_safe = np.where(np.abs(f) < 1e-6, np.nan, f)
+        u = np.broadcast_to(-dpdy / (gv.RHO0 * f_safe), (n_rows, n_cols)).copy()
+        v = np.broadcast_to(dpdx / (gv.RHO0 * f_safe), (n_rows, n_cols)).copy()
+        near_eq = np.abs(lat) < 5.0
+        u = np.where(near_eq, 0.0, u)
+        v = np.where(near_eq, 0.0, v)
+
+        # The pressure the pair is balanced against, in hPa.
+        mslp = np.broadcast_to(
+            100000.0 + AMP_X * np.sin(K * lon) + AMP_Y * np.cos(K * lat),
+            (n_rows, n_cols),
+        ).copy() / 100.0
+
+        # The property that broke the shipped control, asserted directly:
+        # on a realistic field the u-only mirror is the SAME field.
+        assert np.allclose(u[::-1, :], u, atol=1e-9), (
+            "fixture: u is not even about the equator, so this test",
+            "would not reproduce the defect it exists to catch",
+        )
+
+        good = gv.geostrophic_check(u, v, mslp, lats, lons)
+        assert good["median_angle_from_geostrophic_deg"] < 30.0, (
+            "fixture is not balanced - the baseline must be healthy", good,
+        )
+
+        # The old control, verbatim: flip u only. On this field that
+        # re-checks the original, so it cannot report an ANGLE fault.
+        old = gv.geostrophic_check(u[::-1, :].copy(), v, mslp, lats, lons)
+        old_med = old["median_angle_from_geostrophic_deg"]
+        assert old_med <= 45, (
+            "expected the u-only form to be weak here; if it now",
+            "detects, re-measure before removing the other faults",
+            old_med,
+        )
+
+        # The control as shipped must catch it regardless.
+        ctl = gv.mirrored_wind_control(u, v, mslp, lats, lons)
+        assert ctl["detected"], (
+            "the control let a broken field through on realistic",
+            "zonal wind - this is the defect that shipped", ctl,
+        )
+        assert ctl["rows_reversed_median_deg"] > 45, ctl
+        assert ctl["swapped_uv_median_deg"] > 45, ctl
+
     def test_a_reversed_wind_is_detected(self):
         lats, lons = lats_lons()
         mslp = synthetic_pressure(lats, lons)

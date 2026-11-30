@@ -138,6 +138,60 @@ class TestFetchedResolution:
         gv.fetch_raw_isobar("20261104", "18", "gfs")
         assert seen["suffixes"] == ("0p25", "1p00"), seen
 
+    def test_a_recorded_product_is_the_one_fetched(self, monkeypatch):
+        """Q-N11, the half that was left open.
+
+        The build now records which product it used, so the audit must
+        fetch THAT one rather than guess from the ordered pair. A set
+        built from 1p00 during a fallback and audited while 0p25 was
+        serving again was compared against the wrong field and reported
+        a systematic offset on accurate lines.
+        """
+        seen: dict = {}
+
+        def fake_fetch(date_str, cycle, var, level, purpose, suffixes=None):
+            seen["suffixes"] = suffixes
+            return b"GRIB", (suffixes or ("1p00",))[0]
+
+        monkeypatch.setattr(isobars, "fetch_grib_field", fake_fetch)
+        monkeypatch.setattr(
+            gv, "decode_raw",
+            lambda blob: gv.RawField(np.zeros((2, 2)), 2, 2, 90.0, 0.0,
+                                     1.0, 1.0, 0, "prmsl"),
+        )
+
+        gv.fetch_raw_isobar("20261129", "06", "gfs", product="1p00")
+        assert seen["suffixes"] == ("1p00",), (
+            "the recorded product must be fetched and NOTHING else tried — "
+            "a pair that starts with 0p25 would silently answer with a "
+            "different field"
+        )
+
+    def test_an_unrecorded_product_keeps_the_old_order(self, monkeypatch):
+        """NULL means unknown, not "fetch nothing".
+
+        A build row older than the migration (or a test database that
+        seeds lines directly) has no product, and the ordered pair is
+        still the best available answer — the audit must not start
+        failing on rows that predate the column.
+        """
+        seen: dict = {}
+
+        def fake_fetch(date_str, cycle, var, level, purpose, suffixes=None):
+            seen["suffixes"] = suffixes
+            return b"GRIB", (suffixes or ("1p00",))[0]
+
+        monkeypatch.setattr(isobars, "fetch_grib_field", fake_fetch)
+        monkeypatch.setattr(
+            gv, "decode_raw",
+            lambda blob: gv.RawField(np.zeros((2, 2)), 2, 2, 90.0, 0.0,
+                                     1.0, 1.0, 0, "prmsl"),
+        )
+
+        for product in (None, "", "not-a-product"):
+            gv.fetch_raw_isobar("20261129", "06", "gfs", product=product)
+            assert seen["suffixes"] == ("0p25", "1p00"), (product, seen)
+
     def test_the_wind_and_temperature_fields_stay_at_1p00(self, monkeypatch):
         """Their published grids ARE 1° — they are held in the browser —
         so their checks must keep comparing against the 1° message."""

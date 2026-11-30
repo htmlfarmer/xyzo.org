@@ -8,9 +8,26 @@
 // require a DB connection. The collab_nodes / collab_jobs / collab_activity
 // tables are read/written via getDb(), so we mock that with a stub.
 
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { Hono } from "hono";
 import { collabRoute } from "../src/routes/collab";
+
+// THE REAL MODULES, CAPTURED BEFORE ANY MOCK BELOW IS INSTALLED.
+//
+// `mock.restore()` does NOT undo `mock.module()` — measured: after a
+// mock.module + restore cycle, `getDb()` still returns the fake. So a
+// `mock.module` in a test file is PERMANENT for the rest of the
+// process, and bun runs every test file in ONE process.
+//
+// The cost was real and easy to miss: this file's fake `getDb` leaked
+// into every file that ran after it, so their SQL went into a stub that
+// returns nothing. `weather-isobars.test.ts` failed 3 of its own tests
+// on a CLEAN checkout for exactly this reason — the fixture insert
+// "succeeded" against the stub and the route then read an empty table.
+// Capturing the originals here and putting them back in `afterAll`
+// below is what makes this file a good neighbour.
+const realDbModule = await import("../src/db.js");
+const realAuthModule = await import("../src/auth");
 
 // ── DB stub ──────────────────────────────────────────────────────────────
 // The collab routes call getDb() once per request. We swap it for a fake
@@ -30,17 +47,36 @@ function makeFakeDb(): FakeDb {
   return { nodes: [], jobs: [], activity: [], sqlCalls: [] };
 }
 
+// PASS-THROUGH, NOT A REPLACEMENT. See the note at the top of this file:
+// `mock.module` cannot be undone (measured — `mock.restore()` does not
+// reverse it) and bun runs test files IN PARALLEL against one shared
+// module registry (src/db.ts says so in as many words). A stub that
+// answered EVERY query with `[]` therefore emptied every other file's
+// tables for as long as the process lived — `weather-isobars.test.ts`
+// lost its fixture and failed 3 tests on a CLEAN checkout.
+//
+// So the stub answers only this file's own SQL (anything naming a
+// `collab_*` table, which nothing outside this route touches) and
+// FORWARDS the rest to the real pool. That is what makes it safe to
+// install in a process other files are using at the same time.
 function installFakeDb(db: FakeDb) {
-  // Build a postgres-js-like function that supports tagged-template usage.
-  // `sql<any[]>` is generic on a callable, so we use a callable proxy.
+  const realSql: any = realDbModule.getDb();
+
   const sqlFn: any = (strings: TemplateStringsArray, ...values: any[]) => {
     const sql = strings.join("?");
+    if (!/collab_/i.test(sql)) {
+      // Another test file's query, running beside us. Answer it for real.
+      return realSql(strings, ...values);
+    }
     db.sqlCalls.push({ sql, params: values });
     return execSql(db, sql, values);
   };
-  sqlFn.unsafe = () => {
-    throw new Error("sql.unsafe not supported in test stub");
-  };
+  // The delegating members: a route that reaches for `.begin` / `.unsafe`
+  // must not find a stub that throws, or a passing test turns into a 500.
+  sqlFn.unsafe = (...args: any[]) => realSql.unsafe(...args);
+  sqlFn.begin = (...args: any[]) => realSql.begin(...args);
+  sqlFn.listen = (...args: any[]) => realSql.listen(...args);
+  sqlFn.transaction = (...args: any[]) => realSql.transaction(...args);
   mock.module("../src/db.js", () => ({
     getDb: () => sqlFn,
   }));
@@ -196,6 +232,15 @@ beforeEach(() => {
 });
 afterEach(() => {
   mock.restore();
+});
+
+// PUT `auth` BACK. `db` needs no undoing any more — the stub above
+// forwards everything that is not this file's own SQL, so leaving it
+// installed costs other files nothing. `adminAuth` is different: a
+// stub that answers `ok: true` for every caller would wave through
+// exactly the requests another file's auth test is trying to reject.
+afterAll(() => {
+  mock.module("../src/auth", () => realAuthModule);
 });
 
 // ── /api/collab/register ─────────────────────────────────────────────────

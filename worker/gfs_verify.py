@@ -191,13 +191,17 @@ def fetch_raw(date_str: str, cycle: str, var: str, level: str, short: str,
 #
 # GFS: worker/isobars.py asks for the 0.25° product first and falls back
 #      to the 1° one only when the filter server cannot serve it (see
-#      GFS_PRODUCTS), so the check asks for the same pair in the same
-#      order and takes whichever comes back. Fetching the 1° product
-#      instead is not a rounding difference: the two fields differ by
-#      far more than the contouring error, so the check reports a
-#      systematic offset that is not there — measured on the 2026-11-04
-#      18Z analysis, a p95 of 1.35 hPa against the 1° field where the
-#      0.25° field gives 0.03 hPa.
+#      GFS_PRODUCTS). SINCE 2026-11-29 THE BUILD RECORDS WHICH ONE WON
+#      (`weather_isobars_build.product`, served by /weather/isobars/meta)
+#      and the check fetches exactly that — see fetch_raw_isobar(). The
+#      ordered pair below is the FALLBACK for a row that predates the
+#      column, not the primary answer. Either way the field has to be
+#      the one the lines were cut from: fetching the other product is
+#      not a rounding difference, the two fields differ by far more than
+#      the contouring error, so the check reports a systematic offset
+#      that is not there — measured on the 2026-11-04 18Z analysis, a
+#      p95 of 1.35 hPa against the 1° field where the 0.25° field gives
+#      0.03 hPa.
 #
 # ECMWF: the IFS 0.1° message, fetched by worker/ecmwf.py.
 #
@@ -209,16 +213,40 @@ ISOBAR_GRID_SUFFIXES = {
 }
 
 
-def fetch_raw_isobar(date_str: str, cycle: str, source: str = "gfs") -> RawField:
+def fetch_raw_isobar(date_str: str, cycle: str, source: str = "gfs",
+                     product: str | None = None) -> RawField:
     """The MSLP field the isobars of `source` were cut from.
 
     For GFS this is the worker's own fetch — the same products, in the
     same order — so the check compares a contour with the very field it
     is a contour of. For ECMWF it is the IFS 0.1° message.
+
+    `product` is the suffix RECORDED at build time
+    (`weather_isobars_build.product`, served by /weather/isobars/meta).
+    When it is known, that exact product is fetched and NOTHING else is
+    tried: the ordered pair below is a good guess, but a guess is not
+    evidence. Measured the failure this closes (Q-N11): a set built
+    from `1p00` during the 2026-11-29 fallback, audited an hour later
+    when `0p25` was serving again, was compared against the 0.25° field
+    — two fields that differ by far more than the contouring error, so
+    the gate reported a systematic 1.35 hPa offset on lines that were
+    accurate to 0.03 hPa against their OWN field.
+
+    A NULL product (a build row older than the migration, or a test
+    database) keeps the old behaviour: ask in the same order the worker
+    asks in and take whichever answers. That is still the best available
+    answer when nothing was recorded — it is just not a known one.
     """
     if source == "ecmwf":
         return fetch_raw_ecmwf(date_str, cycle)
-    suffixes = ISOBAR_GRID_SUFFIXES.get(source, ISOBAR_GRID_SUFFIXES["gfs"])
+    known = ISOBAR_GRID_SUFFIXES.get(source, ISOBAR_GRID_SUFFIXES["gfs"])
+    if product and product in known:
+        # The recorded product IS one of this source's products: fetch
+        # exactly it. A suffix outside `known` is not trusted — an
+        # unexpected value must not narrow the fetch to nothing.
+        suffixes: tuple[str, ...] = (product,)
+    else:
+        suffixes = known
     return fetch_raw(date_str, cycle, "PRMSL", "mean_sea_level", "prmsl",
                      suffixes=suffixes)
 
@@ -432,6 +460,77 @@ def smooth_like_isobars(field: np.ndarray, spacing_deg: float = 1.0) -> np.ndarr
     from .isobars import smooth_field
 
     return smooth_field(np.asarray(field, dtype=np.float64), spacing_deg)
+
+
+def mirrored_wind_control(wind_u, wind_v, mslp_pa, lats, lons) -> dict:
+    """The control: a broken north-south wind must NOT line up.
+
+    A check that cannot fail is worse than no check, so the audit
+    injects faults on purpose and the cross-check has to notice them.
+
+    TWO FAULTS, EACH A BUG THAT HAS ACTUALLY SHIPPED SOMEWHERE:
+
+      * rows reversed - the grid stored upside down (a jScansPositively
+        misread), so both components come out with their latitude axis
+        flipped;
+      * u and v swapped - the two components transposed, which the
+        module docstring already names as a failure mode ("a mirrored,
+        swapped or from the wrong level").
+
+    WHY THE ORIGINAL CONTROL, FLIPPING u ALONE, WAS PULLED. Zonal wind
+    is nearly SYMMETRIC about the equator: the easterly trades sit in
+    both hemispheres and the westerlies in both mid-latitudes.
+    Reversing the u rows therefore leaves a field that still lines up
+    with the pressure. Measured on the real 2026-11-29 18Z GFS field,
+    median angle off geostrophic:
+
+        original field          22.4 deg
+        flip u alone (old)      41.7 deg   <- under the 45 deg gate
+        flip both rows          73.1 deg
+        swap u and v            93.6 deg
+
+    so the old control reported detected=False and the audit exited 1
+    on every run, with v - which carries the cross-isobar friction
+    signal - left untouched. A true geographic mirror (flip rows AND
+    negate v) also works on real data (69.1 deg) but is a no-op on a
+    perfectly equatorially-symmetric field (even u and odd v mirror
+    back onto themselves), so it cannot be pinned by a unit test and
+    is not relied on here.
+
+    The unit test that guarded the old control passed anyway, because
+    its synthetic u is the geostrophic wind and so carries a 1/f
+    factor - ODD about the equator, where the real field is EVEN. A
+    gate that passes on a fixture the real data does not resemble is
+    not a gate.
+
+    Returns the median angle (the WEAKER of the two faults, so a
+    reader sees the number closest to slipping through) and detected.
+    """
+    def _med(uu, vv):
+        res = geostrophic_check(uu, vv, mslp_pa, lats, lons)
+        med = float(res.get("median_angle_from_geostrophic_deg", 0.0))
+        # The same two teeth the real gate has: the angle, and the sign
+        # of the cross-isobar component.
+        bad = ((not res.get("ok")) or med > 45
+               or res.get("fraction_flowing_towards_low_pressure", 1.0) < 0.6)
+        return med, bad
+
+    u = np.asarray(wind_u, dtype=np.float64)
+    v = np.asarray(wind_v, dtype=np.float64)
+
+    # Fault 1: both latitude axes reversed (the grid upside down).
+    med_rows, bad_rows = _med(u[::-1, :].copy(), v[::-1, :].copy())
+    # Fault 2: the two components transposed.
+    med_swap, bad_swap = _med(v.copy(), u.copy())
+
+    return {
+        # The WEAKER of the two, so a future reader sees the number
+        # closest to slipping through.
+        "median_angle_from_geostrophic_deg": min(med_rows, med_swap),
+        "rows_reversed_median_deg": med_rows,
+        "swapped_uv_median_deg": med_swap,
+        "detected": bool(bad_rows or bad_swap),
+    }
 
 
 def geostrophic_check(wind_u, wind_v, mslp_pa, lats, lons) -> dict:
@@ -1084,7 +1183,10 @@ def main() -> int:
                         # contoured from the 0.25° product, so the
                         # 1° one would be a different field and the
                         # comparison would be meaningless.
-                        raw_p_iso = fetch_raw_isobar(p_date, p_cycle, src_name)
+                        raw_p_iso = fetch_raw_isobar(
+                            p_date, p_cycle, src_name,
+                            product=src_info.get("product"),
+                        )
                         iso = isobar_check(raw_p_iso, source=src_name)
                         iso["run_time"] = src_info.get("run_time")
                     except RuntimeError as exc:
@@ -1161,24 +1263,13 @@ def main() -> int:
                     f"not agree"
                 )
 
-            # The mirrored-field control: flip the wind north-south and
-            # the cross-check must FAIL. If it still passes, the check
-            # has no teeth.
-            #
-            # The mirror is done on the grid's OWN rows, whatever its
-            # resolution: the published wind was 1° (181 rows) and is
-            # 0.25° (721 rows) since 2026-11-04, and a control that
-            # hardcoded 90 rows broke on the new grid. A full reverse
-            # flips the rows about the equator — with an ODD row count
-            # the middle row IS the equator, which stays put.
-            flipped = u[::-1, :].copy()
-            geo_bad = geostrophic_check(flipped, v, mslp, lats, lons)
-            report["checks"]["control_mirrored_wind"] = {
-                "median_angle_from_geostrophic_deg":
-                    geo_bad.get("median_angle_from_geostrophic_deg"),
-                "detected": (not geo_bad.get("ok")) or
-                            geo_bad.get("median_angle_from_geostrophic_deg", 0) > 45,
-            }
+            # The mirrored-field control. It used to flip u ALONE, which
+            # on real data is close to a no-op (zonal wind is symmetric
+            # about the equator) — see mirrored_wind_control() for the
+            # measurement and why the old unit test could not catch it.
+            report["checks"]["control_mirrored_wind"] = mirrored_wind_control(
+                u, v, mslp, lats, lons
+            )
             if not report["checks"]["control_mirrored_wind"]["detected"]:
                 problems.append(
                     "the geostrophic cross-check does NOT notice a mirrored "
