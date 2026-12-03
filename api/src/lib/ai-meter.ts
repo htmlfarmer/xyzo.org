@@ -14,13 +14,9 @@
 // One row per call would grow without bound for a counter nobody reads.
 
 import { getDb } from "../db.js";
+import { resolveBudget, DEFAULT_BUDGET, type BudgetSource } from "./hivv-usage.js";
 
-const DEFAULT_BUDGET = 129_239;
-
-function budgetDaily(): number {
-  const raw = Number(process.env.AI_TOKEN_BUDGET ?? "");
-  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_BUDGET;
-}
+export { DEFAULT_BUDGET };
 
 export interface MeterRow {
   day: string;
@@ -75,10 +71,17 @@ export async function usageToday(): Promise<{
   grounded_calls: number;
   degraded_calls: number;
   budget: number;
+  // WHERE the ceiling came from. A number with no provenance is exactly
+  // the thing this file exists to avoid: "129 239" and "224 985" mean
+  // different things and an operator staring at pct_used needs to know
+  // which rule produced it.
+  budget_source: BudgetSource;
   pct_used: number;
   over_budget: boolean;
 }> {
-  const budget = budgetDaily();
+  // Resolved BEFORE the try: resolveBudget never throws, and computing it
+  // inside would mean a meter read failure silently reported a stale ceiling.
+  const { budget, source } = await resolveBudget();
   const day = today();
   const empty = {
     day,
@@ -117,12 +120,13 @@ export async function usageToday(): Promise<{
     return {
       ...row,
       budget,
+      budget_source: source,
       pct_used: Math.round(pct * 100) / 100,
       over_budget: row.input_tokens >= budget,
     };
   } catch (err) {
     console.warn("[ai-meter] read failed:", (err as Error)?.message ?? err);
-    return { ...empty, budget, pct_used: 0, over_budget: false };
+    return { ...empty, budget, budget_source: source, pct_used: 0, over_budget: false };
   }
 }
 
