@@ -296,6 +296,186 @@ NON_PLACE_WORDS: frozenset[str] = frozenset({
 })
 
 
+# A label that is a PUBLICATION, a FEED or a STREET ADDRESS is not a
+# place, however confidently a gazetteer answers it. Measured on the
+# corpus these labels carried 50k+ articles between them, and because
+# find_location_by_coords() resolves by coordinates, ONE junk row at a
+# city's centre hijacks every article placed there: "Silicon Republic,
+# IE" sits on Dublin and holds 17,586 articles, "WXYZ Detroit (Channel
+# 7), US" sits on Washington DC and holds 17,460, "36Kr Global, CN" sits
+# on Chongqing and holds 26,922.
+#
+# The words are outlet/format words. They are checked as the last word of
+# the label's base (before the country suffix) so a real city that merely
+# contains one still passes -- "Newport News" ends in a city-shaped word
+# and is not an outlet.
+_PUBLICATION_WORDS = frozenset({
+    "news", "times", "republic", "global", "channel", "report", "reports",
+    "magazine", "journal", "post", "herald", "tribune", "daily", "weekly",
+    "radio", "homepage", "bulletin", "gazette", "chronicle", "express",
+    "review", "observer", "standard", "telegraph", "courier", "dispatch",
+    "press", "media", "tv", "world", "intelligencer", "ledger",
+    "guardian", "independent", "feed",
+})
+
+# Words no real city name ends with, so they are safe to reject on the
+# last word alone. "news", "times" and "post" are deliberately NOT here
+# -- "Newport News" and similar real places end in them.
+_FORMAT_WORDS = frozenset({
+    "republic", "global", "channel", "report", "reports", "magazine",
+    "journal", "herald", "tribune", "weekly", "radio", "homepage",
+    "bulletin", "gazette", "chronicle", "express", "review", "observer",
+    "telegraph", "courier", "dispatch", "press", "media", "world",
+    "intelligencer", "feed",
+})
+
+# Feed-shaped labels: "Google News - Busan Korea", "NYT HomePage".
+_FEED_PREFIXES = (
+    "google news", "google news -", "nyt ", "bbc ", "reuters ",
+    "afp ", "ap news", "rss", "feed", "homepage", "home page",
+)
+
+# Measured on news_locations: only 18 rows carry a 4+ digit number and# EVERY one of them is junk -- full postal addresses, Wikidata ids
+# ("Q4171396, TJ") or an event name ("IFA 2026"). No real city label# carries a postcode, so this is a far stronger signal than a street
+# word alone -- "Plaza Huincul" and "Lane Cove North" are real places
+# that a street-word rule would have killed.
+_POSTCODE_RE = re.compile(r"(?<![.\d])\d{4,}(?![.\d])")
+# A coordinate is handled by geocode_one() and must not read as a
+# postcode; the lookarounds above already keep decimal numbers out.
+_COORDS_RE = re.compile(r"^-?\d{1,3}\.\d+\s*,\s*-?\d{1,3}\.\d+$")
+# A Wikidata id standing in for a place name.
+_WIKIDATA_RE = re.compile(r"^q\d{3,}", re.I)
+
+
+def _is_not_a_place(location_text: str) -> bool:
+    """True when the label names an outlet, a feed or a street address.
+
+    Runs BEFORE the Nominatim call so junk costs no network and cannot
+    come back with a confident-looking wrong answer -- the same reasoning
+    as _names_nothing(), which this complements: _names_nothing catches
+    bare grammar and acronyms, this catches qualified-looking strings
+    (they carry a comma, so that guard lets them straight through) that
+    are still not places.
+    """
+    if not location_text:
+        return False
+    raw = location_text.strip()
+    if _COORDS_RE.match(raw):
+        return False          # a coordinate is a place, by definition
+    if _WIKIDATA_RE.match(raw):
+        return True
+    if _POSTCODE_RE.search(raw):
+        return True           # a postcode means address, not city
+    low = raw.lower()
+    if any(low.startswith(p) for p in _FEED_PREFIXES):
+        return True
+
+    # Base = the label without its country suffix or parenthetical.
+    base = low.split(",")[0].strip()
+    base = re.sub(r"\s*\([^)]*\)", "", base).strip()
+    words = base.split()
+    if not words:
+        return False
+
+    # COUNTRY NAMES COME FIRST. Several real countries contain an
+    # outlet word -- Central African Republic, Dominican Republic,
+    # Czech Republic, Syrian Arab Republic, Democratic Republic of
+    # the Congo -- 135+ articles today and every future article that
+    # names one. Rejecting those would be a far bigger error than the
+    # junk this gate exists to stop, so a label that IS a country is
+    # a place however it is phrased.
+    if _is_country_name(base):
+        return False
+
+    # An outlet word in a NON-final position marks an outlet: the real
+    # city that contains one ("Newport News") puts it last, while
+    # "silicon republic" and "arab times kuwait" carry it inside the name.
+    if any(w in _PUBLICATION_WORDS for w in words[:-1]):
+        return True
+    if words[-1] in _FORMAT_WORDS:
+        return True
+    if " - " in raw and words[-1] in _PUBLICATION_WORDS:
+        return True
+    # "wxyz detroit (channel 7)": the outlet word sat in the
+    # parenthetical we already stripped out of `base`, so scan the RAW
+    # label for it -- punctuation split off, so "(channel" counts as
+    # "channel".
+    if "(" in raw:
+        raw_words = re.sub(r"[^a-z ]", " ", low).split()
+        if any(w in _PUBLICATION_WORDS for w in raw_words):
+            return True
+    return False
+
+
+# Long-form country names the ISO table does not carry as keys.
+# Checked against the real labels in news_locations: 21 articles name
+# Syria this way and 14 name the DRC without the article.
+_COUNTRY_ALIASES = {
+    "syrian arab republic": "SY",
+    "democratic republic of congo": "CD",
+    "united republic of tanzania": "TZ",
+    "lao people's democratic republic": "LA",
+    "republic of congo": "CG",
+}
+
+_COUNTRY_INDEX = None  # lowercase name -> ISO code, built once
+
+
+def _country_index() -> dict:
+    # Built lazily and cached: 919 entries, and the geocode path asks
+    # this once per label.
+    global _COUNTRY_INDEX
+    if _COUNTRY_INDEX is not None:
+        return _COUNTRY_INDEX
+    try:
+        from .country_normalizer import COUNTRY_NAME_TO_CODE
+    except Exception:
+        COUNTRY_NAME_TO_CODE = {}
+    # WW is a worldwide catch-all, not a country: the table maps both
+    # Global and World to it, which would make any label ending in
+    # those words look like a country name.
+    idx = {k.lower(): v for k, v in COUNTRY_NAME_TO_CODE.items()
+           if v != "WW"}
+    idx.update(_COUNTRY_ALIASES)
+    _COUNTRY_INDEX = idx
+    return idx
+
+
+def _is_country_name(base: str) -> bool:
+    """True when the label base is, or contains, a real country name.
+
+    Several countries CONTAIN an outlet word -- Central African Republic,
+    Dominican Republic, Czech Republic, Syrian Arab Republic, Democratic
+    Republic of the Congo -- 135+ articles today plus every future
+    article that names one, so rejecting them would be a far bigger
+    error than the junk this gate exists to stop.
+    """
+    idx = _country_index()
+    if not idx:
+        return False
+    low = (base or "").strip().lower()
+    if not low:
+        return False
+    if low in idx:
+        return True
+    # Comma split: "Ituri, Democratic Republic of the Congo".
+    parts = [q.strip() for q in low.split(",") if q.strip()]
+    for part in parts:
+        if part in idx:
+            return True
+        # "eastern Democratic Republic of Congo" -- qualifier in front.
+        for name in idx:
+            if len(name) <= 4 or not part.endswith(" " + name):
+                continue
+            # The country must be MOST of the label. Without this,
+            # Arab Times Kuwait matches on Kuwait and World Vision
+            # Sri Lanka matches on Sri Lanka -- an outlet or an NGO
+            # wearing a country at the end of its name.
+            if len(name.split()) * 2 >= len(part.split()):
+                return True
+    return False
+
+
 def _names_nothing(location_text: str) -> bool:
     """True when the query is grammar or acronyms rather than a place.
 
@@ -322,6 +502,9 @@ def geocode_one(client: httpx.Client, location_text: str,
 
     Caller handles rate limiting (1 req/sec for public Nominatim).
     """
+    if _is_not_a_place(location_text):
+        return None
+
     norm = _normalize_place(location_text)
     if norm in CITY_ALIASES:
         location_text = CITY_ALIASES[norm]
@@ -405,16 +588,94 @@ def geocode_one(client: httpx.Client, location_text: str,
 
 
 def find_location_by_coords(lat: float, lng: float) -> int | None:
-    """Find a news_locations id by exact lat/lng match. Returns None if not found."""
+    """Find a news_locations id for an exact lat/lng match, or None.
+
+    WHY IT DOES NOT JUST TAKE THE FIRST ROW
+    ---------------------------------------
+    One city centre can hold SEVERAL rows: Dublin, IE and the junk
+    label Silicon Republic, IE both sit on (53.33306, -6.24889), and
+    Washington DC carries 40+ rows at its centre. The old query was
+    LIMIT 1 with no ORDER BY, so the LOWEST id won -- every article
+    placed on Dublin was bound to the junk row, which then appeared in
+    news_source_geography as that source's top city, which sent the
+    source's whole fallback stream to it. Measured: 17,586 articles on
+    Silicon Republic, IE and 17,460 on WXYZ Detroit (Channel 7), US,
+    both labels naming an outlet while the coordinates were right.
+
+    So: prefer a row whose label names a real place, and among those the
+    one the most articles already use (the canonical row). A junk row is
+    only chosen when it is the ONLY row there -- better a bad binding
+    than no binding at all.
+    """
     if lat is None or lng is None or lat == 0 or lng == 0:
         return None
+
+    def junk(r) -> bool:
+        try:
+            return _is_not_a_place(r["place_name"] or "")
+        except Exception:
+            return False
+
     with connect() as conn, conn.cursor() as cur:
         cur.execute(
-            "SELECT id FROM news_locations WHERE lat = %s AND lng = %s LIMIT 1",
+            "SELECT id, place_name FROM news_locations "
+            "WHERE lat = %s AND lng = %s",
             (lat, lng),
         )
-        row = cur.fetchone()
-        return row["id"] if row else None
+        rows = cur.fetchall()
+        good = [r for r in rows if not junk(r)]
+        if good:
+            pool = good
+        elif rows:
+            # EVERY row at this exact point carries an outlet/address
+            # label, and world_cities can hand back the very same
+            # coordinates the junk row was built on: world_cities
+            # Washington IS (38.89511, -77.03637), which is exactly
+            # where the WXYZ Detroit (Channel 7) row sits -- so an exact
+            # match alone would still bind DC stories to a Detroit TV
+            # station. Widen to half a kilometre and prefer a real name.
+            cur.execute(
+                "SELECT id, place_name FROM news_locations "
+                "WHERE ST_DWithin(geom::geography, "
+                "  ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography, 500) "
+                "LIMIT 200",
+                (lng, lat),
+            )
+            near = cur.fetchall()
+            good = [r for r in near if not junk(r)]
+            pool = good or rows
+        else:
+            # NO row at these exact coordinates at all. Exact-only lookup
+            # is why most callers got None: world_cities' Washington is
+            # (38.89511, -77.03637) while the row named "Washington, US"
+            # sits 20 m away at (38.8950982, -77.0363849), so an exact
+            # match never found it and the article was left unbound.
+            # Widening half a kilometre binds it to the real row instead.
+            cur.execute(
+                "SELECT id, place_name FROM news_locations "
+                "WHERE ST_DWithin(geom::geography, "
+                "  ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography, 500) "
+                "LIMIT 200",
+                (lng, lat))
+            near = cur.fetchall()
+            good = [r for r in near if not junk(r)]
+            if not good:
+                return None
+            pool = good
+    if len(pool) == 1:
+        return pool[0]["id"]
+
+    # Most-used row wins; ties break on the lowest id for determinism.
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT location_id, count(*) AS n FROM news_articles "
+            "WHERE location_id = ANY(%s) GROUP BY location_id",
+            ([r["id"] for r in pool],),
+        )
+        counts = {r["location_id"]: r["n"] for r in cur.fetchall()}
+    pool.sort(key=lambda r: (-counts.get(r["id"], 0), r["id"]))
+    return pool[0]["id"]
+
 
 
 def upsert_location(loc: dict) -> int:

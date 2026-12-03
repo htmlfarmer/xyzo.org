@@ -394,8 +394,9 @@ def run(dry_run: bool = False, force_run: str | None = None) -> int:
     if run_ref is None:
         log.error("no GFS run found on NOMADS")
         return 1
-    date_str, cycle = run_ref
-    log.info("using GFS run %s %sZ", date_str, cycle)
+    date_str, cycle, available_product = run_ref
+    log.info("using GFS run %s %sZ (finest product on offer: %s)",
+             date_str, cycle, available_product or "unknown")
 
     if not dry_run and force_run is None:
         pre_stamp = expected_stamp(date_str, cycle)

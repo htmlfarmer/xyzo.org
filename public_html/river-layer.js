@@ -69,6 +69,23 @@
   // names on every visit.
   const STORE_LABELS = "xyzo.rivers.labels";
 
+  // LINE THICKNESS — the control the hydrological basins have (owner,
+  // 2026-11-28: "its only about 1 pixel it might be nice to have the
+  // ability to control thickness"), applied to the rivers.
+  //
+  // A MULTIPLIER, NOT A PIXEL COUNT. This layer's whole point is the
+  // rank hierarchy — the Amazon at 3.2 px, a creek at 0.5 px — and
+  // absolute chips would flatten it: a creek as fat as the Amazon is a
+  // wrong map. Scaling keeps every river the same size RELATIVE to the
+  // others, which is exactly what the hierarchy means. (The basins can
+  // take pixel chips because every basin outline is one line.)
+  //
+  // A VIEW setting, not a URL segment — the same rule the basin weight
+  // started with: localStorage only.
+  const WEIGHT_STORE_KEY = "xyzo.rivers.weight";
+  const WEIGHT_CHOICES = [1, 2, 3, 5];
+  const DEFAULT_WEIGHT = 1;
+
   const state = {
     map: null,
     layer: null,          // L.geoJSON FeatureGroup
@@ -78,6 +95,8 @@
     features: null,       // raw FeatureCollection
     labelsLayer: null,    // L.layerGroup of tooltips
     labelsOn: false,      // the names are OFF until the reader asks
+    // Stroke MULTIPLIER from WEIGHT_CHOICES; 1 is the published width.
+    weight: DEFAULT_WEIGHT,
     legendMounted: false,
     loadPromise: null,
     lastZoom: null,
@@ -155,7 +174,10 @@
     const visible = zoom >= (s.minZoom || 0);
     return {
       color: s.color,
-      weight: Math.max(0.4, (s.width || 1) * (zoom >= 8 ? 1.15 : 1)),
+      // The thickness MULTIPLIER lands here, so the rank hierarchy and
+      // the zoom bump survive it untouched: every line grows by the
+      // same factor, and the 0.4 px floor still guards the thin end.
+      weight: Math.max(0.4, (s.width || 1) * (zoom >= 8 ? 1.15 : 1) * state.weight),
       opacity: visible ? 0.9 * state.opacity : 0,
       interactive: false,
     };
@@ -400,6 +422,43 @@
     return want;
   }
 
+  // A thickness is only honest if every choice is a number the renderer
+  // can actually draw, so an unknown value (a hand-edited localStorage,
+  // a future caller) falls back to the default rather than painting a
+  // 0 px or NaN line that vanishes silently — the basin layer's rule.
+  //
+  // `persist: false` applies the choice WITHOUT rewriting the reader's
+  // own stored one: a link is a view, not a settings change.
+  function setWeight(v, opts) {
+    const persist = !(opts && opts.persist === false);
+    const n = Number(v);
+    const w = WEIGHT_CHOICES.indexOf(n) >= 0 ? n : DEFAULT_WEIGHT;
+    state.weight = w;
+    if (persist) storageSet(WEIGHT_STORE_KEY, w);
+    // The lines are re-styled in place — no refetch, no new URL. The
+    // zoom has to come from the map: restyle() with an undefined zoom
+    // would compare it against every rank's minZoom, lose, and set the
+    // opacity of the whole layer to 0.
+    if (state.layer && state.map) restyle(state.map.getZoom());
+    refreshWeightButtons();
+    return w;
+  }
+  function getWeight() { return state.weight; }
+
+  // Mark the chip that is in effect — the same contract as the names
+  // switch: the row always shows exactly one pressed button, so a
+  // reader can tell what the map is drawing.
+  function refreshWeightButtons() {
+    if (typeof document === "undefined") return;
+    const host = document.getElementById("rivers-legend");
+    if (!host) return;
+    host.querySelectorAll(".river-weight-btn").forEach((btn) => {
+      const on = Number(btn.getAttribute("data-weight")) === state.weight;
+      btn.classList.toggle("is-active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+
   function getLabelsOn() { return state.labelsOn; }
 
   // The legend: a "River names" switch, mounted into the layers
@@ -413,6 +472,7 @@
     if (typeof document === "undefined") return;
     const box = document.getElementById("ctrl-rivers-labels");
     if (box) box.checked = !!state.labelsOn;
+    refreshWeightButtons();
   }
 
   function mountLegendIntoLayersControl() {
@@ -423,11 +483,23 @@
     const old = document.getElementById("rivers-legend");
     if (old) old.remove();
 
+    // THICKNESS chips: the pressed chip IS the multiplier the map is
+    // drawing, so the row reads as a statement about the picture and
+    // not as a menu of possibilities.
+    const weightBtns = WEIGHT_CHOICES.map((w) =>
+      '<button type="button" class="soil-prop-btn river-weight-btn' +
+      (w === state.weight ? " is-active" : "") + '" data-weight="' + w +
+      '" aria-pressed="' + (w === state.weight) + '" title="Rivers ' +
+      w + '\u00d7 as thick">' + w + "\u00d7</button>").join("");
+
     const host = document.createElement("div");
     host.id = "rivers-legend";
     host.className = "temp-legend leaflet-control-layers-temp";
     host.innerHTML =
       '<div class="temp-legend-title"><span>💧 Rivers</span></div>' +
+      '<div class="mag-switch-label">Thickness</div>' +
+      '<div class="river-weight-row" role="group" aria-label="River line thickness">' +
+      weightBtns + '</div>' +
       '<label class="mag-wash-row"><input type="checkbox" id="ctrl-rivers-labels"> River names</label>' +
       '<div class="temp-legend-detail">The names are Natural Earth\'s own, and they are off until you ask for them.</div>';
     section.appendChild(host);
@@ -437,6 +509,13 @@
     if (box) {
       box.addEventListener("change", () => setLabelsOn(box.checked));
     }
+    host.querySelectorAll(".river-weight-btn").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setWeight(btn.getAttribute("data-weight"));
+      });
+    });
     refreshLegend();
     return true;
   }
@@ -463,6 +542,11 @@
     ensurePane(map);
     // The reader's own choice about the names (OFF until they ask).
     state.labelsOn = storageGet(STORE_LABELS, "0") !== "0";
+    // The stored thickness, through the same validation setWeight()
+    // uses — so a stale or hand-edited value cannot put a 0 px line on
+    // the map and leave the reader wondering where the rivers went.
+    const storedWeight = Number(storageGet(WEIGHT_STORE_KEY, DEFAULT_WEIGHT));
+    state.weight = WEIGHT_CHOICES.indexOf(storedWeight) >= 0 ? storedWeight : DEFAULT_WEIGHT;
     waitForLayersControl();
 
     map.on("overlayadd", (e) => {
@@ -565,7 +649,13 @@
       attribution: "Natural Earth — 10m Rivers + Lake Centerlines",
       licence: "Public domain",
       source: "https://www.naturalearthdata.com/downloads/10m-physical-vectors/",
-      style: { stroke: "#38bdf8", width: 1, opacity: 0.9 },
+      // A FUNCTION, because the reader's thickness has to reach the
+      // export too: a PNG that draws 1 px rivers while the map shows
+      // 5× is a picture of a map nobody built (the same reason the
+      // exporter orders its layers by pane). At the default (1×) this
+      // returns exactly what the old literal did.
+      style: () => ({ stroke: "#38bdf8", width: 1 * state.weight,
+                      opacity: 0.9 }),
       isActive: () => !!state.features,
       async features() {
         const fc = state.features;
@@ -585,6 +675,12 @@
     getOpacity: getOpacity,
     setLabelsOn: setLabelsOn,
     getLabelsOn: () => state.labelsOn,
+    setWeight: setWeight,
+    getWeight: getWeight,
+    // The chips' own list, exported so app.js can decide whether a
+    // link's thickness is one this layer offers WITHOUT keeping a
+    // second copy of it (a copy is a copy that eventually drifts).
+    WEIGHT_CHOICES: WEIGHT_CHOICES,
     blocksClick: blocksClick,
     sampleAt,
     LAYER_NAME: "💧 Rivers",

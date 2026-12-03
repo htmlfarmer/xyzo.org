@@ -236,8 +236,9 @@ def run(dry_run: bool = False, force_run: str | None = None) -> int:
     if run_ref is None:
         log.error("no GFS run found on NOMADS")
         return 1
-    date_str, cycle = run_ref
-    log.info("using GFS run %s %sZ", date_str, cycle)
+    date_str, cycle, available_product = run_ref
+    log.info("using GFS run %s %sZ (finest product on offer: %s)",
+             date_str, cycle, available_product or "unknown")
 
     # Cheapest possible "nothing changed" path: compare the cycle against
     # what is already published BEFORE downloading the GRIB.

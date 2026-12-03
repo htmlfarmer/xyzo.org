@@ -106,6 +106,29 @@
   const STORE_LABELS = "xyzo.faoRivers.labels";
   const DEFAULT_LEVEL = "medium";
 
+  // LINE THICKNESS — the control the hydrological basins have (owner,
+  // 2026-11-28: "its only about 1 pixel it might be nice to have the
+  // ability to control thickness"), applied to the rivers.
+  //
+  // A MULTIPLIER, NOT A PIXEL COUNT: this layer's lines carry a
+  // hierarchy too (great rivers 1.25 px down to fine detail 0.35 px in
+  // the published SLD), and pixel chips would flatten it.
+  //
+  // **THE LINES ARE DRAWN BY THE SERVER, NOT BY THE BROWSER.** The
+  // tiles are PNGs — our own static pyramid to z4, the publisher's WMS
+  // through our proxy above it — so there is nothing here to re-style.
+  // A thicker picture is a different PICTURE, and a different picture
+  // is a different URL: the weight rides on the tile URL, and the
+  // server thickens the SLD's stroke widths by the same factor (the
+  // static pyramid is rebuilt at each weight — see
+  // scripts/river_tiles_build.py --scale).
+  //
+  // A VIEW setting, not a URL segment — localStorage only, like the
+  // river NAME switch on both river layers.
+  const STORE_WEIGHT = "xyzo.faoRivers.weight";
+  const WEIGHT_CHOICES = [1, 2, 3, 5];
+  const DEFAULT_WEIGHT = 1;
+
   // The attribution is a LICENCE OBLIGATION (CC BY 4.0), not a courtesy.
   // Leaflet prints it in the bottom-right corner. It names BOTH
   // publishers: the FAO layer and the upstream HydroSHEDS/HydroRIVERS
@@ -166,6 +189,8 @@
     labelLayer: null,     // L.layerGroup of tooltips
     level: DEFAULT_LEVEL,
     labelsOn: true,
+    // Stroke MULTIPLIER from WEIGHT_CHOICES; 1 is the published width.
+    weight: DEFAULT_WEIGHT,
     loadPromise: null,
     opacity: 0.9,
   };
@@ -320,8 +345,39 @@
   // asked for again.
   const TILE_BUILD = "20261106b";
 
+  // THE THICKNESS RIDES ON THE TILE URL. It is left OFF at the default
+  // (1×): `?v=` alone is exactly what this URL has always meant, so
+  // every tile already in a browser cache and on the proxy's disk stays
+  // valid, and a reader who never touches the control pays nothing.
+  function weightParam() {
+    return state.weight !== DEFAULT_WEIGHT ? `&w=${state.weight}` : "";
+  }
+  // …and the static pyramid gets a DIRECTORY per weight, because a PNG
+  // at a different thickness is a different file.
+  function weightDir() {
+    return state.weight !== DEFAULT_WEIGHT ? `/w${state.weight}` : "";
+  }
+
   function proxyUrl(levelId, z, y, x) {
-    return `${PROXY_PATH}/${levelId}/${z}/${y}/${x}?v=${TILE_BUILD}`;
+    return `${PROXY_PATH}/${levelId}/${z}/${y}/${x}?v=${TILE_BUILD}${weightParam()}`;
+  }
+
+  // The DEGRADED path asks the publisher directly, so the SLD the
+  // browser sends has to be thickened HERE — the proxy does the same
+  // transform server-side on the normal path
+  // (api/src/routes/faoRiversProxy.ts::scaleSld). Only the two numbers
+  // that describe thickness move; every rule, filter and colour is the
+  // published one, unchanged. The dash array scales too, or an
+  // intermittent reach at 5× would be drawn as 4 px dashes on a 6 px
+  // line — beads, not a dashed river.
+  function scaleSld(body, k) {
+    if (!body || !k || k === 1) return body;
+    const times = (v) => String(Number((Number(v) * k).toFixed(3)));
+    return body
+      .replace(/(<CssParameter name="stroke-width">)([\d.]+)(<\/CssParameter>)/g,
+        (_m, a, v, c) => a + times(v) + c)
+      .replace(/(<CssParameter name="stroke-dasharray">)([\d. ]+)(<\/CssParameter>)/g,
+        (_m, a, v, c) => a + v.trim().split(/\s+/).map(times).join(" ") + c);
   }
 
   // The publisher's own WMS, used ONLY as a fallback if the proxy route
@@ -347,7 +403,7 @@
       BBOX: `${bx},${by},${bx1},${by1}`,
       WIDTH: String(IMAGE_PX), HEIGHT: String(IMAGE_PX),
       SRS: "EPSG:3857", FORMAT: "image/png", TRANSPARENT: "true",
-      sld_body: state.sld || FALLBACK_SLD,
+      sld_body: scaleSld(state.sld || FALLBACK_SLD, state.weight),
     });
     if (lvl && lvl.filter) p.set("CQL_FILTER", lvl.filter);
     return `${WMS_URL}?${p.toString()}`;
@@ -386,7 +442,7 @@
   function tileUrlFor(levelId, z, y, x) {
     if (state.usingFallback) return wmsUrl(levelId, z, y, x);
     if (z <= STATIC_ZOOM_MAX) {
-      return `${STATIC_PATH}/${levelId}/${z}/${x}/${y}.png?v=${TILE_BUILD}`;
+      return `${STATIC_PATH}${weightDir()}/${levelId}/${z}/${x}/${y}.png?v=${TILE_BUILD}`;
     }
     return proxyUrl(levelId, z, y, x);
   }
@@ -588,6 +644,30 @@
     return want;
   }
 
+  // A thickness is only honest if every choice is a number the tiles
+  // were actually rendered at, so an unknown value (a hand-edited
+  // localStorage, a future caller) falls back to the default rather
+  // than asking the server for a weight nobody built — the basin
+  // layer's rule.
+  //
+  // `persist: false` applies the choice WITHOUT rewriting the reader's
+  // own stored one: a link is a view, not a settings change.
+  function setWeight(v, opts) {
+    const persist = !(opts && opts.persist === false);
+    const n = Number(v);
+    const w = WEIGHT_CHOICES.indexOf(n) >= 0 ? n : DEFAULT_WEIGHT;
+    const changed = w !== state.weight;
+    state.weight = w;
+    if (persist) storageSet(STORE_WEIGHT, w);
+    // A new weight is a NEW PICTURE: every tile URL changes, so the
+    // layer redraws and asks for the tiles rendered at this thickness.
+    // Nothing already cached under THIS url is refetched.
+    if (changed && state.layer) state.layer.redraw();
+    refreshLegend();
+    return w;
+  }
+  function getWeight() { return state.weight; }
+
   function getLabelsOn() { return state.labelsOn; }
 
   // ── enable / disable ─────────────────────────────────────────────────
@@ -667,6 +747,14 @@
       '<button type="button" class="soil-prop-btn" data-level="' + l.id +
       '" aria-pressed="false">' + l.label + "</button>").join("");
 
+    // THICKNESS chips: the pressed chip IS the multiplier the tiles were
+    // rendered at, so the row reads as a statement about the picture.
+    const weightChips = WEIGHT_CHOICES.map((w) =>
+      '<button type="button" class="soil-prop-btn fao-river-weight-btn' +
+      (w === state.weight ? " is-active" : "") + '" data-weight="' + w +
+      '" aria-pressed="' + (w === state.weight) + '" title="Rivers ' +
+      w + '\u00d7 as thick">' + w + "\u00d7</button>").join("");
+
     const host = document.createElement("div");
     host.id = "fao-rivers-legend";
     host.className = "temp-legend leaflet-control-layers-temp";
@@ -676,6 +764,9 @@
       '<div class="soil-prop-switch" id="fao-rivers-level-switch" role="group" ' +
       'aria-label="River detail level">' + levelChips + "</div>" +
       '<div class="temp-legend-detail" id="fao-rivers-level-note"></div>' +
+      '<div class="mag-switch-label">Thickness</div>' +
+      '<div class="fao-river-weight-row" role="group" aria-label="River line thickness">' +
+      weightChips + "</div>" +
       '<label class="mag-wash-row"><input type="checkbox" id="ctrl-fao-rivers-labels"> River names</label>' +
       '<div class="fao-river-key" id="fao-rivers-key"></div>' +
       '<div class="temp-legend-foot" id="fao-rivers-foot"></div>';
@@ -686,6 +777,13 @@
       btn.addEventListener("click", (e) => {
         if (e) { e.preventDefault(); e.stopPropagation(); }
         setLevel(btn.getAttribute("data-level"));
+      });
+    });
+
+    host.querySelectorAll(".fao-river-weight-btn").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        if (e) { e.preventDefault(); e.stopPropagation(); }
+        setWeight(btn.getAttribute("data-weight"));
       });
     });
 
@@ -707,6 +805,15 @@
     if (!host) return;
     host.querySelectorAll("#fao-rivers-level-switch .soil-prop-btn").forEach((btn) => {
       const on = btn.getAttribute("data-level") === state.level;
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.classList.toggle("is-active", on);
+    });
+
+    // The thickness row follows the same contract: exactly one chip is
+    // pressed, and it is the one the map is drawing. A legend that
+    // shows no thickness (or two) is a legend that lies.
+    host.querySelectorAll(".fao-river-weight-btn").forEach((btn) => {
+      const on = Number(btn.getAttribute("data-weight")) === state.weight;
       btn.setAttribute("aria-pressed", on ? "true" : "false");
       btn.classList.toggle("is-active", on);
     });
@@ -752,6 +859,11 @@
     // so a reader who chose "Full detail" gets it — and the layer is put
     // on the map if they had it on.
     state.level = levelById(storageGet(STORE_LEVEL, DEFAULT_LEVEL)).id;
+    // The stored thickness, through the same validation setWeight()
+    // uses — so a stale or hand-edited value cannot ask the server for
+    // a weight that was never built (the tile would be a hole).
+    const storedWeight = Number(storageGet(STORE_WEIGHT, DEFAULT_WEIGHT));
+    state.weight = WEIGHT_CHOICES.indexOf(storedWeight) >= 0 ? storedWeight : DEFAULT_WEIGHT;
     // THE NAMES ARE OFF BY DEFAULT (owner ask 2026-11-08: *"not to show
     // any labels if the user doesn't want to see them.. it might already
     // be that way.. so default it without labels"*).
@@ -841,6 +953,12 @@
     getLevel: getLevel,
     setLabelsOn: setLabelsOn,
     getLabelsOn: getLabelsOn,
+    setWeight: setWeight,
+    getWeight: getWeight,
+    // The chips' own list, exported so app.js can decide whether a
+    // link's thickness is one this layer offers WITHOUT keeping a
+    // second copy of it (a copy is a copy that eventually drifts).
+    WEIGHT_CHOICES: WEIGHT_CHOICES,
     mountLegend: mountLegend,
     refreshLegend: refreshLegend,
     LAYER_NAME: "🌊 Rivers (FAO 2026)",
@@ -850,6 +968,9 @@
     _levels: levels,
     _classes: classes,
     _applyLevel: applyLevel,
+    _scaleSld: scaleSld,
+    _weightParam: weightParam,
+    _weightDir: weightDir,
     _proxyUrl: proxyUrl,
     _tileUrlFor: tileUrlFor,
     _TILE_BUILD: TILE_BUILD,

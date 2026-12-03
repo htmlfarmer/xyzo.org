@@ -177,8 +177,35 @@ def main() -> int:
         # ── 4. the river names switch ───────────────────────────────────
         # The labels are tooltips ON THE MAP — they are not inside the
         # legend, so they are counted document-wide.
+        #
+        # THE DEFAULT IS OFF (owner ask, 2026-11-08: *"not to show any
+        # labels if the user doesn't want to see them … default it
+        # without labels"*). This check used to read the count BEFORE
+        # ever touching the switch and demand names — which was true
+        # when the default was ON and has failed ever since. It now
+        # asserts the contract as it stands: a fresh reader sees none,
+        # switching ON places them, switching OFF takes them away.
+        labels_default = page.evaluate(
+            "() => document.querySelectorAll('.river-label').length")
+        stored = page.evaluate(
+            "() => localStorage.getItem('xyzo.faoRivers.labels')")
+        log(f"river labels at the default: {labels_default} "
+            f"(stored flag: {stored})")
+        if labels_default != 0:
+            failures.append(
+                "a fresh reader must see NO river names by default")
+
+        page.evaluate("""() => {
+            const box = document.getElementById('ctrl-fao-rivers-labels');
+            if (box) { box.checked = true; box.dispatchEvent(new Event('change')); }
+        }""")
+        page.wait_for_timeout(3000)
         labels_on = page.evaluate(
             "() => document.querySelectorAll('.river-label').length")
+        log(f"river labels with the switch ON: {labels_on}")
+        if labels_on == 0:
+            failures.append("the names switch ON placed no river name")
+
         page.evaluate("""() => {
             const box = document.getElementById('ctrl-fao-rivers-labels');
             if (box) { box.checked = false; box.dispatchEvent(new Event('change')); }
@@ -186,9 +213,7 @@ def main() -> int:
         page.wait_for_timeout(2500)
         labels_off = page.evaluate(
             "() => document.querySelectorAll('.river-label').length")
-        log(f"river labels: {labels_on} on, {labels_off} off")
-        if labels_on == 0:
-            failures.append("no river name was placed with the names switch on")
+        log(f"river labels back OFF: {labels_off}")
         if labels_off != 0:
             failures.append("the names switch left labels on the map")
 
@@ -202,6 +227,74 @@ def main() -> int:
         log(f"hash: {hash_after}")
         if "rivers=" not in hash_after:
             failures.append(f"the URL does not carry the level: {hash_after}")
+
+        # ── 6. the LINE THICKNESS chips ─────────────────────────────────
+        # Owner (2026-11-30): *"for the hydrological basins we have a
+        # way to select how THICK the lines are … can we also do this
+        # for rivers?"* The chips are only worth having if clicking one
+        # changes WHAT THE SERVER IS ASKED FOR: the lines are drawn into
+        # the PNGs, so a thicker picture has to arrive as a different
+        # URL (tiles/w<N>/ below the cut, &w=N above it).
+        weight_chips = page.evaluate(
+            "() => Array.from(document.querySelectorAll("
+            "'.fao-river-weight-btn')).map(b => b.textContent.trim())"
+        )
+        log(f"thickness chips: {weight_chips}")
+        if len(weight_chips) != 4:
+            failures.append(
+                f"expected four thickness chips, found {len(weight_chips)}")
+
+        before_w = len(wms_requests)
+        page.evaluate("""() => {
+            const btn = document.querySelector(
+                '.fao-river-weight-btn[data-weight="5"]');
+            if (btn) btn.click();
+        }""")
+        page.wait_for_timeout(9000)
+        after_w = wms_requests[before_w:]
+        log(f"after the 5x chip: {len(after_w)} new tile requests")
+        if not after_w:
+            failures.append("picking a thickness fetched nothing")
+        thick = [r for r in after_w
+                 if "/tiles/w5/" in r or "w=5" in r]
+        log(f"  of which at the 5x weight: {len(thick)}")
+        if after_w and not thick:
+            failures.append(
+                "the new tiles are NOT at the requested thickness: "
+                f"{after_w[:2]}")
+
+        state = page.evaluate("""() => {
+            const L = window.FaoRiversLayer;
+            return {
+              weight: L && L.getWeight && L.getWeight(),
+              stored: localStorage.getItem('xyzo.faoRivers.weight'),
+              pressed: Array.from(document.querySelectorAll(
+                '.fao-river-weight-btn')).filter(
+                  b => b.getAttribute('aria-pressed') === 'true'
+                ).map(b => b.textContent.trim()),
+            };
+        }""")
+        log(f"thickness state: {state}")
+        if state.get("weight") != 5:
+            failures.append(f"the layer is not drawing 5x: {state}")
+        if state.get("stored") != "5":
+            failures.append(f"the choice was not remembered: {state}")
+        if state.get("pressed") != ["5×"]:
+            failures.append(
+                f"the chip row must show exactly one pressed chip: {state}")
+
+        # A reader who never touches the control must still get the
+        # default URL — so reset it and confirm the OLD path comes back.
+        page.evaluate("""() => {
+            const btn = document.querySelector(
+                '.fao-river-weight-btn[data-weight="1"]');
+            if (btn) btn.click();
+        }""")
+        page.wait_for_timeout(6000)
+        back = page.evaluate(
+            "() => window.FaoRiversLayer.getWeight()")
+        if back != 1:
+            failures.append(f"1x did not restore the default: {back}")
 
         page.screenshot(path=args.shot)
         log(f"screenshot: {args.shot}")

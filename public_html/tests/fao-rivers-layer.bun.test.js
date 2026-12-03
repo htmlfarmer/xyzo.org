@@ -505,8 +505,26 @@ describe("fao-rivers — the link carries the detail level", () => {
     expect(appJs).toMatch(/rivers=\$\{encodeURIComponent\(lvl\)\}/);
   });
 
-  test("the hash parser reads the level back", () => {
-    expect(appJs).toMatch(/riversMatch\s*=\s*p\.match\(\/\^rivers=\(\[a-z\]\+\)\/\)/);
+  test("the hash parser reads the level back — and the thickness with it", () => {
+    // The pattern GREW rather than being replaced (the basins'
+    // rule): `rivers=full` must keep parsing, while `rivers=full:5`
+    // carries the line thickness. Everything after the level is
+    // optional, so a link written before the thickness existed still
+    // reads its level back.
+    const line = appJs.split("\n").find((l) => l.includes("riversMatch = p.match("));
+    expect(line, "the parser's rivers pattern").toBeTruthy();
+    expect(line).toContain("^rivers=([a-z]+)");
+    // The weight is the WHOLE rest of the field, not a bare run of
+    // digits — so `rivers=medium:2.5` keeps its LEVEL and drops only
+    // the weight, instead of being read as 2 or losing the segment
+    // over a typo in a field that is optional anyway.
+    expect(line).toContain("(?::([^:]+))?");
+    expect(appJs).toContain('/^\\d+$/.test(rawW)');
+    // …and the parsed weight is only carried when the layer offers it.
+    expect(appJs).toMatch(/riverWeightOk\(window\.FaoRiversLayer, rw\)/);
+    // The Natural Earth thickness has its own segment.
+    expect(appJs).toMatch(/riverwidth=/);
+    expect(appJs).toMatch(/riverWeightOk\(window\.RiverLayer, rw\)/);
   });
 
   test("a link's level is a VIEW — it does not overwrite the reader's own", () => {
@@ -519,3 +537,152 @@ describe("fao-rivers — the link carries the detail level", () => {
     expect(presetsJs).toMatch(/riversLevel/);
   });
 });
+
+describe("fao-rivers — LINE THICKNESS (the basins' control, on the rivers)", () => {
+  const stylesCss = readFileSync(join(root, "styles.css"), "utf8");
+
+  test("the default tile URLs are UNCHANGED — a reader who never touches the control pays nothing", () => {
+    // The weight rides on the tile URL, but it is left OFF at 1x:
+    // ?v= alone is exactly what these URLs have always meant, so every
+    // tile already in a browser cache and on the proxy's disk stays
+    // valid. This is the contract the whole feature is built on.
+    const layer = loadLayer();
+    expect(layer.getWeight()).toBe(1);
+    const v = "?v=" + layer._TILE_BUILD;
+    expect(layer._tileUrlFor("medium", 3, 4, 5))
+      .toBe("/data/rivers/fao/tiles/medium/3/5/4.png" + v);
+    expect(layer._tileUrlFor("medium", 9, 4, 5))
+      .toBe("/api/tile/fao-rivers/medium/9/4/5" + v);
+    expect(layer._weightParam()).toBe("");
+    expect(layer._weightDir()).toBe("");
+  });
+
+  test("a thickness changes BOTH halves of the layer: our tiles and the proxy", () => {
+    // The lines are drawn INTO the PNGs — our own static pyramid to z4,
+    // the publisher's WMS through the proxy above it — so there is
+    // nothing in the browser to re-style. A thicker picture is a
+    // different PICTURE, and a different picture is a different URL.
+    const layer = loadLayer();
+    layer._state.weight = 3;
+    const v = "?v=" + layer._TILE_BUILD;
+
+    // Below the cut: our own pyramid, in its per-weight directory.
+    expect(layer._tileUrlFor("medium", 3, 4, 5))
+      .toBe("/data/rivers/fao/tiles/w3/medium/3/5/4.png" + v);
+    expect(layer._tileUrlFor("medium", 4, 7, 8))
+      .toBe("/data/rivers/fao/tiles/w3/medium/4/8/7.png" + v);
+    // Above the cut: the proxy, with the weight as a parameter.
+    expect(layer._tileUrlFor("medium", 9, 4, 5))
+      .toBe("/api/tile/fao-rivers/medium/9/4/5" + v + "&w=3");
+    // The DEGRADED path (the proxy route is not deployed) asks the
+    // publisher directly, so its SLD has to be thickened too — or the
+    // control would silently stop working exactly when the layer falls
+    // back.
+    expect(layer._scaleSld("<CssParameter name=\"stroke-width\">1.25</CssParameter>", 3))
+      .toContain("stroke-width\">3.75<");
+  });
+
+  test("the thickness is a VIEW and an unknown one is refused", () => {
+    // A REAL key-value map, seeded as a property: a fake whose
+    // getItem answers from a closure cannot tell a write from a
+    // non-write, so a "does it persist?" assertion against one passes
+    // either way.
+    const store = {
+      "xyzo.faoRivers.weight": "3",
+      getItem(k) { return k in this ? this[k] : null; },
+      setItem(k, v) { this[k] = String(v); },
+      removeItem(k) { delete this[k]; },
+    };
+    const doc = {
+      querySelector: () => null,
+      getElementById: () => null,
+      createElement: () => ({ className: "", style: {}, setAttribute() {},
+                              appendChild() {}, querySelector: () => null,
+                              querySelectorAll: () => [] }),
+      body: { appendChild() {} },
+      addEventListener() {},
+    };
+    const win = { localStorage: store };
+    new Function("window", "localStorage", "document", layerJs)(win, store, doc);
+    // ensurePane() reads the pane BACK after creating it, so the stub
+    // has to remember it — the same shape the names test uses.
+    const panes = {};
+    win.FaoRiversLayer.init({
+      createPane(name) { panes[name] = { name, style: {} }; return panes[name]; },
+      getPane(name) { return panes[name] || null; },
+      on() {}, getZoom() { return 5; },
+      getContainer: () => ({ appendChild() {} }),
+      hasLayer: () => false, addLayer() {}, removeLayer() {},
+    });
+    const layer = win.FaoRiversLayer;
+
+    expect(layer.getWeight(), "the reader's stored choice is honoured").toBe(3);
+
+    // A VIEW applies without rewriting the reader's preference.
+    layer.setWeight(5, { persist: false });
+    expect(layer.getWeight()).toBe(5);
+    expect(store["xyzo.faoRivers.weight"]).toBe("3");
+    layer.setWeight(2);
+    expect(store["xyzo.faoRivers.weight"]).toBe("2");
+
+    // A weight nobody built would ask the server for a tile that is
+    // not there — a hole in the network — so it falls back.
+    expect(layer.setWeight(999)).toBe(1);
+    expect(layer.getWeight()).toBe(1);
+    expect(store["xyzo.faoRivers.weight"], "and the junk never lands in the store")
+      .toBe("1");
+  });
+
+  test("the SLD transform moves ONLY the thickness", () => {
+    // This is a transform of the PUBLISHED file, not a second
+    // stylesheet: every rule, filter and colour has to come through
+    // untouched, or the map would drift from the cartography the
+    // legend describes.
+    if (!hasMeta) return;                       // no published data here
+    const layer = loadLayer();
+    const body = meta.sld.body;
+    const out = layer._scaleSld(body, 5);
+
+    // Every stroke width is five times thicker…
+    const widths = (s) => (s.match(/stroke-width">([\d.]+)</g) || [])
+      .map((m) => Number(m.match(/([\d.]+)/)[1]));
+    const before = widths(body);
+    expect(before.length).toBeGreaterThan(0);
+    expect(widths(out)).toEqual(before.map((w) => Number((w * 5).toFixed(3))));
+
+    // …the dash grows with it (or a 5x intermittent reach is beads on
+    // a wire)…
+    const dash = (s) => (s.match(/stroke-dasharray">([^<]+)</) || [])[1];
+    if (dash(body)) {
+      expect(dash(out).split(/\s+/).map(Number))
+        .toEqual(dash(body).split(/\s+/).map((n) => Number((Number(n) * 5).toFixed(3))));
+    }
+
+    // …and NOTHING ELSE MOVES: no rule added, no colour touched, no
+    // filter rewritten.
+    expect(out.match(/<Rule>/g)?.length).toBe(body.match(/<Rule>/g)?.length);
+    for (const hex of body.match(/#[0-9a-fA-F]{6}/g) || []) {
+      expect(out).toContain(hex);
+    }
+    expect(out.match(/ogc:Filter/g)?.length)
+      .toBe(body.match(/ogc:Filter/g)?.length);
+
+    // 1x is the identity: the published file, byte for byte.
+    expect(layer._scaleSld(body, 1)).toBe(body);
+    expect(layer._scaleSld("", 5)).toBe("");
+  });
+
+  test("the legend offers the thickness, and the row is styled", () => {
+    expect(layerJs).toMatch(/fao-river-weight-row/);
+    expect(layerJs).toMatch(/fao-river-weight-btn/);
+    expect(layerJs).toMatch(/querySelectorAll\("\.fao-river-weight-btn"\)/);
+    expect(layerJs).toMatch(/setWeight:/);
+    expect(layerJs).toMatch(/getWeight:/);
+    expect(layerJs).toMatch(/class="soil-prop-btn fao-river-weight-btn/);
+    // The chips reuse the house chip class — and that class has to be
+    // styled for them, or they render as bare default buttons.
+    expect(stylesCss).toMatch(/\.fao-river-weight-row[\s,{]/);
+    expect(stylesCss).toMatch(/\.fao-river-weight-row \.soil-prop-btn/);
+  });
+});
+

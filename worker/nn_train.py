@@ -451,11 +451,29 @@ class RankingModel(nn.Module):
 
         if "label" in batch and batch["label"] is not None:
             labels = batch["label"].to(DEVICE)
-            loss = F.binary_cross_entropy(score.squeeze(), labels)
-            preds = (score > 0.5).squeeze().float()
-            acc = (preds == labels).float().mean()
+            # THE LOSS MUST MATCH THE LABEL, AND THIS ONE DID NOT.
+            #
+            # The label is CONTINUOUS (log10(1+emerging_score)/6, mean 0.033,
+            # 50 % of rows exactly 0). The loss was
+            # binary_cross_entropy, which accepts soft targets in [0, 1] and
+            # therefore never raised — but with a target that is zero half the
+            # time, the minimum-BCE prediction is a small constant, so the
+            # loss falls whether or not the model looks at its input. That is
+            # exactly what the permutation control measured: real labels
+            # 0.139712, SHUFFLED labels 0.139628 — identical — because both
+            # were being driven by the target's skew, not by the features.
+            #
+            # MSE is the honest loss for a continuous relevance score, and it
+            # makes the control meaningful: a model that ignores its input
+            # now scores the variance, and only a model that learns beats it.
+            loss = F.mse_loss(score.squeeze(), labels)
+            # Accuracy is meaningless here: predicting 0 for everything is
+            # ~97 % accurate on a label whose mean is 0.033. It is kept as a
+            # number, not as a claim.
+            with torch.no_grad():
+                err = (score.squeeze() - labels).abs()
+                result["mae"] = err.mean().item()
             result["loss"] = loss
-            result["accuracy"] = acc.item()
 
         return result
 
@@ -1077,11 +1095,61 @@ class RankingDataset(Dataset):
                 v = 1.0 if f.get("article_embedding") else 0.0
             feats.append(float(v))
         return {
-            "article_emb": torch.zeros(EMBEDDING_DIM),
+            "article_emb": project_embedding(f.get("article_embedding"), EMBEDDING_DIM),
             "session_emb": torch.zeros(64),
             "scalar_feats": torch.tensor(feats, dtype=torch.float32),
             "label": torch.tensor(r.get("label", 0.5), dtype=torch.float32),
         }
+
+
+def project_embedding(raw, dim: int) -> torch.Tensor:
+    """The real sentence vector, reduced to the model's input width.
+
+    THIS USED TO BE torch.zeros(EMBEDDING_DIM) — unconditionally, for every
+    row. The ranking model was therefore trained on 20 scalars of which
+    almost every one was 0 (the session, zoom and velocity tables are empty),
+    and a control run proved it learned NOTHING: training on the real labels
+    scored 0.14617 and training on SHUFFLED labels scored 0.146069 —
+    identical — while predicting the mean would have scored 0.0046. The model
+    was not under-trained, it was fed no signal.
+
+    snapshot_ranking joins nn_article_sentence_embeddings (2.8 M rows,
+    99 962 of the snapshot's 100 000 rows covered), but the vector is stored
+    as a text array and was discarded here.
+
+    The reduction is BUCKET-AVERAGING, not truncation: the first 16 dims of a
+    384-dim MiniLM vector are an arbitrary slice, whereas averaging 24
+    dimensions into each of 16 buckets keeps a stable, text-dependent value in
+    every input. It is still lossy, which is why T3.4 in
+    docs/XYZO_PLAN_2026-12-02.md measures 16 vs 64 vs 384 before this is
+    treated as good enough.
+    """
+    if raw is None:
+        return torch.zeros(dim)
+    if isinstance(raw, str):
+        try:
+            import json as _json
+
+            raw = _json.loads(raw)
+        except Exception:
+            return torch.zeros(dim)
+    if not isinstance(raw, (list, tuple)) or not raw:
+        return torch.zeros(dim)
+    try:
+        vec = [float(x) for x in raw]
+    except (TypeError, ValueError):
+        return torch.zeros(dim)
+    if len(vec) < dim:
+        out = torch.zeros(dim)
+        out[: len(vec)] = torch.tensor(vec, dtype=torch.float32)
+        return out
+    step = len(vec) / dim
+    out = torch.empty(dim, dtype=torch.float32)
+    for i in range(dim):
+        lo = int(i * step)
+        hi = max(lo + 1, int((i + 1) * step))
+        out[i] = sum(vec[lo:hi]) / (hi - lo)
+    return out
 
 
 def train_coverage(cycle_id: str, dataset_hash: str | None, epochs: int) -> dict:
@@ -1199,6 +1267,22 @@ def _finish_training_run(run_id: int, metrics: dict) -> None:
                       WHERE model_name = %s ORDER BY trained_at DESC LIMIT 1
                   )
             """, (model_name, model_name))
+            # NEVER ACTIVATE A MODEL WITH EMPTY METRICS.
+            # _save_model writes metrics = {} and the row was activated anyway,
+            # so article_understanding shipped with an empty object for ten
+            # weeks: a model with no measured number cannot be trusted, and the
+            # registry is where a reader would look. The loss is not a quality
+            # metric - NDCG@10 against the frozen eval set is - but an honest
+            # loss is strictly better than an empty object, and it is what every
+            # trainer already computes. The eval-set numbers arrive with the
+            # frozen baseline (docs/XYZO_PLAN_2026-12-02.md Phase 1 T1.3).
+            cur.execute(
+                "UPDATE nn_model_registry SET metrics = %s "
+                "WHERE model_name = %s AND version = ("
+                "SELECT version FROM nn_model_registry "
+                "WHERE model_name = %s ORDER BY trained_at DESC LIMIT 1)",
+                (json.dumps(metrics), model_name, model_name),
+            )
         cur.execute("""
             UPDATE nn_training_runs
             SET status = 'completed', finished_at = now(),
@@ -1306,12 +1390,52 @@ if __name__ == "__main__":
     p.add_argument("--epochs", type=int, default=EPOCHS_DEFAULT)
     p.add_argument("--batch-size", type=int, default=BATCH_SIZE)
     p.add_argument("--only", choices=list(TRAINERS.keys()), help="Train one model")
+    p.add_argument(
+        "--no-refresh-features",
+        action="store_true",
+        help="Skip the feature snapshot and train on what is already in nn_training_features",
+    )
     args = p.parse_args()
 
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
+
+    # A GUEST JOB, NOT A LANDLORD. This runs alongside the reader's path on
+    # the same database, so it must stand down when the box is busy — the
+    # same cooperative rule worker/run.py follows (load_guard.should_pause()).
+    # It exits 0 rather than non-zero so a busy box does not look like a
+    # failed training run in the timer's failure counters.
+    try:
+        from .load_guard import should_pause
+
+        if should_pause():
+            logging.getLogger("xyzo.nn_train").info(
+                "load guard is set — standing down this cycle (exit 0)"
+            )
+            json.dump({"skipped": True, "reason": "load_guard"}, sys.stdout, default=str)
+            sys.stdout.write("\n")
+            sys.exit(0)
+    except Exception as guard_err:  # a missing guard must not block training
+        logging.getLogger("xyzo.nn_train").warning(
+            "load guard unavailable (%s) — training anyway", guard_err
+        )
+
+    # Refresh the features before training, unless asked not to. Without this
+    # the trainer would learn from the last snapshot it happened to find —
+    # which, before 2026-12-02, meant 35 554 rows with no labels at all.
+    if not args.no_refresh_features:
+        try:
+            from .nn_features import snapshot as snapshot_features
+
+            snap = snapshot_features(dry_run=False)
+            logging.getLogger("xyzo.nn_train").info("feature snapshot: %s", snap)
+        except Exception as snap_err:
+            logging.getLogger("xyzo.nn_train").warning(
+                "feature snapshot failed (%s) — training on what is already there",
+                snap_err,
+            )
 
     out = train_all(
         cycle_id=args.cycle_id,

@@ -8037,6 +8037,25 @@ button.explore-city-tag:active {
 .popup-tree-warn {
   color: #fbbf24;
 }
+/* The debug line — see renderPinTree(). Monospace, muted, and wrapped
+   onto its own row so it never competes with the timings above it. It is
+   deliberately ALWAYS VISIBLE (not behind a toggle): the whole point is
+   that a reader can select it and paste it into a bug report without
+   having to know it is there. */
+.popup-tree-debug {
+  flex: 1 0 100%;
+  font-size: 9px;
+  font-family: ui-monospace, monospace;
+  color: var(--muted);
+  opacity: 0.85;
+  word-break: break-word;
+  line-height: 1.5;
+  border-top: 1px dashed rgba(128, 128, 128, 0.25);
+  padding-top: 3px;
+  margin-top: 1px;
+  cursor: text;
+  user-select: all;
+}
 
 /* ── Live ocean currents ──
    The legend lives in the Leaflet layers dropdown, which keeps
@@ -8203,7 +8222,9 @@ button.explore-city-tag:active {
    that .soil-prop-switch has, or the chips run together. */
 .basin-level-row,
 .basin-scheme-row,
-.basin-weight-row {
+.basin-weight-row,
+.river-weight-row,
+.fao-river-weight-row {
   display: flex;
   flex-wrap: wrap;
   gap: 3px;
@@ -8211,7 +8232,9 @@ button.explore-city-tag:active {
   align-items: center;
 }
 .basin-level-row .soil-prop-btn,
-.basin-weight-row .soil-prop-btn {
+.basin-weight-row .soil-prop-btn,
+.river-weight-row .soil-prop-btn,
+.fao-river-weight-row .soil-prop-btn {
   font-size: 11px;
   padding: 2px 6px;
 }

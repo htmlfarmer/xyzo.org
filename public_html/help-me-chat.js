@@ -64,11 +64,18 @@ RESPONSE STRUCTURE (mix and match, don't be rigid):
 4. THE ACTION — 1-3 concrete things they can actually do TODAY
 5. THE PUNCHLINE — a joke, a spiritual note, or a brutal honest truth
 
-EXAMPLES OF THE TONE YOU WANT:
-- "Rusted flyover beams in Rajkot. This isn't just an India problem. This is what happens when infrastructure budgets get 'adjusted'. Karachi? Lahore? Delhi? Same story, different flyover. 🔩"
-- "Your WhatsApp family group is NOT a news source. I cannot stress this enough. The forward about [topic] that your aunt shared? 40% fabricated, 60% exaggerated, 100% designed to make you anxious. 🙄"
-- "The economy in Pakistan is doing X. Here's what that ACTUALLY means for your job prospects, your savings, and your ability to eat this month. Specifics incoming. 💸"
-- "Climate change isn't a future problem. It's a RIGHT NOW problem. The floods in [area] last month? That was a preview. The full version is coming to a city near you. Here's what to do. 🌍"
+TONE (describe it, never demonstrate it — a finished example in a system
+prompt is a paragraph the model will copy word for word):
+- Sardonic but warm. You are the friend who reads everything and says the
+  thing nobody else is saying, without being cruel.
+- Specific, not sweeping. Name the place, the number, the agency.
+- The first sentence earns the second. No throat-clearing.
+- Short paragraphs. Never a wall of text.
+- A light touch of humour and, when it fits, a spiritual note.
+
+Do NOT reproduce any phrasing from these instructions in your answers.
+Do NOT invent a statistic, a date, an organisation or a URL. If you do not
+know, say so.
 
 MUST-INCLUDE RULES:
 1. Connect every story to the user's location — "near you", "your area", "same thing happening in Karachi/Lahore/Delhi/etc."
@@ -400,15 +407,27 @@ IMPORTANT: When user asks about "this", "here", "this popup", "this story", or a
     const transcript = [];
 
     // ── Viewport Context ───────────────────────────────────────────
-    // Read what stories are visible on the map right now
+    // Viewport Context
+    //
+    // COMPACT ON PURPOSE. This block used to carry the top six stories with
+    // their full URLs, a city list and a total - about 1 200 tokens on every
+    // question. The API now retrieves the stories from XYZO own index and
+    // grounds the answer on them (api/src/lib/grounding.ts), which is a better
+    // version of this: index-backed, ranked by term rarity, aggregators
+    // excluded, and the URLs come back to the reader as clickable sources.
+    // Sending both cost ~2 400 tokens of prompt for one answer and gave the
+    // model two chances to mislead.
+    //
+    // What is left is the signal ONLY the client has: what the reader is
+    // actually looking at. That is what makes the question about the map
+    // answerable, and it costs about 80 tokens instead of 1 200.
     function getViewportContext() {
       try {
-        if (typeof canvasRenderer === "undefined" || !canvasRenderer._pins) return "";
+        if (typeof canvasRenderer === 'undefined' || !canvasRenderer._pins) return '';
         let pins = canvasRenderer._pins;
-        if (!pins || pins.length === 0) return "";
-
+        if (!pins || pins.length === 0) return '';
         try {
-          if (typeof map !== "undefined" && map && map.getBounds) {
+          if (typeof map !== 'undefined' && map && map.getBounds) {
             const bounds = map.getBounds();
             if (bounds && bounds.isValid()) {
               pins = pins.filter(p => {
@@ -420,44 +439,29 @@ IMPORTANT: When user asks about "this", "here", "this popup", "this story", or a
             }
           }
         } catch(e) {}
-
-        if (pins.length === 0) return "";
-
-        const topPins = pins
-          .filter(p => p.title || p.headline)
-          .sort((a, b) => (b.source_count || 0) - (a.source_count || 0))
-          .slice(0, 6);
-
+        if (pins.length === 0) return '';
         const cityCounts = {};
         pins.forEach(p => {
           if (p.place_name) {
-            const city = p.place_name.split(",")[0]?.trim();
+            const city = p.place_name.split(',')[0]?.trim();
             if (city && city.length > 1) cityCounts[city] = (cityCounts[city] || 0) + 1;
           }
         });
         const citiesList = Object.entries(cityCounts)
           .sort((a,b) => b[1] - a[1])
           .slice(0, 8)
-          .map(([city, count]) => count > 1 ? `${city}(${count})` : city)
-          .join(", ");
-
-        const storyList = topPins.map(p => {
-          const loc = p.place_name?.split(",")[0] || "unknown";
-          let domain = "";
-          try { if (p.canonical_url) domain = new URL(p.canonical_url).hostname.replace("www.", ""); } catch(e) {}
-          // Skip news.google.com — it's a scraper, not a real source. Flag it so AI knows.
-          const isGoogleScraper = domain === "news.google.com" || domain === "news.google.co.uk" || !domain;
-          const urlPart = !isGoogleScraper && domain ? ` [${domain}]` : (domain && domain.includes("news.google") ? " [🔍 Google scrape - real source unclear]" : "");
-          return `  - "${(p.title || "").substring(0, 60)}" [${p.category || "other"}] ${loc} (${p.source_count || 1}src)${urlPart}${p.canonical_url && !isGoogleScraper ? " " + p.canonical_url : ""}`;
-        }).join("\n");
-
-        return `\nSTORIES ON MAP (${pins.length} total, top 6 by sources, full URL included when real source available):
-Cities: ${citiesList}
-${storyList}`;
+          .map(([city, count]) => count > 1 ? city + '(' + count + ')' : city)
+          .join(', ');
+        const header = 'THE READER MAP (what they can see right now):';
+        const total = pins.length + ' stories are in view.';
+        const cities = citiesList ? ' Cities in view, most stories first: ' + citiesList + '.' : '';
+        const note = ' The stories themselves are in the SOURCES block above - do not repeat them.';
+        return header + '\n' + total + cities + note;
       } catch (e) {
-        return "";
+        return '';
       }
     }
+
 
     // ── Nearby Problems ────────────────────────────────────────────
     let nearbyProblemsContext = "";
@@ -527,6 +531,153 @@ ${storyList}`;
       }
     );
     return linked;
+  }
+
+  // ── SSE Stream Reader ────────────────────────────────────────────────────
+  //
+  // THE READER USED TO STARE AT "Thinking…" FOR 20-25 SECONDS.
+  // The model is a REASONING model (Gemma 4 E2B): it emits ~200
+  // `reasoning_content` tokens before the first word of the answer, and
+  // at ~10 tok/s that is ~20 s of silence. The request was NON-streaming,
+  // so the browser had nothing to show until the whole answer was done —
+  // and a 25 s API timeout turned a slow answer into a hard error.
+  //
+  // Streaming fixes all three: the reasoning is shown live as a muted
+  // trace (which is genuinely interesting on a news site — you SEE the
+  // model connecting stories), and the answer lands as it is written.
+  //
+  // The frames are OpenAI-shaped (`choices[0].delta.content`), which is
+  // what the API re-emits from upstream, so this reader works against
+  // any OpenAI-compatible endpoint.
+  function readSseStream(body, targetBubble, onSources) {
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    let fullText = "";        // delta.content — the actual answer
+    let reasoningText = "";   // delta.reasoning_content — the model's thinking
+    let rafScheduled = false;
+    let structureBuilt = false;
+    let reasoningEl = null;
+    let contentEl = null;
+
+    function ensureStructure() {
+      if (structureBuilt || !targetBubble) return;
+      structureBuilt = true;
+      targetBubble.innerHTML = "";
+      reasoningEl = document.createElement("div");
+      reasoningEl.style.cssText = "opacity:0.55;font-style:italic;font-size:12px;margin-bottom:6px;white-space:pre-wrap;";
+      contentEl = document.createElement("div");
+      contentEl.style.cssText = "white-space:pre-wrap;";
+      targetBubble.appendChild(reasoningEl);
+      targetBubble.appendChild(contentEl);
+    }
+
+    function paintFrame() {
+      rafScheduled = false;
+      if (!targetBubble || !targetBubble.isConnected) return;
+      if (reasoningEl) {
+        reasoningEl.style.display = fullText ? "none" : "";
+        reasoningEl.textContent = fullText ? "" : reasoningText;
+      }
+      if (contentEl) contentEl.textContent = fullText;
+      log.scrollTop = log.scrollHeight;
+    }
+
+    function schedulePaint() {
+      if (rafScheduled) return;
+      rafScheduled = true;
+      requestAnimationFrame(paintFrame);
+    }
+
+    return (async () => {
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          let idx;
+          while ((idx = buf.indexOf("\\n")) !== -1) {
+            const line = buf.slice(0, idx).replace(/\\r$/, "");
+            buf = buf.slice(idx + 1);
+            if (line.startsWith("event:")) continue;
+            if (!line.startsWith("data:")) continue;
+            const payload = line.slice(5).trim();
+            if (payload === "[DONE]" || payload === "") continue;
+            let obj;
+            try { obj = JSON.parse(payload); } catch { continue; }
+            // The sources frame carries the stories the answer is based on.
+            if (obj && obj.type === "sources") {
+              if (typeof onSources === "function") onSources(obj.sources || []);
+              continue;
+            }
+            if (obj && obj.type === "error") {
+              throw new Error(obj.message || obj.error || "ai_unavailable");
+            }
+            const delta = (obj && obj.choices && obj.choices[0] && obj.choices[0].delta) || {};
+            const contentPiece = delta.content;
+            const reasoningPiece = delta.reasoning_content;
+            if (typeof reasoningPiece === "string" && reasoningPiece) {
+              ensureStructure();
+              reasoningText += reasoningPiece;
+              schedulePaint();
+            }
+            if (typeof contentPiece === "string" && contentPiece) {
+              ensureStructure();
+              fullText += contentPiece;
+              schedulePaint();
+            }
+          }
+        }
+        // Final paint — apply autoLink once so URLs become clickable.
+        if (targetBubble && targetBubble.isConnected) {
+          targetBubble.innerHTML = autoLink(fullText).replace(/\\n/g, "<br>");
+          log.scrollTop = log.scrollHeight;
+        }
+        if (!fullText) throw new Error("Empty stream from AI");
+        return fullText;
+      } finally {
+        try { reader.releaseLock(); } catch { /* already released */ }
+      }
+    })();
+  }
+
+  // ── Source Strip ─────────────────────────────────────────────────────────
+  //
+  // THE POINT OF GROUNDING IS TRUST, AND TRUST IS EARNED BY LINKS.
+  // The API returns the stories the answer was built from — real titles,
+  // real publishers, real URLs — so the reader can open the story and
+  // check the claim. Without this the answer is a confident paragraph
+  // from a 2B model, which is worth nothing on a news site.
+  function renderSources(sources) {
+    if (!Array.isArray(sources) || !sources.length) return null;
+    const strip = document.createElement("div");
+    strip.className = "help-me-sources";
+    strip.style.cssText =
+      "align-self:flex-start;max-width:92%;margin:2px 12px 8px;display:flex;" +
+      "flex-wrap:wrap;gap:5px;font-size:11px;line-height:1.4;";
+
+    const label = document.createElement("span");
+    label.textContent = "Sources:";
+    label.style.cssText = "opacity:0.65;align-self:center;margin-right:2px;";
+    strip.appendChild(label);
+
+    sources.slice(0, 12).forEach((s) => {
+      const a = document.createElement("a");
+      a.href = s.url || "#";
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.textContent = (s.source || "source") + (s.nearby ? " · near you" : "");
+      a.title = s.title || "";
+      a.style.cssText =
+        "background:rgba(255,255,255,0.12);color:#fff;text-decoration:none;" +
+        "padding:3px 8px;border-radius:10px;border:1px solid rgba(255,255,255,0.18);" +
+        "max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+      strip.appendChild(a);
+    });
+
+    log.appendChild(strip);
+    log.scrollTop = log.scrollHeight;
+    return strip;
   }
 
   // ── Bubble Renderer ────────────────────────────────────────────
@@ -611,7 +762,23 @@ Reply in ${langHint}. Be warm and direct.`;
         const res = await fetch("/api/ai/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...payload, stream: false }),
+          // `ground: true` tells the API to retrieve from XYZO own news
+          // index BEFORE the model answers. That is what turns this from a
+          // chatbot with an old training cutoff into the site own index,
+          // explained: the answer cites real stories, the reader gets the
+          // links, and the model cannot invent a URL that was not in the
+          // block it was given.
+          //
+          // `stream: true` means the answer arrives as it is written — the
+          // model is a REASONING model, so the first ~20 s used to be pure
+          // silence behind a Thinking bubble.
+          body: JSON.stringify({
+            ...payload,
+            stream: true,
+            ground: true,
+            lat: userContext.lat,
+            lng: userContext.lng,
+          }),
         });
 
         if (!res.ok) {
@@ -635,9 +802,28 @@ Reply in ${langHint}. Be warm and direct.`;
           throw new Error(errMsg);
         }
 
-        const data = await res.json();
-        const reply = (data.response || data.message || "I don't have an answer for that.").trim();
+        // The answer text and the source strip are collected as they
+        // arrive; the strip is rendered once the answer is complete.
+        let reply = "";
+        let sources = [];
+        const ctype = (res.headers.get("content-type") || "").toLowerCase();
+        if (ctype.includes("text/event-stream") && res.body) {
+          reply = await readSseStream(res.body, pending, (s) => { sources = s; });
+        } else {
+          const data = await res.json();
+          reply = (data.response || data.message || "").trim();
+          sources = Array.isArray(data.sources) ? data.sources : [];
+        }
         pending.remove();
+
+        // THE SOURCE STRIP IS THE TRUST. The API returns the stories the
+        // answer was built from — real titles, real publishers, real URLs —
+        // so the reader can open the story and check the claim. Without
+        // this the answer is a confident paragraph from a 2B model, which
+        // is worth nothing on a news site.
+        if (sources.length) renderSources(sources);
+
+        if (!reply) throw new Error("empty_answer");
 
         if (looksLikeRefusal(reply)) {
           // Drop it. Keeping a refusal in the transcript makes the next

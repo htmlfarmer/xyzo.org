@@ -1134,6 +1134,44 @@ for all the new maps as well"*.
 - Pinned by `api/tests/weather-delta.test.ts` (3) and
   `public_html/tests/delta-contour.bun.test.js` (8).
 
+### THE CHANGE MAP WAS MIRRORED ABOUT THE EQUATOR (2026-11-30)
+
+Owner: *"the isometric pressure maps … dont show up for the north
+hemesphere but do in the south? im talking about the delta=24h maps"*,
+then *"pan around a lot of the links are missing between the pressure
+lines as well showing holes are missing areas"*.
+
+- **ONE FLIP OF THREE IS ENOUGH TO MIRROR THE WHOLE CHART.** The cell
+  walk ran north-to-south, the cellRange was flipped data-to-walk, and
+  the OUTPUT mapped the walk row with the south-first formula — so every
+  line was drawn at **-(true latitude)**. Measured on the live site
+  (drawn polylines vs viewport): his view got **5.1 %** of vertices
+  inside, either hemisphere alone got **0 %**, only equator-crossing
+  and world views showed anything. **THE RULE: ONE VOCABULARY.** The
+  walk runs in the grid's own order (**row 0 = south**, exactly like
+  `worker/isobars.py::marching_squares`), so `cellRangeFor()` -> walk
+  -> output are all data rows and there is nowhere to forget a flip. Do
+  not "fix" the output with `rows-1-rr` — that re-introduces the
+  mirror; the row-varying tests fail either way round.
+- **THE STITCH MUST GROW AT BOTH ENDS.** Growing forward only, and
+  marking a failed one-piece chain `used` before discarding it, makes a
+  line whose first piece points at its dead end cascade away entirely —
+  a row-varying grid contoured to **ZERO lines** (the "missing links /
+  holes"). Each connected component must become exactly one chain
+  whatever direction its cases listed; still linear, since every piece
+  is consumed once.
+- **A ZONAL FIELD CANNOT SEE EITHER BUG.** Every pre-existing test used
+  a function of the COLUMN alone — exactly the shape a latitude flip
+  cannot be seen in. Any contour test that matters needs a
+  **row-varying** field, and the "range does not change the lines"
+  comparison must be a SET (the two walks start at different columns)
+  — it used to pass because **both sides were missing the wrap cell's
+  dateline line**.
+
+Pinned by `public_html/tests/delta-contour.bun.test.js` (18,
+mutation-checked: all four relevant tests fail against the pre-fix
+file).
+
 ## The TIME MACHINE — a year of the weather maps (2026-11-11)
 
 Owner ask: *"can we also save the 'maps' wind maps and temperature for 1
@@ -2107,6 +2145,7 @@ a claim.
 - **Vector, not tiles.** 1,473 lines is far too little for a raster pyramid, and a GeoJSON wash stays crisp at every zoom. The client styles each feature by Natural Earth's `scalerank` (rank 1 = Amazon, always on; rank 9 = a creek, only at street zoom) and filters by `min_zoom`.
 - **Labels only for rank ≤ 4 named rivers, and only at zoom ≥ 4.** Without that gate the map drowns in creek names. At most 40 labels, placed at a vertex a third along the longest line so the callout is not stuck on a headwater or a mouth.
 - **THE NAMES ARE OFF BY DEFAULT, AND THERE IS NOW A SWITCH FOR THEM (2026-11-08).** This layer had **no way to turn its names off** — they appeared whenever the layer was on, at zoom ≥ 4. Owner ask: *"not to show any labels if the user doesn't want to see them.. so default it without labels"*. **The same rule as the FAO layer** (a name is an option, not the price of admission): the store key is **`xyzo.rivers.labels`**, the fallback is **"0"**, the switch lives in a small legend inside the layers dropdown (`#ctrl-rivers-labels`, mounted with the usual retry until the control exists), and an explicit "on" is remembered. **The names are the good kind** (Natural Earth names its rivers properly — "Missouri", "Mississippi", "Ohio"), but the rule is the reader's and it is the same on both river layers.
+- **LINE THICKNESS IS A MULTIPLIER (2026-11-30).** Owner: *"for the hydrological basins we have a way to select how THICK the lines are … can we also do this for rivers?"* The legend carries a `1× · 2× · 3× · 5×` chip row and `state.weight` multiplies the rank table's width inside `styleFor()`. **A MULTIPLIER, NOT A PIXEL COUNT**: this layer's whole point is the rank hierarchy (Amazon 3.2 px → creek 0.5 px) and absolute chips would flatten it — a creek as fat as the Amazon is a wrong map. The 0.4 px floor and the `zoom >= 8` bump stay OUTSIDE the multiplication, so they are untouched. Stored in `localStorage["xyzo.rivers.weight"]`, validated against `WEIGHT_CHOICES` on read **and** on write (a hand-edited `0` falls back rather than painting a line that vanishes), and `setWeight(v, {persist:false})` applies a view without rewriting the reader's own choice. A change **re-styles in place** — no refetch and no new TILE URL, because the browser already holds the vectors. **IN THE URL SINCE 2026-11-30**, on its own segment **`riverwidth=<weight>`** (its own because it has no level to ride with and `rivers=` is the FAO network's): written whenever the layer is on **including at the default**, applied with **`persist: false`** and on the hashchange path too, validated against the layer's own exported **`WEIGHT_CHOICES`** — an unknown value is **DROPPED, never applied**, or a hand-edited link would force the default over the reader's stored choice. The 3D globe mirrors the same list and writes this same store key.
 - `verify()` requires the Amazon, Nile, Mississippi, Danube, Yangtze and Congo to be found near their true coordinates. A swapped axis fails every probe at once.
 - `public_html/river-layer.js` loads BEFORE `app.js` and is in `bump_frontend.sh`'s `ASSETS`. Pane is `riverPane` (z-index **365** — above the isobars and climate washes, below wind and pins). Rivers **never** block map clicks (`blocksClick()` returns false).
 
@@ -2172,6 +2211,21 @@ The **real** river network: every reach on Earth with a catchment of 10 km² or 
   file. The text now lives in the builder (`UPSTREAM`,
   `UPSTREAM_ATTRIBUTION`, `UPSTREAM_CITATION`) and the fetch script
   imports it from there: **one statement, two places it travels.**
+- **LINE THICKNESS RIDES THE TILE URL (2026-11-30) — because the lines are drawn BY THE SERVER.** The legend carries a `1× · 2× · 3× · 5×` chip row, and a thicker picture is a different PICTURE: **z0-z4 → `/data/rivers/fao/tiles/w<N>/<level>/…` (our own pyramid), z5+ → `…?v=…&w=N` (the proxy)**, and the proxy's disk cache key gains a `w<N>` segment. **THE DEFAULT OMITS `w=`** — `?v=` alone is what these URLs have always meant, so every tile already cached stays valid and a reader who never touches the control writes nothing new. **THE PROXY SCALES THE PUBLISHED SLD** (`scaleSld()`): only `stroke-width` **and** `stroke-dasharray` move (a 5× stroke under 4 px dashes is beads on a wire); every rule, filter and colour is the published file's. **THE LINK CARRIES IT TOO (2026-11-30): `rivers=<level>:<weight>`** — the
+segment GREW rather than was replaced (the basins' rule), so `rivers=medium` still
+parses and leaves the reader's own thickness in force. Written whenever the layer is
+on **including at the default**, applied with **`persist: false` BEFORE the overlay
+loop** (the tiles are fetched the moment the layer is added) and on the
+**hashchange** path (a pasted link is a same-document navigation — the boot restore
+never runs). The weight is taken as the **whole rest of the field** then demanded to
+be an integer, so `rivers=medium:2.5` keeps its LEVEL and drops only the weight; it
+is validated against the layer's exported `WEIGHT_CHOICES` through
+`riverWeightOk()` — **there is no second copy of [1,2,3,5] in app.js**, and one that
+drifted would write a thickness the chips do not offer. All four readers speak it:
+`getMapHash` / `parseMapHash` / `applyLayersFromParsedHash` / the hashchange
+handler, plus both style paths and `map-presets.js`.
+**AN UNKNOWN `w` IS THE PUBLISHED WIDTH, NOT A 400** — five tile errors push the client onto the degraded direct-WMS path, so a hand-edited URL could break the whole layer; and the degraded path scales its SLD client-side too, or the control would stop working exactly when the proxy is missing.
+- **THE THICKNESS PYRAMIDS ARE BUILT WITH `--scale`, AND THE SCALE MUST APPLY TO THE PUBLISHED INTEGER.** `python3 scripts/river_tiles_build.py --scale 2,3,5 --workers 6 --zoom-max 4` (4,092 tiles in 1,426 s on 6 workers; the pool **forks** the loaded network — passing it as an argument would pickle 48 M points per child). **THE TRAP: PIL's `draw.line(width=…)` wants an INTEGER in the supersampled space and the published build already rounded once** — the finest class is `round(0.35 × 2) = 1`, so scaling the table's `0.35` asks for `round(0.35 × 2 × 2) = 1`: **the same integer**, and the "2×" tile is **pixel-identical to the 1× one for that class** (the reader picks 2×, nothing moves, nothing errors). The build multiplies `w0`, the integer it actually drew with — an exact multiple of what is on screen, at no extra cost. **A SCALE ALSO PICKS ITS OWN DIRECTORY**, because a tile that exists is skipped: writing a variant over the base pyramid would leave every base tile in place and fill only the gaps — a pyramid mixing two thicknesses. Rebuild any pyramid (base or variant) → **bump `TILE_BUILD`**, or the `immutable` cache keeps the old picture for a year.
 - **THE LEVEL TRAVELS WITH THE LINK** (`/rivers=full`), the same argument as the isobar step: "Major" and "Full detail" are different maps. A link's level is a **VIEW** — `setLevel(…, { persist: false })` — so opening someone else's map never overwrites the reader's own choice.
 - `public_html/fao-rivers-layer.js` loads BEFORE `app.js` and is in `bump_frontend.sh`'s `ASSETS`. Pane is `faoRiverPane` (z-index **371**). Rivers **never** block map clicks (`blocksClick()` → false) and the **labels are `interactive: false`** — a permanent tooltip is interactive by default in Leaflet, and a label that takes a click breaks the click-to-submit flow. `scripts/fao_rivers_audit.py` drives the live map with Playwright.
 

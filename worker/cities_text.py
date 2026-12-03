@@ -329,6 +329,18 @@ SKIP_WORDS = frozenset({
     # Note: kept in city index for proper qualified matches like "Victoria, HK"
     # but should not match bare "Victoria" in most contexts
     # Wollongong → legitimate city but duplicate location IDs inflate counts
+    # ── ASCII collisions with a city's FOLDED name (2026-11-30) ──
+    # These are not diacritic cases: the token is already plain ASCII, so
+    # the distinctive-fold gate cannot see it. Measured on the corpus:
+    # "chu" reached Chũ 218 times (it is the ASCII rendering of the
+    # Vietnamese "chu"/"chu"/"chu" family) and "chillan" reached Chillán
+    # (the Spanish verb). Both are single words, so a structural rule
+    # cannot tell them from "Sao Paulo" -> Sao Paulo; the stop list can.
+    # NOTE: adding them means the folded skip check below must not apply
+    # to a token that IS the city's own name, or "Chu" (the real city)
+    # would be blocked by its own entry.
+    "chu",
+    "chillan",
 })
 
 WORD_RE = re.compile(r"[A-Za-zÀ-ÿ\u00C0-\u017F]+")
@@ -588,6 +600,58 @@ class _Index:
 _INDEX = _Index()
 
 
+# A lossy fold (the token carried diacritics, or is a non-Latin script
+# that unidecode transliterates) is only trustworthy when the folded form
+# is long enough to be distinctive.
+#
+# 6, MEASURED, NOT CHOSEN. At 5 the Finnish verb "lähti" ("left",
+# "departed") still folded to "lahti" and put 5,867 unrelated Finnish
+# articles on Lahti. Raising it to 6 was measured over 4,000 real
+# fast-path articles: it blocks 68 matches, and they are overwhelmingly
+# false positives — "habra" (Spanish, will have) → Habra, "cerro"
+# (closed) → Cerro, "saida" (exit) → Saida, the Persian "history" →
+# Tarija, the Turkish "against" → Qarshi, the Greek "time" → Cairo, the
+# Romanian "exchange" → Bursa. Legitimate short transliterations survive
+# because they resolve through the EXACT native-name index first
+# ("Munchen", "Sale", "Cadiz"), which this gate never touches.
+MIN_DISTINCTIVE_FOLD = 6
+
+# The prefix path drops the token's last character and accepts the first
+# key that starts with what remains, so its stem can be far shorter than
+# the city it reaches: "chil" (from "Chile") → "chillan" (Chillán),
+# "scho" (from "schon") → "schoneberg" (Schöneberg), "cana" (from
+# "canal") → "canakkale" (Çanakkale). It exists for genuine inflections,
+# where the stem is most of BOTH strings — "Москве" → "moskv" covers 5 of
+# the 6 letters of "moskva".
+MIN_PREFIX_STEM = 5
+# ...and the city key must be essentially all of what the stem covers.
+# "moskva" - "moskv" = 1 (keep); "chillan" - "chil" = 3 (reject).
+MAX_PREFIX_SLACK = 2
+
+
+def _prefix_is_plausible(prefix: str, ascii_key: str) -> bool:
+    """True when a prefix match is an inflection rather than a coincidence.
+
+    Both halves are load-bearing and both were measured against the
+    corpus: the stem must be substantial (rejects Chile→Chillán, whose
+    stem is 4 letters), and it must cover the key almost entirely
+    (rejects "chil"→"chillan", 3 letters of slack, while keeping
+    "moskv"→"moskva" at 1).
+    """
+    return len(prefix) >= MIN_PREFIX_STEM and (len(ascii_key) - len(prefix)) <= MAX_PREFIX_SLACK
+
+
+def _fold_is_distinctive(token: str, folded: str) -> bool:
+    """True when a lossy fold is long enough to identify a place.
+
+    An exact (unfolded) hit is always fine — this only governs matches
+    that had to strip diacritics or transliterate to be found.
+    """
+    if ascii_fold(token) == token.lower():
+        return True          # nothing was lost; not a fold match at all
+    return len(folded) >= MIN_DISTINCTIVE_FOLD
+
+
 def ascii_fold(s: str) -> str:
     if not s:
         return ""
@@ -695,8 +759,14 @@ def find_cities_in_text(text: str,
         w = m.group(0)
         lower = w.lower()
         folded = ascii_fold(w)
-        if len(w) < 3 or lower in SKIP_WORDS or folded in SKIP_WORDS:
+        if len(w) < 3 or lower in SKIP_WORDS:
             continue
+        # A folded lookup is only allowed when the FOLDED form is not
+        # itself a stop word. This is what lets "chu" (a common Vietnamese
+        # word) be rejected while "Chu" — the city's own name, whose fold
+        # is the same three letters — still resolves through the exact
+        # native-name index.
+        fold_ok = folded not in SKIP_WORDS
         # Lookbehind / lookahead guards for multi-word city components
         if lower in ("york", "orleans", "mexico", "jersey", "delhi", "hampshire", "zealand", "brunswick"):
             if m.start() >= 4 and text[m.start()-4:m.start()].lower() in ("new ", "nueva "):
@@ -745,34 +815,74 @@ def find_cities_in_text(text: str,
                     continue
 
         hits = []
+        # Which index lookup produced the hit. Recorded on every match so
+        # tests (and audits) can tell an exact name hit from a fuzzy one —
+        # the two must not be treated as equally trustworthy, and a rule
+        # that fires on the wrong branch either loses real cities or lets
+        # the collisions through.
+        branch = None
         # Check multilingual index first (if lang is known)
         if lang and lang in _INDEX.by_lang:
-            hits = (
-                _INDEX.by_lang[lang].get(lower)
-                or _INDEX.by_lang[lang].get(folded)
-                or []
-            )
+            hits = _INDEX.by_lang[lang].get(lower) or []
+            if hits:
+                branch = "lang_exact"
+            if not hits and folded and fold_ok:
+                hits = _INDEX.by_lang[lang].get(folded) or []
+                if hits:
+                    branch = "lang_folded"
             # ASCII fallback within the same language
-            if not hits and folded and lang in _INDEX.by_lang_ascii:
+            if not hits and folded and fold_ok and lang in _INDEX.by_lang_ascii:
                 hits = _INDEX.by_lang_ascii[lang].get(folded) or []
+                if hits:
+                    branch = "lang_ascii_folded"
             # Prefix match on ASCII — handles inflected forms like
-            # Russian "Москве" → "moskve" ≈ "moskva" (Москва)
-            if not hits and folded and len(folded) >= 5 and lang in _INDEX.by_lang_ascii:
+            # Russian "Москве" → "moskve" ≈ "moskva" (Москва).
+            # It drops the token's LAST character and takes the first
+            # key that starts with what remains, so a 4-letter stem
+            # ("chil") reaches a 7-letter city ("chillan"). See
+            # _prefix_is_plausible() for why the raw form is unsafe.
+            if not hits and folded and fold_ok and len(folded) >= 5 and lang in _INDEX.by_lang_ascii:
                 prefix = folded[:len(folded) - 1]
                 for ascii_key, cities in _INDEX.by_lang_ascii[lang].items():
                     if " " not in ascii_key and "-" not in ascii_key and ascii_key.startswith(prefix):
-                        hits = cities
+                        if _prefix_is_plausible(prefix, ascii_key):
+                            hits = cities
+                            branch = "prefix"
                         break
+            # The same distinctive-fold gate on the two FUZZY language
+            # lookups. "chủ" reaches Chũ through lang_ascii_folded, not
+            # through the global index — gating only the global branch
+            # would leave the largest pileup in the corpus untouched.
+            if hits and branch in ("lang_folded", "lang_ascii_folded") \
+                    and not _fold_is_distinctive(w, folded):
+                hits, branch = [], None
 
         # Fall back to English/ASCII index (always, for any language)
         if not hits:
-            hits = (
-                _INDEX.cities_by_name.get(lower)
-                or _INDEX.cities_by_name.get(folded)
-                or _INDEX.cities_by_ascii.get(lower)
-                or _INDEX.cities_by_ascii.get(folded)
-                or []
-            )
+            hits = _INDEX.cities_by_name.get(lower) or []
+            if hits:
+                branch = "global_exact"
+            if not hits:
+                hits = _INDEX.cities_by_name.get(folded) if fold_ok else []
+                if hits:
+                    branch = "global_folded"
+            if not hits:
+                hits = _INDEX.cities_by_ascii.get(lower) or []
+                if hits:
+                    branch = "global_ascii_exact"
+            if not hits:
+                hits = _INDEX.cities_by_ascii.get(folded) if fold_ok else []
+                if hits:
+                    branch = "global_ascii_folded"
+            # A lossy fold (the token carried diacritics or a non-Latin
+            # script) only counts when the fold is long enough to be
+            # distinctive. "chủ" folds to "chu" — three letters that are
+            # also a Vietnamese word — and "Chũ" is three letters, so the
+            # fold is a coin flip. A real transliteration of a real name
+            # ("काठमाडौँ" → "kaatthmaaddaun") is long and cannot collide.
+            if hits and branch in ("global_folded", "global_ascii_folded") \
+                    and not _fold_is_distinctive(w, folded):
+                hits, branch = [], None
         if hits:
             best = max(hits, key=lambda c: c.get("population") or 0)
             if (best.get("population") or 0) >= min_population:
@@ -781,6 +891,8 @@ def find_cities_in_text(text: str,
                     "end": m.start() + len(w), "length": len(w),
                     "confidence": _confidence_for(best.get("population")),
                     "kind": "name",
+                    # which index answered — see the branch comment above
+                    "branch": branch,
                 })
                 continue
 

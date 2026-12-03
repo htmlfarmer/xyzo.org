@@ -342,15 +342,73 @@ def extract_ranking(rows: list[dict]) -> list[dict]:
         if all(v is not None for v in [user_lat, user_lng, event_lat, event_lng]):
             local_relevance = _haversine_score(user_lat, user_lng, event_lat, event_lng)
 
+        # THE LABEL, AND THE BOUNDARY THAT KEEPS IT HONEST.
+        #
+        # The ranking model was shipped with 35 554 feature rows and
+        # ZERO labels: `extract_ranking` built a 23-field vector and never
+        # wrote a `label`, so `train_ranking` (nn_train.py:1007, which
+        # requires `label IS NOT NULL` and 50+ rows) returned
+        # {"skipped": true, "reason": "insufficient_labels"} every single
+        # time. The model could not be trained, and nothing scheduled the
+        # trainer either.
+        #
+        # THE LABEL IS THE EVENT'S `emerging_score` — how much this story
+        # is taking off. It is the one ranking target the database actually
+        # has: the reader-engagement tables are EMPTY (`nn_event_velocity`
+        # 0 rows, `nn_article_velocity` 0 rows, `nn_zoom_city_interest` 0
+        # rows) and `news_interactions` carries a click signal whose
+        # `pin_id` and `event_id` columns are never populated (0 of 61 029
+        # rows) and whose `article_id` is set on 46 of 3 430 `pin_view`s.
+        # So there is no reader-engagement label to learn from today — this
+        # is an EDITORIAL proxy, and it is labelled as such.
+        #
+        # THE LEAKAGE BOUNDARY. The label must not be derivable from the
+        # features. `emerging_score` is a function of the event's article
+        # and source growth, so EVERY event-level growth column is kept OUT
+        # of the feature vector below: `event_source_count`, `sources_*`,
+        # `articles_*`, `countries_*`, `velocity_score`,
+        # `geographic_spread_km`. What the model sees is the ARTICLE and the
+        # READER — which is exactly what the map has in hand when it ranks.
+        #
+        # A model that learned `event_source_count -> emerging_score` would
+        # post a beautiful NDCG and learn nothing.
+        emerging = r.get("emerging_score")
+        if emerging is None or (isinstance(emerging, float) and emerging != emerging):
+            label = None
+        else:
+            # Scaled to a comparable range without pretending the raw score
+            # is a probability: it is a count-shaped quantity that runs to
+            # hundreds of thousands, so it is log-scaled and squashed.
+            import math
+            label = min(1.0, math.log10(1.0 + max(0.0, float(emerging))) / 6.0)
         results.append({
+            "label": label,
+            "label_source": "event_emerging_score" if label is not None else None,
+            "label_aux": {
+                "emerging_score_raw": emerging,
+                "velocity_score": r.get("velocity_score"),
+                "sources_24h": r.get("sources_24h"),
+                "countries_24h": r.get("countries_24h"),
+                "geographic_spread_km": r.get("geographic_spread_km"),
+                "note": "editorial proxy — reader-engagement tables are empty",
+            },
             "article_embedding":        r.get("article_embedding"),
             "event_embedding":          r.get("event_embedding"),
             "source_quality":           float(r.get("source_quality") or 0.5),
             "freshness":                freshness,
-            "velocity_clicks":          float(r.get("velocity_clicks") or 0),
-            "velocity_views":           float(r.get("velocity_views") or 0),
-            "accel_clicks":             float(r.get("accel_clicks") or 0),
-            "event_source_count":       int(r.get("event_source_count") or 0),
+            # THE LEAKAGE PATH, REMOVED. The label is the event's
+            # emerging_score, which is computed from the event's article and
+            # source growth — so `event_source_count` (COUNT of the event's
+            # articles) is a near-direct derivation of it. Keeping it in made
+            # the model trivially perfect: the first scheduled run posted a
+            # final_loss of 7.5e-05, which is not a model that learned to rank
+            # news, it is a model that copied one column.
+            #
+            # The three velocity columns are gone too, and for a simpler
+            # reason: snapshot_ranking no longer selects them (they came from
+            # nn_event_velocity, which holds 0 rows), so they were constant 0.
+            # A constant feature is not a feature, and listing it made the
+            # vector look wider than it is.
             "event_type":               r.get("event_type") or "other",
             "country_match":            float((r.get("country_interest") or {}).get(r.get("event_country") or "", 0.0)),
             "topic_match":              float((r.get("topic_interest") or {}).get(r.get("event_type") or "", 0.0)),
@@ -648,7 +706,9 @@ def snapshot_ranking(conn, cycle_id: str, dataset_hash: str, limit: int = 100_00
             a.title, a.body, a.published_at, a.event_type,
             s.id AS source_id, s.reliability_score AS source_quality,
             l.lat AS event_lat, l.lng AS event_lng, l.country AS event_country,
-            ev.velocity_clicks, ev.velocity_views, ev.accel_clicks,
+            ev.sources_1h, ev.articles_1h, ev.sources_24h,
+            ev.countries_1h, ev.countries_24h,
+            ev.geographic_spread_km, ev.emerging_score, ev.velocity_score,
             COUNT(DISTINCT aes.article_id) AS event_source_count,
             sess.topic_interest, sess.country_interest,
             sess.total_interactions AS session_interactions,
@@ -659,31 +719,50 @@ def snapshot_ranking(conn, cycle_id: str, dataset_hash: str, limit: int = 100_00
             sess.avg_zoom_depth,
             sess.zoom_view_duration_ms,
             sess.unique_cities_viewed,
-            -- Per-article city match: zoom interest for this article's city
-            zi.zoom_weighted_score AS city_zoom_score,
-            zi.view_count AS city_view_count
+            -- THE VECTOR, NOT JUST THE FLAG. RankingDataset used to reduce
+            -- this to a boolean (has_embedding) and then feed the model
+            -- torch.zeros() for the embedding itself, so the model never saw
+            -- a word. 99 962 of the snapshot's 100 000 rows have one here.
+            emb.vector AS article_embedding
+            -- (city_zoom_score / city_view_count removed with the join: see above)
         FROM news_articles a
         JOIN news_sources s ON s.id = a.source_id
         LEFT JOIN news_event_sources aes ON aes.article_id = a.id
         LEFT JOIN news_events e ON e.id = aes.event_id
         LEFT JOIN news_locations l ON l.id = e.primary_location_id
-        LEFT JOIN nn_event_velocity ev ON ev.event_id = e.id
-            AND ev.snapshot_at > now() - interval '6 hours'
+                    -- THE VELOCITY TABLE WAS THE WRONG ONE. This joined
+            -- `nn_event_velocity`, which holds **0 rows** — so the ranking
+            -- features velocity_clicks / velocity_views / accel_clicks were
+            -- NULL for all 35 554 rows and `train_ranking` had nothing to
+            -- learn from. The populated table (1 067 656 rows, refreshed
+            -- hourly by xyzo-trending) is `news_event_velocity`.
+            -- No time filter here: `news_event_velocity` holds ONE row per
+            -- event (upserted hourly by xyzo-trending), so the join already
+            -- gives the current state. The old `nn_event_velocity` needed a
+            -- `snapshot_at` window because it snapshotted — and that table is
+            -- empty, so the window was filtering nothing anyway.
+            LEFT JOIN news_event_velocity ev ON ev.event_id = e.id
         LEFT JOIN nn_v_session_features_latest sess ON TRUE
-        LEFT JOIN nn_zoom_city_interest zi
-            ON zi.session_id = sess.session_id
-            AND zi.city_name = l.city
-            AND zi.snapshot_at > now() - interval '6 hours'
+        LEFT JOIN nn_article_sentence_embeddings emb
+            ON emb.article_id = a.id AND emb.model_name = 'all-MiniLM-L6-v2'
+        -- `nn_zoom_city_interest` holds **0 rows** and its join referenced
+        -- `l.city`, a column `news_locations` does not have — so this join
+        -- has been failing (or silently NULLing) since it was written. The
+        -- two features it fed, `city_zoom_score` and `city_view_count`, are
+        -- therefore 0 for every row and are returned as such below.
         WHERE a.status = 'extracted'
           AND a.fetched_at > now() - interval '24 hours'
         GROUP BY a.id, e.id, s.id, l.lat, l.lng, l.country,
-                 ev.velocity_clicks, ev.velocity_views, ev.accel_clicks,
+                 ev.sources_1h, ev.articles_1h, ev.sources_24h,
+                 ev.countries_1h, ev.countries_24h,
+                 ev.geographic_spread_km, ev.emerging_score, ev.velocity_score,
                  sess.topic_interest, sess.country_interest,
                  sess.total_interactions, sess.unique_sources,
                  sess.last_seen_lat, sess.last_seen_lng,
                  sess.high_zoom_views, sess.avg_zoom_depth,
                  sess.zoom_view_duration_ms, sess.unique_cities_viewed,
-                 zi.zoom_weighted_score, zi.view_count
+                 emb.vector
+                 -- zi.zoom_weighted_score, zi.view_count removed
         LIMIT %s
     """, (limit,))
     rows = list(cur.fetchall())
@@ -728,10 +807,21 @@ def _upsert_features(
 ) -> None:
     for feat, row in zip(features, source_rows):
         entity_id = row.get("id") or row.get("article_id") or row.get("event_a") or 0
+        # THE LABEL LIVES IN ITS OWN COLUMN, NOT ONLY IN features_jsonb.
+        # `train_ranking` (nn_train.py:1007) selects `label` with
+        # `WHERE label IS NOT NULL` — a label written only into the JSON
+        # feature blob is invisible to the trainer, which is exactly how
+        # the ranking model shipped with 35 554 rows and 0 labels while
+        # looking like it had data. The three columns are written alongside
+        # the blob and the blob keeps them too, so the record is complete.
+        label = feat.get("label")
+        label_source = feat.get("label_source")
+        label_aux = feat.get("label_aux")
         cur.execute("""
             INSERT INTO nn_training_features
-                (cycle_id, dataset_hash, model_name, entity_type, entity_id, features_jsonb)
-            VALUES (%s, %s, %s, %s, %s, %s)
+                (cycle_id, dataset_hash, model_name, entity_type, entity_id,
+                 features_jsonb, label, label_source, label_aux)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT DO NOTHING
         """, (
             cycle_id,
@@ -740,6 +830,9 @@ def _upsert_features(
             _entity_type_for_model(model_name),
             entity_id,
             json.dumps(feat),
+            label,
+            label_source,
+            json.dumps(label_aux) if label_aux is not None else None,
         ))
 
 
@@ -851,15 +944,49 @@ def auto_label_article_understanding(conn, limit: int = 50_000) -> int:
 
 # ── Main snapshot ─────────────────────────────────────────────────────────────
 
+# Session settings snapshot() raises for its heavy reads. They must be
+# RESET before the pooled connection is released: psycopg_pool does not
+# discard session state on return, so a leaked `statement_timeout` would
+# silently let the NEXT borrower of that connection run for ten minutes.
+_SNAPSHOT_SESSION_SETTINGS = (
+    "statement_timeout",
+    "max_parallel_workers_per_gather",
+    "work_mem",
+    "jit",
+)
+
+
+def _reset_snapshot_session(conn) -> None:
+    for setting in _SNAPSHOT_SESSION_SETTINGS:
+        try:
+            conn.execute("RESET " + setting)
+        except Exception:
+            pass
+
+
 def snapshot(cycle_id: str | None = None, dry_run: bool = False) -> dict:
     cycle_id = cycle_id or f"snap_{datetime.now(timezone.utc):%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:6]}"
     log.info("snapshot %s starting", cycle_id)
 
     with connect() as conn:
+        # SESSION BUDGET (2026-12-02). The pool's default statement_timeout is
+        # 60 s and this snapshot exceeds it — the first scheduled run died with
+        # "canceling statement due to statement timeout" four minutes in, and
+        # only the load guard in nn_train.py stopped it looking like a training
+        # failure. The snapshot reads word_freq JSONB across 50 000 articles,
+        # which is the same shape as compute_pmi's self-join: IO-bound on the
+        # TOAST reads, so four parallel readers buy no wall-clock and cost four
+        # times the RAM. One worker, a bounded work_mem, no JIT, and ten
+        # minutes of headroom.
         cur = conn.cursor()
+        conn.execute("SET statement_timeout = '600s'")
+        conn.execute("SET max_parallel_workers_per_gather = 1")
+        conn.execute("SET work_mem = '96MB'")
+        conn.execute("SET jit = off")
         cur.execute("SELECT 1 FROM nn_dataset_versions WHERE cycle_id = %s", (cycle_id,))
         if cur.fetchone():
             log.info("cycle_id %s already exists — skipping", cycle_id)
+            _reset_snapshot_session(conn)
             return {"cycle_id": cycle_id, "skipped": True}
 
         rows = {"article": 0, "event": 0, "relationship": 0, "ranking": 0, "coverage": 0}
@@ -896,6 +1023,7 @@ def snapshot(cycle_id: str | None = None, dry_run: bool = False) -> dict:
             UPDATE nn_dataset_versions SET row_counts = %s WHERE cycle_id = %s
         """, (json.dumps(rows), cycle_id))
         conn.commit()
+        _reset_snapshot_session(conn)
 
     log.info("snapshot %s done: %s", cycle_id, rows)
     return {"cycle_id": cycle_id, "dataset_hash": dataset_hash, "rows": rows}

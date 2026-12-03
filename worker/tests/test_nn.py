@@ -289,6 +289,22 @@ class TestExtractRanking:
         assert r["topic_match"] == 0.0
 
     def test_all_required_fields_present(self):
+        """The feature vector carries the reader signals, and NOT the label.
+
+        The second half of this test is the point. On 2026-12-02 the ranking
+        label was set to the event emerging_score - which is computed from the
+        event's article and source growth. event_source_count (the event's
+        article count) and the three velocity columns were therefore a
+        near-direct derivation of the target, and a model trained with them in
+        the vector posted a loss of 7.5e-05 that measured column copying, not
+        ranking. A permutation control (train on real labels vs shuffled
+        labels) is what caught it, and this test pins the boundary so it
+        cannot creep back.
+
+        The velocity columns are gone for a second, independent reason: their
+        source table (nn_event_velocity) holds 0 rows, so they were constant
+        zero - a constant is not a feature.
+        """
         from worker.nn_features import extract_ranking
         rows = [{
             "article_id": 2, "event_id": 20,
@@ -304,13 +320,32 @@ class TestExtractRanking:
             "published_at": None, "source_id": 1,
             "source_quality": 0.7,
             "freshness": 0.6,
+            "emerging_score": 1200.0,
+            "velocity_score": 42.0,
+            "sources_24h": 30,
+            "countries_24h": 7,
+            "geographic_spread_km": 900.0,
         }]
         results = extract_ranking(rows)
         r = results[0]
+
+        # the reader signals survive
         assert "country_match" in r
         assert "topic_match" in r
-        assert "velocity_clicks" in r
         assert "event_lat" in r
+        assert "local_relevance" in r
+
+        # THE LEAKAGE BOUNDARY. These four are the label's own inputs and
+        # must never be features.
+        assert "event_source_count" not in r
+        assert "velocity_clicks" not in r
+        assert "velocity_views" not in r
+        assert "accel_clicks" not in r
+
+        # and the label rides alongside, not buried in the feature blob
+        assert "label" in r
+        assert r["label_source"] == "event_emerging_score"
+        assert r["label_aux"]["note"]
 
 
 class TestExtractCoverage:

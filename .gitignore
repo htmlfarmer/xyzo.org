@@ -139,3 +139,7 @@ data/alternateNamesV2.zip
 geoip/GeoLite2-City.mmdb
 # Snapshots of the three frontend files taken before each deploy.
 .deploy-backups/
+# Backup snapshot of the repo itself (317 MB). GitHub rejects any file
+# over 100 MB, so committing it fails at PUSH time — and it duplicates
+# the whole tree. Root-anchored so maps/*.zip above stays unaffected.
+/xyzo.zip

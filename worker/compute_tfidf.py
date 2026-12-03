@@ -112,6 +112,15 @@ def refresh_term_df(window_days: int = DF_WINDOW_DAYS, max_age_hours: float = 6.
         # 1800 s (the value this originally had) bounds the worst case
         # while the 6-hour staleness guard keeps it off the hourly path.
         conn.execute("SET statement_timeout = '1800s'")
+        # MEMORY BUDGET (2026-12-02) — the same reasoning as
+        # worker/compute_pmi.py: this explode-then-upsert over 90 days
+        # measured a ~10 GB backend and ran for 26-28 minutes. One
+        # worker, a bounded work_mem and no JIT keep it inside the box
+        # and leave the RAM for the reader's queries. The 6-hour
+        # staleness guard already keeps it off the hourly path.
+        conn.execute("SET max_parallel_workers_per_gather = 1")
+        conn.execute("SET work_mem = '96MB'")
+        conn.execute("SET jit = off")
         try:
             conn.execute(
             f"""

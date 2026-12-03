@@ -121,6 +121,12 @@
     if (typeof state.riversLevel === "string" && state.riversLevel) {
       out.riversLevel = state.riversLevel;
     }
+    // …and BOTH rivers' line thicknesses, the same argument: a preset
+    // is the exact picture too, and hairline against 5x is a different
+    // map of the same rivers. A preset written before this change omits
+    // them, and the reader's own choice stands.
+    if (Number.isFinite(state.riversWeight)) out.riversWeight = state.riversWeight;
+    if (Number.isFinite(state.riverWidth)) out.riverWidth = state.riverWidth;
     // The hydrological basins' DETAIL LEVEL, the same argument, and for
     // a stronger one: "Major basins" (the 235 named drainage regions)
     // and "Internal" (the 281 internally drained ones) are DIFFERENT
@@ -235,13 +241,44 @@
           if (Number.isFinite(d)) state.wind.density = d;
         }
       }
-      // `rivers=<level>` — the 2026 FAO river network's detail level.
+      // `rivers=<level>` and `rivers=<level>:<weight>` — the 2026 FAO
+      // river network's detail line and line thickness.
       // The grammar a preset speaks is deliberately the same one a
       // shared URL speaks, so a preset, a pasted link and a saved style
-      // can never diverge.
-      const rivers = p.match(/^rivers=([a-z]+)/);
+      // can never diverge. Everything after the level is OPTIONAL: a
+      // preset written before the thickness existed parses and simply
+      // leaves the reader's own choice in force.
+      // The weight is the WHOLE rest of the field and must be an
+      // integer, so `rivers=medium:2.5` keeps its LEVEL and drops
+      // only the weight — the same shape the URL parser has (the two
+      // grammars must not drift).
+      const rivers = p.match(/^rivers=([a-z]+)(?::([^:]+))?/);
       if (rivers) {
         try { state.riversLevel = decodeURIComponent(rivers[1]); } catch (_) {}
+        const rawW = rivers[2];
+        if (rawW != null && /^\d+$/.test(rawW)) {
+          // Only a thickness the layer's own chips offer — read from
+          // the LAYER, so there is no second copy of the list to drift.
+          // Anything else is dropped rather than applied: a hand-edited
+          // `rivers=medium:99` must not force the default over the
+          // reader's stored 5x.
+          const rwW = Number(rawW);
+          const listW = G.FaoRiversLayer && G.FaoRiversLayer.WEIGHT_CHOICES;
+          if (Array.isArray(listW) && listW.indexOf(rwW) >= 0) {
+            state.riversWeight = rwW;
+          }
+        }
+      }
+      // `riverwidth=3` — the Natural Earth rivers' thickness, on its
+      // own segment (it has no level to ride with, and `rivers=` is
+      // the FAO network's). Same rule: offered values only.
+      const riverWidth = p.match(/^riverwidth=(\d+)/);
+      if (riverWidth) {
+        const list = G.RiverLayer && G.RiverLayer.WEIGHT_CHOICES;
+        const rw = Number(riverWidth[1]);
+        if (Array.isArray(list) && list.indexOf(rw) >= 0) {
+          state.riverWidth = rw;
+        }
       }
       // `basins=<level>` — the hydrological basins' detail level. The
       // same grammar, the same reason: "major" and "internal" are

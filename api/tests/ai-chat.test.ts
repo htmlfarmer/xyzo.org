@@ -22,7 +22,8 @@
 //   3. /api/ai/chat returns via:"primary" when hivv.org is reachable
 //   4. /api/ai/chat returns via:"fallback" when primary is unreachable
 //      (skipped unless XYO_FORCE_FALLBACK_TEST=1)
-//   5. /api/ai/chat response latency is < 25s (the XYZO_AI_TIMEOUT)
+//   5. /api/ai/chat answers within XYZO_AI_TIMEOUT — read from .env, so
+//      the gate tracks the route's real budget instead of a stale literal
 
 import { describe, test, expect, beforeAll } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -31,8 +32,12 @@ import { resolve } from "node:path";
 const API_BASE = process.env.XYZO_API_BASE ?? "http://localhost:3008";
 const PRIMARY_URL =
   process.env.XYZO_AI_PRIMARY_URL ?? "http://localhost:3011/v1/chat/completions";
+// Default must be an endpoint that ANSWERS: 192.168.1.3 is this host and
+// nothing listens on 8888 (the legacy gemma box is gone), so the old value
+// was a dead fallback dressed up as a live one — the same defect the route
+// shipped with. Kept for the manual fallback test's documentation.
 const FALLBACK_URL =
-  process.env.XYZO_AI_FALLBACK_URL ?? "http://192.168.1.3:8888/v1/chat/completions";
+  process.env.XYZO_AI_FALLBACK_URL ?? "http://localhost:8090/v1/chat/completions";
 
 const ENV_PATH = resolve(__dirname, "../.env");
 const ENV_EXAMPLE_PATH = resolve(__dirname, "../.env.example");
@@ -41,6 +46,18 @@ const AI_CHAT_TS = readFileSync(
   "utf8",
 );
 
+
+// The AI budget the route actually enforces. Read from the same env var
+// the route reads, so the test cannot drift from the thing it tests.
+const AI_TIMEOUT_MS = (() => {
+  try {
+    const env = readFileSync(ENV_PATH, "utf8");
+    const m = env.match(/^XYZO_AI_TIMEOUT=(\d+)/m);
+    return m ? Number(m[1]) : 90000;
+  } catch {
+    return 90000;
+  }
+})();
 describe("AI env vars must be explicit in .env + .env.example", () => {
   test(".env.example lists all four XYZO_AI_* vars (no defaults-only)", () => {
     const example = readFileSync(ENV_EXAMPLE_PATH, "utf8");
@@ -117,7 +134,12 @@ describe("/api/ai/chat routes through primary when reachable", () => {
         message: "Reply with just the word routing-check",
         stream: false,
       }),
-      signal: AbortSignal.timeout(30000),
+      // The transport must express the SAME budget the assertions do.
+      // Hard-coded 30 000 aborted the fetch before XYZO_AI_TIMEOUT (90 000)
+      // could ever be reached, so a legitimately slow reasoning answer in
+      // the 30-90 s window failed the suite while the widened assertions
+      // above it stayed unreachable — dead gates on both sides.
+      signal: AbortSignal.timeout(AI_TIMEOUT_MS),
     });
     const elapsed = Date.now() - t0;
     expect(res.status).toBe(200);
@@ -128,11 +150,15 @@ describe("/api/ai/chat routes through primary when reachable", () => {
     };
     expect(body.via).toBe("primary");
     expect(body.response).toBeTruthy();
-    expect(body.latency_ms).toBeLessThan(25000); // XYZO_AI_TIMEOUT
+    // The gate is the TIMEOUT, read from the same env the route reads.
+    // It was hard-coded to 25 000 ms while XYZO_AI_TIMEOUT is 90 000: a
+    // reasoning model that needs ~20 s of thinking before its first token
+    // was one slow node away from failing its own health check.
+    expect(body.latency_ms).toBeLessThan(AI_TIMEOUT_MS);
     // elapsed is wall-clock including fallback if primary fails —
     // if it exceeds the timeout, the breaker is probably open.
-    expect(elapsed).toBeLessThan(30000);
-  }, { timeout: 35000 });
+    expect(elapsed).toBeLessThan(AI_TIMEOUT_MS + 15000);
+  }, { timeout: AI_TIMEOUT_MS + 15000 });
 
   test("primary URL is reachable independently (catches hivv.org down before xyzo-api routes around it)", async () => {
     if (skipReason) {
@@ -143,14 +169,11 @@ describe("/api/ai/chat routes through primary when reachable", () => {
     // /api/ai/chat test above passed via:"primary", something is
     // very weird (proxy magic) and worth a human look.
     try {
-      const res = await fetch(PRIMARY_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: "gemma-3-27b",
-          messages: [{ role: "user", content: "ping" }],
-          stream: false,
-        }),
+      const res = await fetch(PRIMARY_URL.replace(/\/chat\/completions$/, '/models'), {
+        // GET /v1/models — the gateway answers it immediately. A chat
+        // completion would ask the REASONING model to think for ~20 s
+        // before it says anything, which is not a reachability check.
+        method: "GET",
         signal: AbortSignal.timeout(5000),
       });
       expect([200, 400, 422]).toContain(res.status); // 400/422 = malformed payload but reachable
@@ -185,10 +208,10 @@ describe("/api/ai/chat fallback path", () => {
       body: JSON.stringify({
         message: "fallback probe — reply with the word fallback-confirmed",
       }),
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(AI_TIMEOUT_MS),
     });
     const elapsed = Date.now() - t0;
-    expect(elapsed).toBeLessThan(30000);
+    expect(elapsed).toBeLessThan(AI_TIMEOUT_MS + 15000);
     if (res.status === 200) {
       const body = (await res.json()) as { via?: string };
       expect(body.via).toBe("fallback");
@@ -200,5 +223,5 @@ describe("/api/ai/chat fallback path", () => {
       );
       expect([502, 503, 504]).toContain(res.status);
     }
-  }, { timeout: 35000 });
+  }, { timeout: AI_TIMEOUT_MS + 15000 });
 });

@@ -30,7 +30,7 @@
 (function () {
   "use strict";
 
-  const V = "202611300626";
+  const V = "202612031036";
   const q = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + V;
 
   // field-bake.js owns the canonical Web-Mercator bake and the ramp.
@@ -192,6 +192,64 @@
       // is neither the flat map's default (1) nor any of its choices.
       "line-width": basinWeight(),
     };
+  }
+
+  // ── the RIVERS' WIDTH — the same four choices as the flat map ────────
+  //
+  // river-layer.js ships WEIGHT_CHOICES = [1, 2, 3, 5] with
+  // DEFAULT_WEIGHT = 1, persisted in "xyzo.rivers.weight". The globe
+  // had NONE of it: the stroke was a hardcoded 1.1 px, the store was
+  // never read and there was no chip to change it — so a reader who
+  // thickened the rivers in 2D came back to a hairline in 3D and could
+  // not fix it from here.
+  //
+  // MIRRORED from river-layer.js rather than imported (the flat module
+  // needs a Leaflet map to load), and a test asserts the two lists stay
+  // identical — a second source of truth nothing checks is how they
+  // drift.
+  const RIVER_WEIGHTS = [1, 2, 3, 5];
+  const RIVER_DEFAULT_WEIGHT = 1;
+  // The globe's own published width for this layer — the flat map's
+  // multiplier scales it, so 1x is exactly what always shipped.
+  const RIVER_BASE_WIDTH = 1.1;
+
+  // A SHARED LINK's thickness, captured HERE — at module load, before
+  // the map exists and therefore before any paint is built. Capturing
+  // it later (the way the basin level is read, inside loadBasins())
+  // would be too late: paint: is evaluated when this file runs, so a
+  // link's width has to be known by then or the layer is added at the
+  // reader's stored width and only a chip click corrects it.
+  // location.hash is still the INCOMING one at this point — nothing in
+  // this file rewrites it until the style's load HANDLER runs, which is
+  // async (the gate in globe.bun.test.js finds that handler by its
+  // first occurrence, so this comment must not spell it out).
+  //
+  // A link is a VIEW: it wins for this view and never touches the
+  // reader's own stored choice (null means "no link said anything").
+  let linkRiverWidth = null;
+  (function captureRiverWidthFromLink() {
+    try {
+      const part = (location.hash || "").replace(/^#/, "").split("/")
+        .find((p) => p.indexOf("riverwidth=") === 0);
+      if (!part) return;
+      const w = Number(part.slice("riverwidth=".length));
+      // The flat map's own choice set, so the two views agree about
+      // what a legal thickness is.
+      if (RIVER_WEIGHTS.indexOf(w) >= 0) linkRiverWidth = w;
+    } catch (_) { /* no link, or storage refused */ }
+  })();
+
+  function riverWeight() {
+    // A link that named a thickness wins for this view; otherwise the
+    // reader's own stored thickness.
+    if (linkRiverWidth != null) return linkRiverWidth;
+    let raw = null;
+    try { raw = localStorage.getItem("xyzo.rivers.weight"); } catch (_) { /* private mode */ }
+    const n = Number(raw);
+    // Same validation setWeight() uses on the flat side: an unknown
+    // value (hand-edited storage, a future caller) falls back rather
+    // than painting a line that vanishes or a wall.
+    return RIVER_WEIGHTS.indexOf(n) >= 0 ? n : RIVER_DEFAULT_WEIGHT;
   }
 
   // ── overlays ──────────────────────────────────────────────────────────
@@ -412,7 +470,14 @@
       // always shipped at. (The flat map's river-layer uses 0.9 *
       // state.opacity, so drop this to 0.9 if you want the two views to
       // match rather than to stay put.)
-      paint: { "line-color": "#3b82f6", "line-width": 1.1, "line-opacity": 1.0 },
+      // The reader's chosen THICKNESS, from the SAME store the flat
+      // map writes — the old literal 1.1 was neither the flat map's
+      // default nor any of its choices, so a 5x set in 2D changed
+      // nothing here. Scaled, not replaced: 1x is exactly what has
+      // always shipped.
+      paint: { "line-color": "#3b82f6",
+               "line-width": RIVER_BASE_WIDTH * riverWeight(),
+               "line-opacity": 1.0 },
     },
     {
       key: "basins",
@@ -2623,6 +2688,58 @@
         }
         row.insertAdjacentElement("afterend", wrap);
       }
+
+      // The rivers get a THICKNESS switcher — the one setting the flat
+      // map's legend offers (river-layer.js), under the same single
+      // checkbox. It writes the FLAT MAP's own store key, so a choice
+      // made in 3D is the map 2D draws on the way back: the setting is
+      // shared, only the STYLE differs between the views — the exact
+      // contract the basin chips above follow.
+      if (o.key === "rivers") {
+        const wrap = document.createElement("div");
+        wrap.className = "globe-ov-props";
+        wrap.setAttribute("role", "group");
+        wrap.setAttribute("aria-label", "River line thickness");
+
+        // The paint was built ONCE when this file ran, so a chip click
+        // has to push the new width onto the live layer itself.
+        const repaintRivers = () => {
+          if (map.getLayer("rivers")) {
+            map.setPaintProperty("rivers", "line-width",
+              RIVER_BASE_WIDTH * riverWeight());
+          }
+        };
+
+        const current = riverWeight();
+        for (const w of RIVER_WEIGHTS) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.dataset.riverWeight = String(w);
+          b.title = w + "\u00d7 as thick";
+          b.textContent = w + "\u00d7";
+          b.setAttribute("aria-pressed", String(w === current));
+          b.className = w === current ? "active" : "";
+          b.addEventListener("click", () => {
+            // The SAME validation setWeight() uses on the flat side, so
+            // the two views can never disagree about what is legal.
+            const n = Number(w);
+            const valid = RIVER_WEIGHTS.indexOf(n) >= 0 ? n : RIVER_DEFAULT_WEIGHT;
+            try { localStorage.setItem("xyzo.rivers.weight", String(valid)); } catch (_) {}
+            // The reader's own click ends the link's override for this
+            // view, or the chip would repaint and then read the
+            // sender's thickness straight back on the next frame.
+            linkRiverWidth = valid;
+            for (const other of wrap.querySelectorAll("[data-river-weight]")) {
+              const on = other === b;
+              other.classList.toggle("active", on);
+              other.setAttribute("aria-pressed", String(on));
+            }
+            repaintRivers();
+          });
+          wrap.appendChild(b);
+        }
+        row.insertAdjacentElement("afterend", wrap);
+      }
     }
 
     // Fill the mag chips if meta.json beat us here; loadMag() calls it
@@ -2818,7 +2935,11 @@
   // Everything the globe's own writer emits is excluded, so a carried
   // part can never fight a live one: overlay=/proj=/iso=/isoSrc= are the
   // globe's, and the head is its position.
-  const GLOBE_OWNED_PREFIXES = ["overlay=", "proj=", "iso=", "isoSrc=", "basins=", "markers="];
+  // "riverwidth=" joined this list when the globe gained its own
+  // thickness chips: the globe draws these rivers, so its writer owns
+  // the segment and the carried copy must not fight the live one (the
+  // same reason "basins=" is here).
+  const GLOBE_OWNED_PREFIXES = ["overlay=", "proj=", "iso=", "isoSrc=", "basins=", "markers=", "riverwidth="];
   function flatOnlyParts(raw) {
     const parts = String(raw || "").replace(/^#/, "").split("/").slice(1);
     const out = [];
@@ -2892,6 +3013,15 @@
           seg += `:${encodeURIComponent(sch)}:${wt}`;
         }
         h += seg;
+      }
+      // The Natural Earth rivers' THICKNESS, written whenever that
+      // overlay is on — this view draws those rivers, so its own link
+      // has to say how thick they are, and going home must not lose
+      // it. Read through the same accessor the paint uses, so the link
+      // says what this view is actually drawing.
+      const riverState = overlayState["rivers"];
+      if (riverState && riverState.enabled) {
+        h += `/riverwidth=${riverWeight()}`;
       }
       h += flatOnlyParts(INCOMING_HASH);
       if (location.hash !== h) history.replaceState(null, "", h);

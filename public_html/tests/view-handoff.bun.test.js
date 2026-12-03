@@ -329,7 +329,7 @@ describe("what the globe cannot draw rides home in the back link", () => {
     // segment neither view can honour, and must not shadow the live
     // one on the way through.
     expect(globeJs).toMatch(
-      /const GLOBE_OWNED_PREFIXES = \["overlay=", "proj=", "iso=", "isoSrc=", "basins=", "markers="\]/);
+      /const GLOBE_OWNED_PREFIXES = \["overlay=", "proj=", "iso=", "isoSrc=", "basins=", "markers=", "riverwidth="\]/);
     // and the carried parts must be the ones the globe does NOT write,
     // or a live value could be shadowed by a stale one.
     expect(globeJs).toMatch(/function flatOnlyParts\(raw\)/);

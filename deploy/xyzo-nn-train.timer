@@ -1,0 +1,24 @@
+[Unit]
+Description=Xyzo NN training daily
+Requires=xyzo-nn-train.service
+
+[Timer]
+## 04:20 is deliberately OFF every collision on this box:
+##   :00  xyzo-fetcher + isobars + pressure-delta + weather-archive
+##   :09/:24  tempmap + windmap + nn-batch-links
+##   :13  nlp-extract
+##   :17  story-link
+##   :21  trending (the 27-minute DB job) + graph-features
+##   :23  ocean-currents
+##   :30/:45  fetcher tiers
+## and after the 03:00 nightly + backup have had their turn.
+OnBootSec=30min
+OnUnitActiveSec=24h
+OnCalendar=*-*-* 04:20:00
+Persistent=true
+AccuracySec=5m
+RandomizedDelaySec=300
+Unit=xyzo-nn-train.service
+
+[Install]
+WantedBy=timers.target

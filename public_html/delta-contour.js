@@ -163,9 +163,24 @@
     const rows = grid.rows | 0;
     if (!cols || !rows) return [];
 
-    // The value at a corner, with the row measured from the TOP so the
-    // cell walk is in screen order (north to south). The grid is stored
-    // south-first, so row 0 of the data is the LAST row of the walk.
+    // The value at a corner. The walk runs in the GRID's OWN order —
+    // row 0 = the SOUTH row — exactly like the proven server-side
+    // implementation (worker/isobars.py::marching_squares: y0 =
+    // lats[:-1], y = lats[row], row 0 = southernmost), and the output
+    // at the end of this function maps a row to its latitude directly.
+    //
+    // THE ROW MUST NOT BE FLIPPED HERE. This walk used to measure the
+    // row "from the TOP" (north to south) so the cells were visited in
+    // screen order, while the OUTPUT mapped the row with the south-first
+    // formula `latMin + row * latStep`. Two flips and one unflipped
+    // conversion is ONE FLIP TOO FEW — and the missing one was the
+    // output, so every line of the change map was drawn at the MIRROR
+    // latitude of the equator. Measured live (2026-11-30, the owner's
+    // own `delta=24h` link): a viewport of 18°N…56°N received lines
+    // spanning 57°S…14°N — 5 % of drawn vertices inside it — and
+    // viewports wholly inside EITHER hemisphere got 0 %. Only
+    // equator-crossing and world views showed anything at all, which is
+    // why it read as "missing in the north, holes when panning".
     //
     // The COLUMN WRAPS: the grid is periodic, so column 359's
     // neighbour is column 0 — and a viewport that runs off one edge of
@@ -174,12 +189,13 @@
       let cc = c;
       if (cc < 0) cc += cols;
       else if (cc >= cols) cc -= cols;
-      return values[(rows - 1 - r) * cols + cc];
+      return values[r * cols + cc];
     };
 
-    // The cells to walk, in WALK rows (0 = north). The caller's range is
-    // in DATA rows (0 = south), so it is flipped here — once, and in one
-    // place, rather than in every caller's arithmetic.
+    // The cells to walk: DATA rows directly. The caller's cellRange is
+    // in data rows (0 = south) — see cellRangeFor() — and so is the
+    // output below, so there is ONE vocabulary here and no conversion
+    // to forget a third time.
     //
     // The COLUMNS are walked as a possibly WRAPPING span: the grid is
     // periodic, so a viewport that runs off one edge comes back on the
@@ -187,14 +203,20 @@
     // are what a viewport really cuts, and they are what the reader's
     // latitude bounds.
     let rStart = 0, rEnd = rows - 1;
-    let cStart = 0, cSpan = cols - 1;
+    // EVERY column, including the wrap cell (cols-1 → cols): that cell
+    // is the only one spanning the 359→0 seam, and without it the
+    // no-range walk leaves a one-degree gap at the dateline that the
+    // cellRange walk does not have — so "the whole grid" and "a range
+    // covering the whole grid" were two different charts.
+    let cStart = 0, cSpan = cols;
     const cr = opts && opts.cellRange;
     if (cr) {
-      // The walk's row r spans the DATA rows (rows-1-r) and (rows-2-r),
-      // so the cells that touch the data rows [r0, r1] are the walk's
-      // rows [rows-1-r1 … rows-r0].
-      rStart = Math.max(0, Math.min(rows - 2, rows - 1 - cr.r1));
-      rEnd = Math.max(rStart + 1, Math.min(rows - 1, rows - cr.r0));
+      // The cells that touch the data rows [r0, r1] are the cells
+      // [r0 … r1]: cell r spans the data rows r and r+1, so the last
+      // cell needed is r1 (clamped — cell rows-1 does not exist, and
+      // cell rows-2 already covers the last row).
+      rStart = Math.max(0, Math.min(rows - 2, cr.r0));
+      rEnd = Math.max(rStart + 1, Math.min(rows - 1, cr.r1 + 1));
       // The cells are the columns [c0 … c1]; a cell covers the columns
       // c and c+1, and cellRangeFor already pads the range by one
       // column on each side.
@@ -278,13 +300,64 @@
     // marching squares stores a segment in whichever direction its case
     // listed the edges, so half of them run the other way. A walk that
     // only looked at the start index stopped at the first join.
+    // Both indexes are consulted WITHOUT allocating a combined array:
+    // this runs once per piece of every line, at 0.1 hPa over the world
+    // that is tens of thousands of times, and a concat per lookup was
+    // measurable (+209 ms on the world contour's worst long task).
     const nextFrom = (x, y) => {
       const k = key(x, y);
-      const candidates = (starts.get(k) || []).concat(ends.get(k) || []);
-      for (const seg of candidates) {
-        if (used.has(seg)) continue;
-        if (key(seg[0], seg[1]) === k) return seg;
-        if (key(seg[2], seg[3]) === k) return [seg[2], seg[3], seg[0], seg[1]];
+      const fwd = starts.get(k);
+      if (fwd) {
+        for (const seg of fwd) {
+          if (used.has(seg)) continue;
+          if (key(seg[0], seg[1]) === k) return seg;
+          if (key(seg[2], seg[3]) === k) return [seg[2], seg[3], seg[0], seg[1]];
+        }
+      }
+      const back = ends.get(k);
+      if (back) {
+        for (const seg of back) {
+          if (used.has(seg)) continue;
+          if (key(seg[0], seg[1]) === k) return seg;
+          if (key(seg[2], seg[3]) === k) return [seg[2], seg[3], seg[0], seg[1]];
+        }
+      }
+      return null;
+    };
+    // …and the same question asked at the chain's START: a piece that
+    // ENDS where our chain begins, or BEGINS there (then it is
+    // prepended reversed).
+    //
+    // WHY BOTH ENDS, AND WHY IT IS LOAD-BEARING. The walk used to grow
+    // FORWARD only, and the first piece of a line taken in cell order
+    // sometimes points AT the line's dead end — its forward extension
+    // finds nothing, the piece is marked used and then DISCARDED, and
+    // every later piece of that line finds its neighbour already used:
+    // the whole line cascades away. Whether a line survived therefore
+    // depended on which direction its cases happened to list. Measured
+    // (2026-11-30): a grid whose value grows with the row contours to
+    // ZERO lines that way — and on the real change map that is a line
+    // the reader should see and does not: a hole in the chart.
+    // Growing BOTH ends makes each connected component become exactly
+    // one chain whatever the directions are, and each piece is consumed
+    // once, so it is still linear.
+    const prevFrom = (x, y) => {
+      const k = key(x, y);
+      const ending = ends.get(k);
+      if (ending) {
+        for (const seg of ending) {
+          if (used.has(seg)) continue;
+          if (key(seg[2], seg[3]) === k) return seg;
+          if (key(seg[0], seg[1]) === k) return [seg[2], seg[3], seg[0], seg[1]];
+        }
+      }
+      const starting = starts.get(k);
+      if (starting) {
+        for (const seg of starting) {
+          if (used.has(seg)) continue;
+          if (key(seg[2], seg[3]) === k) return seg;
+          if (key(seg[0], seg[1]) === k) return [seg[2], seg[3], seg[0], seg[1]];
+        }
       }
       return null;
     };
@@ -292,13 +365,31 @@
       if (used.has(seg)) continue;
       const chain = [seg];
       used.add(seg);
-      for (let guard = 0; guard < 100000; guard++) {
+      // Grow forward from the tail and backward from the head until
+      // neither end moves. Every iteration consumes one unused piece,
+      // so the loop is bounded by the number of pieces.
+      let grew = true;
+      while (grew) {
+        grew = false;
         const last = chain[chain.length - 1];
         const next = nextFrom(last[2], last[3]);
-        if (!next) break;
-        used.add(next);
-        chain.push(next);
+        if (next) {
+          used.add(next);
+          chain.push(next);
+          grew = true;
+          continue;
+        }
+        const first = chain[0];
+        const prev = prevFrom(first[0], first[1]);
+        if (prev) {
+          used.add(prev);
+          chain.unshift(prev);
+          grew = true;
+        }
       }
+      // A chain of one piece is a component of one: nothing connects
+      // to it (both indexes were consulted to exhaustion), so it is a
+      // sub-cell fragment and is dropped, as it always was.
       if (chain.length < 2) continue;
       const pts = [];
       for (const s of chain) pts.push([s[0], s[1]]);
@@ -307,6 +398,13 @@
     }
 
     // ── to [lng, lat] ────────────────────────────────────────────────
+    // rr IS the grid's own row (0 = south), so the latitude is the
+    // grid's own formula — the same y = latMin + row * latStep the
+    // server uses. Do NOT "flip" this to rows-1-rr: the walk already
+    // runs south-first (see at() above), and flipping only this — or
+    // only the walk — draws the whole change map mirrored about the
+    // equator. The behavioural test "a line sits at its TRUE latitude"
+    // in delta-contour.bun.test.js fails either way round.
     const out = [];
     for (const pts of lines) {
       if (pts.length < 2) continue;

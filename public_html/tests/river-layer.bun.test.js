@@ -289,3 +289,136 @@ describe("river layer — HUD sampling", () => {
     expect(layer.sampleAt({ lat: 48, lng: 16.5 })).toBe("Danube");
   });
 });
+
+describe("river layer — LINE THICKNESS (the basins' control, on the rivers)", () => {
+  const stylesCss = readFileSync(join(root, "styles.css"), "utf8");
+
+  // The module, with a store and a document, driven the way the names
+  // switch is driven below: this is the gate, not a source-shape check.
+  function run(store) {
+    const doc = {
+      querySelector: () => null,
+      getElementById: () => null,
+      createElement: () => ({ className: "", style: {}, setAttribute() {},
+                              appendChild() {}, querySelector: () => null,
+                              querySelectorAll: () => [] }),
+      body: { appendChild() {} },
+      addEventListener() {},
+    };
+    const win = { localStorage: store };
+    const fn = new Function("window", "localStorage", "document", riverJs);
+    fn(win, store, doc);
+    // ensurePane() reads the pane BACK after creating it, so the stub
+    // has to remember it — the same shape the names test uses.
+    const panes = {};
+    win.RiverLayer.init({
+      createPane(name) { panes[name] = { name, style: {} }; return panes[name]; },
+      getPane(name) { return panes[name] || null; },
+      on() {}, getZoom() { return 5; },
+      getContainer: () => ({ appendChild() {} }),
+      hasLayer: () => false, addLayer() {}, removeLayer() {},
+    });
+    return win.RiverLayer;
+  }
+  const empty = () => ({ getItem: () => null, setItem() {}, removeItem() {} });
+
+  test("a fresh reader gets 1x, and their own choice is kept", () => {
+    expect(run(empty()).getWeight(), "the default must be the published width")
+      .toBe(1);
+
+    const chosen = { getItem: (k) => (k === "xyzo.rivers.weight" ? "5" : null),
+                     setItem() {}, removeItem() {} };
+    expect(run(chosen).getWeight(), "an explicit choice must be honoured")
+      .toBe(5);
+  });
+
+  test("an unknown thickness never reaches the map or the store", () => {
+    // A hand-edited localStorage must not be able to paint a 0 px or
+    // NaN line (which vanishes) or a 999 px one (which is a wall) —
+    // the same rule the basin layer's setWeight() follows.
+    for (const bad of ["999", "0", "-3", "abc", ""]) {
+      const store = { getItem: (k) => (k === "xyzo.rivers.weight" ? bad : null),
+                      setItem(k, v) { this[k] = v; }, removeItem() {} };
+      expect(run(store).getWeight(), `stored "${bad}"`).toBe(1);
+    }
+
+    const layer = run(empty());
+    expect(layer.setWeight(999)).toBe(1);
+    expect(layer.getWeight()).toBe(1);
+  });
+
+  test("the reader's own stored choice survives a VIEW", () => {
+    // A link is a view, not a settings change: setWeight(...,
+    // {persist:false}) applies the thickness without rewriting the
+    // reader's preference. The source-shape version of this assertion
+    // (looking for `if (persist)`) passes against code that computes
+    // persist unconditionally — so the STORE is read back here.
+    //
+    // The store is a real key-value map (seeded as a property, not
+    // hidden in a closure): a fake whose getItem answers from a
+    // closure cannot tell a write from a non-write, and the assertion
+    // would pass either way.
+    const store = {
+      "xyzo.rivers.weight": "3",
+      getItem(k) { return k in this ? this[k] : null; },
+      setItem(k, v) { this[k] = String(v); },
+      removeItem(k) { delete this[k]; },
+    };
+    const layer = run(store);
+
+    layer.setWeight(5, { persist: false });
+    expect(layer.getWeight(), "the view must be APPLIED").toBe(5);
+    expect(store["xyzo.rivers.weight"],
+      "and must not overwrite the reader's own choice").toBe("3");
+
+    layer.setWeight(2);
+    expect(store["xyzo.rivers.weight"], "a real choice is remembered")
+      .toBe("2");
+  });
+
+  test("the thickness reaches the STROKE — and keeps the rank hierarchy", () => {
+    const layer = run(empty());
+    // Rank 1 is the Amazon (3.2 px), rank 12 a creek (0.5 px). A
+    // MULTIPLIER grows both by the same factor, so a creek can never
+    // become as fat as the Amazon — which is why this control is not a
+    // pixel count the way the basins' is.
+    const big1 = layer._styleFor({ properties: { scalerank: 1 } }, 6).weight;
+    const small1 = layer._styleFor({ properties: { scalerank: 12 } }, 6).weight;
+    expect(big1).toBeCloseTo(3.2, 6);
+    expect(small1).toBeGreaterThan(0);
+    expect(big1).toBeGreaterThan(small1, "the hierarchy must survive");
+
+    layer._state.weight = 5;
+    const big5 = layer._styleFor({ properties: { scalerank: 1 } }, 6).weight;
+    const small5 = layer._styleFor({ properties: { scalerank: 12 } }, 6).weight;
+    expect(big5).toBeCloseTo(big1 * 5, 6);
+    expect(small5).toBeCloseTo(small1 * 5, 6);
+    // The hierarchy is still there after scaling.
+    expect(big5).toBeGreaterThan(small5);
+
+    // The zoom bump (a line is drawn fatter once the map is close
+    // enough for it to matter) is untouched by the multiplier.
+    layer._state.weight = 1;
+    const at8 = layer._styleFor({ properties: { scalerank: 1 } }, 8).weight;
+    expect(at8).toBeCloseTo(3.2 * 1.15, 6);
+  });
+
+  test("the legend offers the thickness, and the row is styled", () => {
+    // The chips live in the layers dropdown — the one place a layer's
+    // own options live — and they are wired by delegation from the
+    // legend host, exactly like the names switch above.
+    expect(riverJs).toMatch(/river-weight-row/);
+    expect(riverJs).toMatch(/river-weight-btn/);
+    expect(riverJs).toMatch(/querySelectorAll\("\.river-weight-btn"\)/);
+    expect(riverJs).toMatch(/setWeight:/);
+    expect(riverJs).toMatch(/getWeight:/);
+    // The chips reuse the house chip class so they look like every
+    // other chip row on the site…
+    expect(riverJs).toMatch(/class="soil-prop-btn river-weight-btn/);
+    // …and that class has to actually be styled for them, or they
+    // render as bare default buttons.
+    expect(stylesCss).toMatch(/\.river-weight-row\s*,/);
+    expect(stylesCss).toMatch(/\.river-weight-row \.soil-prop-btn/);
+  });
+});
+

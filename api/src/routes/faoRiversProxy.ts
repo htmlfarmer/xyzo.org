@@ -125,8 +125,14 @@ function placeholder(reason: string) {
 // key includes the level because the detail level is a different picture.
 const CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
-function cachePath(level: string, edition: string, z: number, y: number, x: number) {
-  return path.join(CACHE_DIR, edition, level, String(z), String(y), `${x}.png`);
+function cachePath(level: string, edition: string, z: number, y: number, x: number,
+                   weight: number) {
+  // A thicker tile is a DIFFERENT PICTURE, so it is a different file —
+  // but the default (1x) keeps the EXACT path it has always had, so
+  // every tile already on disk stays valid and a reader who never
+  // touches the control writes nothing new.
+  const dir = weight === DEFAULT_WEIGHT ? level : `${level}/w${weight}`;
+  return path.join(CACHE_DIR, edition, dir, String(z), String(y), `${x}.png`);
 }
 
 async function readCache(file: string): Promise<Buffer | null> {
@@ -220,7 +226,48 @@ async function sweepExpired(): Promise<void> {
 // the bbox in the same CRS the grid is in.
 const R = 20037508.34;   // the Web Mercator half-circumference
 
-function upstreamUrl(meta: Meta, level: Level, z: number, y: number, x: number): string {
+// ── LINE THICKNESS ─────────────────────────────────────────────────────
+//
+// The map offers a thickness control on this layer (1x / 2x / 3x / 5x —
+// the same control the hydrological basins have). The lines are drawn
+// INTO the PNG by the publisher's WMS, so a thicker picture is a
+// different render: the stroke widths in the SLD are multiplied by the
+// requested factor here, server-side.
+//
+// **ONLY THE TWO NUMBERS THAT DESCRIBE THICKNESS MOVE.** Every rule,
+// filter, colour and dash PATTERN is the published SLD's, unchanged —
+// this is a transform of one file, not a second stylesheet, so the map
+// can never drift from the cartography the legend describes.
+//
+// THE DASH SCALES TOO. An intermittent reach is a 0.45 px line with a
+// "4 4" dash: at 5x the stroke would be 2.25 px under 4 px dashes —
+// beads, not a dashed river.
+const WEIGHT_CHOICES = [1, 2, 3, 5];
+const DEFAULT_WEIGHT = 1;
+
+export function scaleSld(body: string, k: number): string {
+  if (!body || !k || k === DEFAULT_WEIGHT) return body;
+  const times = (v: string) => String(Number((Number(v) * k).toFixed(3)));
+  return body
+    .replace(/(<CssParameter name="stroke-width">)([\d.]+)(<\/CssParameter>)/g,
+      (_m, a, v, c) => a + times(v) + c)
+    .replace(/(<CssParameter name="stroke-dasharray">)([\d. ]+)(<\/CssParameter>)/g,
+      (_m, a, v, c) => a + v.trim().split(/\s+/).map(times).join(" ") + c);
+}
+
+// The weight a request asks for. An unknown value (a hand-edited URL,
+// a future client) is NOT a 400: a tile error would, after five of
+// them, push the client onto the degraded direct-WMS path — a wrong
+// thickness must never be able to break the layer. It falls back to the
+// published width instead, which is what the URL meant before this
+// parameter existed.
+export function weightOf(v: string | undefined): number {
+  const n = Number(v);
+  return WEIGHT_CHOICES.includes(n) ? n : DEFAULT_WEIGHT;
+}
+
+function upstreamUrl(meta: Meta, level: Level, z: number, y: number, x: number,
+                     weight: number): string {
   const n = 2 ** z;
   // The tile's Mercator square: x from the west, y from the north.
   const bx = (x / n) * 2 * R - R;
@@ -240,7 +287,7 @@ function upstreamUrl(meta: Meta, level: Level, z: number, y: number, x: number):
     SRS: "EPSG:3857",
     FORMAT: "image/png",
     TRANSPARENT: "true",
-    sld_body: meta.sld.body,
+    sld_body: scaleSld(meta.sld.body, weight),
   });
   if (level.filter) p.set("CQL_FILTER", level.filter);
   return `${WMS_URL}?${p.toString()}`;
@@ -291,12 +338,13 @@ faoRiversProxyRoute.get("/tile/fao-rivers/:level/:z/:y/:x", async (c) => {
   if (z < 0 || z > 15) return c.json({ error: "bad_zoom" }, 400);
   const span = 1 << z;
   if (x < 0 || y < 0 || x >= span || y >= span) return c.json({ error: "bad_tile" }, 400);
+  const weight = weightOf(c.req.query("w"));
 
   // ── the disk cache first ────────────────────────────────────────────
   // The sweeper runs at most once an hour and only removes tiles that
   // are past the same age `readCache()` honours.
   void sweepExpired();
-  const file = cachePath(level.id, editionOf(meta), z, y, x);
+  const file = cachePath(level.id, editionOf(meta), z, y, x, weight);
   const cached = await readCache(file);
   if (cached && cached.byteLength > 0) {
     return new Response(cached, {
@@ -311,7 +359,7 @@ faoRiversProxyRoute.get("/tile/fao-rivers/:level/:z/:y/:x", async (c) => {
 
   // ── the publisher ───────────────────────────────────────────────────
   try {
-    const res = await fetch(upstreamUrl(meta, level, z, y, x), {
+    const res = await fetch(upstreamUrl(meta, level, z, y, x, weight), {
       headers: { "User-Agent": "xyzo-rivers-proxy/1.0 (+https://xyzo.org)" },
       signal: AbortSignal.timeout(60_000),
     });

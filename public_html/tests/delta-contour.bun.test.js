@@ -40,8 +40,21 @@ describe("the delta contour", () => {
     const grid = { cols, rows, latMin: 0, latStep: 1, lonMin: 0, lonStep: 1, scale: 1 };
     const items = contourAt(values, grid, 15);
     expect(items.length).toBeGreaterThan(0);
-    // The line is at longitude 1.5 (the grid's lonMin + 1.5 * lonStep).
-    for (const it of items) {
+    // The SLOPE line is at longitude 1.5 (the grid's lonMin + 1.5 * lonStep).
+    //
+    // This synthetic field also JUMPS at the seam — its last column is
+    // 30 and its first is 0 — so the wrap cell contours that
+    // discontinuity as a second line at longitude 3.5. That is
+    // correct: the real delta field is continuous across the dateline
+    // and has no such line. It appears only because the whole-grid
+    // walk used to skip the wrap cell entirely, which left a
+    // one-degree gap at the seam that the cell-range walk did not
+    // have (the two walks are required to be the same chart).
+    const slope = items.filter((it) =>
+      it.coordinates.every(([lng]) => Math.abs(lng - 1.5) < 0.51),
+    );
+    expect(slope.length).toBe(1);
+    for (const it of slope) {
       for (const [lng, lat] of it.coordinates) {
         expect(Math.abs(lng - 1.5)).toBeLessThan(0.51);
         expect(lat).toBeGreaterThanOrEqual(0);
@@ -62,15 +75,113 @@ describe("the delta contour", () => {
     // A straight field gives ONE line that crosses every row — not one
     // two-point segment per cell. Six rows means six crossings, so six
     // points; un-stitched, it would be FIVE separate two-point dashes.
-    expect(items.length).toBe(1);
-    expect(items[0].coordinates.length).toBe(rows);
+    //
+    // (The second line in `items` is this synthetic field's SEAM jump
+    // — 190 in its last column against 0 in its first — contoured by
+    // the wrap cell. The real delta field is continuous across the
+    // dateline and has no such line; see the slope test above.)
+    const main = items.filter((it) =>
+      it.coordinates.every(([lng]) => Math.abs(lng - 5.5) < 0.51),
+    );
+    expect(main.length).toBe(1);
+    expect(main[0].coordinates.length).toBe(rows);
     // And the points run along the crossing, in order.
-    const lats = items[0].coordinates.map((c) => c[1]);
+    const lats = main[0].coordinates.map((c) => c[1]);
     for (let i = 1; i < lats.length; i++) {
       expect(lats[i]).toBeGreaterThan(lats[i - 1]);
     }
   });
 
+  // ── THE MIRROR, AND THE CASCADE (2026-11-30) ──────────────────────
+  //
+  // Owner: *"the isometric pressure maps … dont show up for the north
+  // hemisphere but do in the south … pan around, a lot of the links are
+  // missing between the pressure lines as well, showing holes"*, on a
+  // delta=24h link. Two defects, both measured on the live site:
+  //
+  // 1. THE MIRROR. The cell walk measured rows north-to-south while
+  //    the output mapped them with the south-first formula — one flip
+  //    missing of three. Every line was drawn at -(true latitude).
+  //    Measured: a viewport of 18°N…56°N received lines spanning
+  //    57°S…14°N — 0 % of drawn vertices inside it in either
+  //    hemisphere — and only equator-crossing (85 %) and world (96 %)
+  //    views showed anything.
+  // 2. THE CASCADE. The stitch grew FORWARD only and marked a failed
+  //    one-piece chain as used, so a line whose first piece in cell
+  //    order pointed at its dead end cascaded away entirely: a grid
+  //    whose value grows with the row contoured to ZERO lines. On the
+  //    real map that is a line the reader should see and does not — a
+  //    hole.
+  //
+  // WHY THE SUITE STAYED GREEN: every field the earlier tests used was
+  //    ZONAL — a function of the COLUMN alone — which is exactly the
+  //    shape a latitude flip and a row-direction cascade cannot be seen
+  //    in. These two tests use ROW-varying fields.
+  test("a line sits at its TRUE latitude — not mirrored about the equator", () => {
+    const { contourAt } = loadContour();
+    const cols = 6, rows = 6;
+    const values = new Int16Array(cols * rows);
+    // The value grows with the DATA row (row 0 = south), so the line
+    // for `level` sits at latitude level/10 — and nowhere else. The
+    // mirror of 1.5 about (rows-1)/2 = 2.5 is 3.5, so a mirrored
+    // chart fails this unmistakably.
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) values[r * cols + c] = r * 10;
+    }
+    const grid = { cols, rows, latMin: 0, latStep: 1, lonMin: 0, lonStep: 1, scale: 1 };
+    for (const level of [5, 15, 35, 45]) {
+      const items = contourAt(values, grid, level);
+      expect(items.length).toBeGreaterThan(0);
+      const lats = items.flatMap((i) => i.coordinates.map((c) => c[1]));
+      const mean = lats.reduce((a, b) => a + b, 0) / lats.length;
+      expect(Math.abs(mean - level / 10)).toBeLessThan(0.01);
+    }
+  });
+
+  test("a CELL-RANGED contour of a NORTHERN viewport lands in the north", () => {
+    // The path the layer actually takes: cellRangeFor picks the cells
+    // of a real 360x181 globe viewport and the lines must be drawn
+    // INSIDE it — the owner's exact symptom.
+    const { contourAt, cellRangeFor } = loadContour();
+    const cols = 360, rows = 181;
+    const values = new Int16Array(cols * rows);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) values[r * cols + c] = (r - 90) * 10; // value = lat x 10
+    }
+    const grid = { cols, rows, latMin: -90, latStep: 1, lonMin: 0, lonStep: 1, scale: 10 };
+    const box = { west: -60, south: 30, east: 60, north: 50 };
+    const cr = cellRangeFor(grid, box);
+    expect(cr).not.toBeNull();
+    // Level 400 = latitude 40°N. The mirror would draw it at 40°S,
+    // outside any line this viewport could show.
+    const items = contourAt(values, grid, 400, { cellRange: cr });
+    expect(items.length).toBeGreaterThan(0);
+    for (const it of items) {
+      for (const [, lat] of it.coordinates) {
+        expect(lat).toBeGreaterThanOrEqual(28);
+        expect(lat).toBeLessThanOrEqual(52);
+      }
+    }
+  });
+
+  test("a line whose pieces run BACKWARDS in cell order still stitches into ONE", () => {
+    // The forward-only stitch cascade-dropped this exact shape: the
+    // first piece in cell order points at the line's dead end, its
+    // forward extension finds nothing, it is marked used and discarded,
+    // and every later piece then finds its neighbour already used.
+    // Measured: ZERO lines. A hole the reader can see.
+    const { contourAt } = loadContour();
+    const cols = 6, rows = 6;
+    const values = new Int16Array(cols * rows);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) values[r * cols + c] = r * 10;
+    }
+    const grid = { cols, rows, latMin: 0, latStep: 1, lonMin: 0, lonStep: 1, scale: 1 };
+    const items = contourAt(values, grid, 15);
+    // ONE line, every column's piece in it — not fragments, not none.
+    expect(items.length).toBe(1);
+    expect(items[0].coordinates.length).toBe(cols + 1);
+  });
   test("the ladder draws the CHOSEN step, and only it", () => {
     const { contourLadder } = loadContour();
     const cols = 60, rows = 20;
@@ -158,8 +269,28 @@ describe("the delta contour", () => {
     const cr = cellRangeFor(grid, { west: -10, south: -10, east: 50, north: 20 });
     expect(cr).not.toBeNull();
     const ranged = contourLadder(values, grid, [0.1], 0.1, { cellRange: cr });
-    const key = (arr) => JSON.stringify(arr.map((l) => [l.level_hpa, l.coordinates]));
+    // The LINES as a SET: the ranged walk starts at a different column
+    // than the whole-grid walk, so the two discover the same lines in a
+    // different ORDER — the content is the contract, not the array
+    // order.
+    //
+    // This comparison used to be a raw JSON equality, and it passed for
+    // a SICK reason: the old forward-only stitch cascade-dropped the
+    // dateline line in BOTH outputs, so two equally wounded answers
+    // matched. The both-ends stitch keeps it (80 lines against 40) and
+    // the no-range walk now includes the wrap cell (it used to stop at
+    // cols-1, leaving a one-degree gap at the seam the ranged walk did
+    // not have) — so the two sides are compared as the sets they are.
+    const key = (arr) =>
+      JSON.stringify(
+        arr
+          .map((l) => [l.level_hpa, l.coordinates])
+          .sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)),
+      );
     expect(key(ranged)).toBe(key(all));
+    // …and both sides really do hold the dateline line now.
+    expect(all.length).toBeGreaterThan(40);
+    expect(ranged.length).toBe(all.length);
   });
 
   test("the cell range follows the viewport and WRAPS in longitude", () => {

@@ -52,6 +52,85 @@ A close-out is **"the docs match the code and the tests are green"** —
 not "I remember what I did". The README is written *during* the change,
 not reconstructed afterwards.
 
+**Latest run (2026-11-30, THE THICKNESS IN THE URL + the 1 px bug —
+the close-out):** frontend **2034 pass / 0 fail** (118 files),
+including the new **river-weight-url.bun.test.js (11)** — the preset
+grammar is RUN (parse → read back → junk dropped → old links intact)
+and the four app.js hops plus the globe mirror are pinned by source.
+**Three existing gates were updated in the same edit they had to change
+in**: the FAO parser-shape pin, the exact-literal
+GLOBE_OWNED_PREFIXES list (AGENTS asks for that one explicitly), and a
+globe comment that contained the literal the projection gate finds by
+its first occurrence — my own comment was found instead of the handler.
+Tokens **202611302055** for every main asset and chunk, one uniform
+stamp: bumping app.js alone took two gates red, because the lazy chunks
+inside it still carried the old value — that is what
+bump_frontend.sh exists for. **THE BUG, FOUND BY MEASURING:** his link
+carried `rivers=medium:5` and the client asked for `w=5`, but **the API
+had not been restarted since before the proxy change, so `scaleSld()`
+was not in the running process** — measured, the proxy returned the
+**byte-identical PNG** for `w=1` and `w=5` (and the first two tiles I
+compared were both blank ocean, which made identical md5s look like
+confirmation). After `systemctl restart xyzo-api`: his own tile went
+**19,573 ink px / 761 opaque → 39,633 / 16,186**, and the new
+**scripts/river_thickness_check.py** drives the shipped page at his
+link twice and counts pixels: **336,038 (1x) → 708,881 (5x), 2.11x**,
+chips and state correct, `stored: None` (a link is a view), 0 console
+errors. **Q-N70 is closed — both halves**: the thickness is in the URL,
+and the 3D globe mirrors it (chips, the flat map's own store key,
+captured before the paint is built, `riverwidth=` in
+GLOBE_OWNED_PREFIXES).
+
+**Earlier the same day (2026-11-30, the RIVER LINE-THICKNESS
+control):** frontend **2022 pass / 0 fail** (116 files) — the
+previous 2012 plus **10 new** (river-layer +5, fao-rivers-layer +5);
+**api/tests/fao-rivers-proxy 15 pass** (+7, offline);
+**tests/test_river_tiles_scale.py 5 pass, mutation-checked** (restoring
+the table width takes it to 1 fail); node --check clean on both river
+layers; bash scripts/validate-api.sh OK; security_check.py
+**new=0 gated=0**. **?v= tokens 202611301456** for fao-rivers-layer.js and
+styles.css and **202611301522** for river-layer.js (it changed once
+more after the first stamp, to carry the thickness into the PNG
+export; all three immutable for a year).
+**Verified on the shipped page with Playwright:** the FAO legend
+carries **1x 2x 3x 5x**, clicking **5x** fetched **28 of 28 tiles from
+/tiles/w5/** and left weight 5, stored "5" and exactly one chip
+pressed; the Natural Earth layer's SVG **stroke-width went 0.6 -> 3**
+(exactly 5x) with **0 console errors**; scripts/fao_rivers_audit.py
+**all checks passed** — its river-names step was stale (it demanded
+names with the switch never turned on, which has been false since the
+11-08 "names off by default" change) and now asserts **0 -> 15 -> 0**.
+The three thickness pyramids were built in **1,426 s** (4,092 tiles, 6
+workers, nice -n 15) against a 79-minute-per-scale serial estimate.
+The whole Python suite, `python3 -m pytest tests/ -q`, came back
+**356 pass / 19 fail / 17 error in 1,491 s** — **none of them in the
+new file, and none of the eight failing files
+(test_story_links, test_embeddings, test_console_guard_debug,
+test_time_dropdown_wiring, test_lng_wrapping, test_nn_unit_score,
+test_ocean_upstream_retry, test_xyzo_features) reference any file this
+change touched**, so they are pre-existing / the concurrent session's
+in-tree work, not this one's. `validate-api.sh` passed on a re-run (its
+first run today failed while the box was saturated by the parallel test
+suites) — "ALL CHECKS PASSED — safe to deploy".
+
+**Previous run (2026-11-30, "Taraz, Kazakhstan" would not zoom — the
+close-out):** frontend **2023 pass / 0 fail** (117 files), including the
+new **`search-qualified-city.bun.test.js` (11)** and **`search-city-matrix.bun.test.js` (1, a 70-query / six-shape breadth gate)**; `node --check` clean on
+`app.js` and `city-engine.js`; `?v=` tokens bumped to **202611301357**
+for `app.js` + `city-engine.js` (both `immutable` for a year) and the
+live site confirmed serving the new bytes. **Verified end-to-end on the
+shipped page with Playwright:** `Taraz, Kazakhstan` → **42.8981,
+71.3727 z9** (was **20,0 z2**, the whole world), `Taraz` cold → **z9**,
+`Almaty, Kazakhstan` → **z7**, `Paris, Texas` → **z9 and not Paris FR**,
+`Paris, France` → **z7**; **no regressions** — `climate change` → world
+view, `china` → **z4 country framing** (no Chinandega hijack), **0 page
+errors**. **The two mutations were both caught:** deleting the comma
+branch from `detectCitySearch()` fails **4** of the 11 new tests, and
+deleting the three `await ensureCityIndex();` lines fails **1** — so the
+gate is proven red against the code it exists to guard. Full diagnosis
+and the two-oracle reasoning are in the System Health row below; the one
+thing left open is **Q-N69** (a head the index spells differently still
+falls through).
 **Latest run (2026-11-29, the population port to 3D + the globe's
 attribution + two satellite-proxy defects — the close-out):**
 frontend **1985 pass / 0 fail** (114 files), `api/tests/tile-proxy`
@@ -681,11 +760,39 @@ Full-codebase review was completed 2026-09-26. See:
 - **`docs/FIX_NOTES_2026-09-26.md`** — master actionable checklist + **fix-session status log**
 - **`docs/SESSION_NOTES_2026-10-22-BAMAKO_PILEUP.md`** — the placement-pileup incident and its repair
 
-### What changed in the last week (2026-10-21 → 2026-11-11)
+### What changed (2026-10-21 → 2026-12-02)
 
 | Area | Status | What it was |
 |---|---|---|
-| 📍 **THE 3D GLOBE HAD NO WAY TO TURN THE MARKERS OFF — a clean map was one checkbox away** | ✅ shipped (11-30) | Owner: *"is there a way to TURN OFF MARKERS in 3d view ??? would be nice to have a clean map."* **THERE WAS NO CONTROL ANYWHERE**: the flat map has its master 📍 Markers row in the layers dropdown, but the globe's panel listed only overlays — and the pins are a source plus **three layers** (`pins`, `pins-halo`, `pin-hover-ring`) that no checkbox touched. **THE ROW IS FIRST IN THE PANEL'S OVERLAYS LIST**, with no opacity slider (pins are not a wash), checked from **LIVE state** — `markersOn()` reads `getLayoutProperty`, because `renderControls()` can run a second time and a rebuild must not roll the reader's choice back to the boot value. **ALL THREE LAYERS MOVE TOGETHER**, and hiding also **CLEARS THE HOVER RING** (a ring floating with no pins is a ghost of a story the reader dismissed) and resets the cursor (mouseleave never fires for an already-hidden layer). **THE FETCH IS GATED — the load-bearing half:** a `markers=off` link (or a stored choice) **never requests `/api/pins/map` at all** — measured live: reload with the segment → **0 requests, `pinsLoaded=false`, an empty globe** — and re-checking fetches on the spot (exactly 1 request, layers back, URL flips to `markers=on`). Enabling later runs `loadPins()` only if it has not run (`!pinsLoaded`). **THE SEGMENT IS ALWAYS WRITTEN** (`/markers=on|off`) — the isobar-step rule: omitting it would hand the READER's stored choice to the sender's receiver (a sender with markers on would share a link that opens empty for a reader who stored off). It is parsed **STRICTLY** (`markers=banana` → `null` → ignored, never guessed), the boot decision is computed at **MODULE SCOPE from the captured `INCOMING_HASH`** so the first `load` handler knows it before `loadPins()` runs (the basins-level ordering rule), and it is **GLOBE-OWNED** (`GLOBE_OWNED_PREFIXES`) so a carried copy can never shadow the live one — which meant updating `view-handoff.bun.test.js`'s exact-literal list, the same way `basins=` joined it. **A CLICK WHERE A HIDDEN PIN USED TO BE IS AN EMPTY CLICK** — MapLibre's delegated listeners skip hidden layers, so the satellite chip appears there: intended, the reader asked not to see markers. **MEASURED — `scripts/globe_markers_check.py`, 18/18 first run:** default row checked + three layers visible + the default fetch ran → uncheck → all three `none` + `markers=off` in the URL → **reload: 0 pins requests** → re-check: fetch on the spot, layers visible, `markers=on`, exactly 1 request, **0 page errors**. Tests: **`globe-markers.bun.test.js` (16 — EXECUTES `parseGlobeHash` / `applyPinsVisibility` / `markersOn` against stub maps, not a source grep)**; suite **2001 pass / 0 fail** (115 files). |
+| 💰 **THE 20 % HIVV CEILING IS NOW ENFORCED IN CODE — not hoped for in a plan** | ✅ shipped (12-02) | New `ai_token_meter` (one row per day) + `api/src/lib/ai-meter.ts`; `/api/ai/chat` records every call against it and **checks it before calling the model**. Over the ceiling the reader still gets a real answer — the retrieved sources, from our own index — with `via: "budget"` and `degraded: true`, and the model is never called. Verified by forcing `AI_TOKEN_BUDGET=1`: the next call returned 22 sources, zero tokens spent, and `degraded_calls` incremented. **Two bugs found on the way:** postgres.js returns **BigInt** for `bigint`, and `BigInt / number` throws — so `usageToday` silently returned the empty fallback and **the ceiling was never enforced while looking healthy on `/api/ai-status`** (pct 0, over false). And the status panel read the wrong env var and multiplied the timeout by 1000. Both fixed; `/api/ai-status` now reports `budget: {input_tokens, budget, pct_used, calls, degraded_calls, over_budget}`. |
+| 🎯 **THE MODEL LOTTERY MADE THE CHAT FEEL RANDOM — one call took 169 ms, another 22 288 ms** | ✅ fixed (12-02) | The gateway rolls three candidates (`local-1` on this box with 4 slots, `masjid:8080` and `yalla:8080` with 1 each) with epsilon-greedy scoring, so the same question landed on a different model each time — measured over 24 h: 87 answers from masjid at 3 697 ms, 56 from localhost at 4 534 ms, 41 from yalla at 3 129 ms. Both request bodies now send **`provider: "local-1"`** (the gateway's own pin: `router.js:3221 options.provider` → `preferredName` at `:2230`). **Verified: three consecutive calls all `via: primary` at 1.5 / 2.2 / 2.4 s**, answered by one node. An earlier attempt with `provider: "remote-localhost"` returned **503** — `isLocalProviderName` (`router.js:331-336`) does not list it, so the request took the cloud path and found nothing. |
+| 📈 **THE FIRST HONEST PUBLIC NUMBERS THE SITE CAN PUBLISH** | ✅ shipped (12-02) | `GET /api/humanity/metrics` (hivv Plan E, trimmed from ten metrics to the two that are already computable): **information reach 99.24 %** — share of world population in a country with at least one story in the window, from `news_coverage_gaps` (newest cycle only, so a country is counted once; `population` is in millions) — and **source responsiveness 99.3 %** of 2 589 547 polls answered, from `source_poll_observations.outcome`. Both carry a 30-day series. **The third number is reported and NOT claimed:** `robots_block_rate` is 0 %, which is true (we were never refused) and useless as a score — a crawler that never asks is never refused — so it ships as a counter with that caveat rather than as a politeness metric. Plan E's other eight metrics need four tables that do not exist here. |
+| 🖱️ **`trackPinClick` HAD BEEN DEAD SINCE SEPTEMBER — exported, never called** | ✅ fixed (12-02) | The last `pin_click` row in `news_interactions` was **2026-09-07**, against 3 430 `pin_view`s — the function existed, was exported from `analytics.js:566`, and **no caller invoked it**. Meanwhile `pin_view` fires on popupopen, so *saw this* and *opened this* were the same event under two names, neither distinguishing a glance from a read. It now fires from the **dwell the popupclose handler already computes** (≥ 4 s), so a second timer never becomes a second source of truth for one number. The forward id-join was verified working (three live diagnostics landed with `article_id` + `source_id`); **the Aug–Oct rows were deliberately NOT backfilled by title** — a title match recovers only 430 of 3 343 and mislabelled training data is worse than less data. |
+| 🚫 **A SOURCE URL THAT WAS NOT A SOURCE — my own test caught a news.google.com link** | ✅ fixed (12-02) | `isAggregator` tested `base_domain` only, so a row with an **empty** `base_domain` passed every check and handed the model a `news.google.com/rss/articles/…` link. Caught by `api/tests/ai-grounding.test.ts` running live against the API. The check now inspects the **URL**, which is the ground truth — a column that can be empty cannot be. |
+| 🧠 **THE RANKING MODEL WAS FED ZEROS AND TRAINED WITH THE WRONG LOSS — three bugs, each hiding the last** | ✅ fixed (12-02) | A permutation control (train on real labels vs SHUFFLED labels) was run three times. **Run 1** reported `final_loss = 7.5e-05` — a model that looks perfect — because the loss was **binary_cross_entropy on a label that is 50 % zeros**, so predicting zero wins. **Run 2** with the same loss: real **0.14617** vs shuffled **0.146069** — identical, and both 31× worse than the baseline of 0.0046. **Run 3** after switching to MSE: real **0.00512347** vs shuffled **0.00515433** — still identical, and now legibly at the **baseline (0.00511878)**, i.e. predicting the mean. Two further defects were found on the way: **`RankingDataset.__getitem__` returned `torch.zeros(EMBEDDING_DIM)` for `article_emb` and `torch.zeros(64)` for `session_emb` on every row** — the model had never seen a word, though `snapshot_ranking` had the vector in its join — and `event_source_count` was a near-direct derivation of the label. All three fixed; the control now runs as a gate (`docs/XYZO_PLAN_2026-12-02.md` T1.3a). |
+| 🧠 **THE CONTROL THEN PROVED THE TASK IS THE WRONG SHAPE — and that re-orders the plan** | ⚠️ known (12-02) | With the loss fixed and the embeddings fed, the model still scores the baseline. The reason is structural: **the label is EVENT-level** (`emerging_score`) while **the features are ARTICLE-level**, and the only bridge would be the event's own growth numbers — which ARE the label, so using them is leakage. *Predict an event's future prominence from one article's properties* is not learnable with this data. A ranking model needs **(query, candidate, relevance) triples**, which only reader clicks can supply — and `news_interactions` links **0 of 269 `pin_click`s** to an article (Q-N77). **So T4.2 (repair the click join) now runs BEFORE T1.3 (build the eval set)**; without it there is no ranking task to learn. |
+| 🧠 **NOTHING EVER RAN THE TRAINER — and the feature snapshot died on the 60 s pool timeout** | ✅ fixed (12-02) | `grep -rn nn_train` found it **only in tests**: no timer, no service, no cron entry. Added `deploy/xyzo-nn-train.{service,timer}` (daily 04:20, off every collision on the box, `flock` so two trains cannot overlap, `Nice=15`, `CPUQuota=200%`, `MemoryMax=6G`, `Slice=background.slice`) and a load-guard check inside `nn_train` so it stands down when the box is busy (exit 0, not a failure). The first scheduled run then exposed a second defect: **the feature snapshot exceeded the pool's 60 s `statement_timeout`** and only the new guard stopped it looking like a training failure. `snapshot()` now raises a session budget (`statement_timeout=600s`, 1 worker, 96 MB `work_mem`, no JIT) with an explicit RESET before the pooled connection is released. **Verified live: snapshot completes in 204–312 s; the run trains `article_understanding` (loss 0.428 → 0.305) and `ranking`, and returns an explicit `skipped: insufficient_labels` for the four models that have no labels.** |
+| 🧠 **THE RANKING MODEL WAS UNTRAINABLE — `extract_ranking` wrote 23 features and no label, and the features were built on THREE EMPTY TABLES** | ✅ fixed (12-02) | Three separate defects had to fail at once. **(1)** `extract_ranking` never set a `label`, so `train_ranking` (which requires `label IS NOT NULL` and 50+ rows) returned `skipped: insufficient_labels` **every time**. **(2)** `_upsert_features` wrote only `features_jsonb` — a label in the blob would have been invisible to the trainer anyway. **(3)** `snapshot_ranking` joined `nn_event_velocity` (**0 rows**), `nn_zoom_city_interest` (**0 rows**, and its join referenced `l.city`, a column `news_locations` does not have) and `nn_v_session_features_latest` (**41 rows**) — so the velocity features were NULL for all 35 554 rows. Fixed: the label is now the event's `emerging_score` (an honest **editorial proxy**, because the reader-engagement tables are empty and `news_interactions` has `pin_id`/`event_id` populated on **0 of 61 029** rows), `_upsert_features` writes `label`/`label_source`/`label_aux` to their own columns, the join is repointed at `news_event_velocity` (1 067 656 rows), and the dead join is removed. **Measured: 300 rows snapshot → 300 labelled → `train_ranking` returns `{model: ranking, final_loss: 0.566, version: 0.20261203}` instead of `skipped`.** |
+| 🧠 **EVERY MODEL WAS ACTIVATED WITH EMPTY METRICS** | ✅ fixed (12-02) | `_save_model` writes `metrics = {}` and `_finish_training_run` then set `is_active = TRUE` — so `article_understanding` shipped with an **empty metrics object for ten weeks**, which is the registry a reader would look at. One edit in `_finish_training_run` now writes the trainer's own numbers into the registry on activation, so no model can go active with `{}`. (NDCG@10 against a frozen eval set is the real metric; it arrives with Phase 1 T1.3.) |
+| 🔑 **XYzo.ORG STOPPED HOLDING OPERATOR PRIVILEGES ON THE HIVV GATEWAY** | ✅ fixed (12-02) | The gateway AUTO-ATTACHES its toolkit to every chat request (`hivv.org/api/server.js:167-187 resolveToolAttachment`) unless the client opts out. With tools attached, `web.search` is an *ask* capability and the model relays `hivv approve <id>` **as the answer** — and because our caller is loopback, the gateway treats us as an OPERATOR and the web-search **admin bypass** fires (`api/lib/toolkit.js:1747`), so the pipeline could search the open internet with no approval at all. Both AI paths now send **`tools: []`** (`api/src/routes/ai-chat.ts` in both bodies, `worker/ai_client.py` at all three construction sites, placed AFTER the kwargs spread so no caller can turn it back on). We do not need it: the grounding layer retrieves from our own 5.0 M articles. |
+| ⏱ **THE CLIENT WAS PAYING FOR THE SAME CONTEXT TWICE** | ✅ fixed (12-02) | The Help Me client built a *STORIES ON MAP* block (6 stories, full URLs, a city list) into the system prompt — about **1 200 tokens** — while the server now grounds the answer with a better version of the same thing. Sending both cost ~2 400 tokens per question and gave the model two chances to mislead. The client now sends only what the server cannot know: **how many stories are in view and which cities** (~80 tokens). |
+| 📋 **THE NEURAL NETWORK CANNOT BE TRAINED — `extract_ranking` writes 23 rich features and NEVER a label, so `train_ranking` skips every single time** | ✅ diagnosed (12-02) | `worker/nn_features.py:327` produces a feature vector that already includes reader behaviour (`country_match`, `topic_match`, `unique_sources_24h`, `local_relevance`, `high_zoom_views`, `avg_zoom_depth`, `zoom_view_duration_ms`, `city_zoom_score`) — and a grep for `label` in that file returns **nothing**. `worker/nn_train.py:1007` requires `label IS NOT NULL` and 50+ rows, so it would return `skipped: insufficient_labels` **every time**. The label is already in the query: `snapshot_ranking` joins `nn_event_velocity` and selects `ev.velocity_clicks` — 1 065 376 rows of real click counts, fetched and thrown away. `nn_training_features` shows **ranking 35 554 rows, 0 labelled**. AND **nothing runs the trainer**: a grep for `nn_train` finds it only in tests. |
+| 🔑 **XYZO.ORG HELD OPERATOR PRIVILEGES ON THE SHARED HIVV GATEWAY — and could run web searches with NO approval** | ⚠️ known (12-02) | `XYZO_AI_PRIMARY_URL` points at `localhost:3011`. The gateway sets `trust proxy = loopback` (`hivv.org/api/server.js:201`), so a loopback caller is `isAdminRequest` → true (`:700-703`) → the toolkit's `web.search` **admin bypass** fires (`api/lib/toolkit.js:1747`) and the operator-only doors open (`api/routes/guard-routes.js:39-60`). The toolkit is auto-attached to every chat (`api/server.js:3047,3054`) with **no client opt-in**. An unattended news-extraction pipeline should not hold operator rights on a gateway shared with other projects. The grounding layer means **we do not need web search at all** — we own 5.0 M articles. The fix is `docs/XYZO_PLAN_2026-12-02.md` T0.1. |
+| 📐 **THE 20 % HIVV BUDGET WAS MEASURED, NOT GUESSED — and the binding constraint is TOKENS, not throughput** | ✅ measured (12-02) | The serving pool is **6 slots** (`remote-localhost` 4 on `:8090`, `masjid:8080` 1, `yalla:8080` 1), all idle. xyzo already takes **139 of 184 requests (76 %)** and **494 180 of 649 154 input tokens (76 %)** per day, at **0.09 % of the slot-seconds**. Three readings of the 20 % rule: slot-seconds allow ~30 000 answers/day; requests allow +37/day; **input tokens allow only ~24 grounded answers/day** — and that last one binds, because the grounding block costs ~830 tokens and the client's own *STORIES ON MAP* block **duplicated it**. The plan therefore sets a hard rule: a grounded answer costs at most **3 200 input tokens**, and five of the ten proposed features ship with **zero** model calls. |
+| 🆘 **THE HELP ME CHAT WAS SERVING THE OPERATOR'S CLI INSTRUCTION — `hivv approve G_…` — because Caddy's `X-Forwarded-For` flipped the gateway into HUB MODE, and the policy engine parked the model's web search as an OPERATOR APPROVAL** | ✅ fixed (12-02) | Owner: *"the help me wasn't even really working well with the hivv.org"*. Reproduced live: `POST /api/ai/chat` returned *"I need your approval to run the search. Please approve the search with `hivv approve G_mx6lzec798fd47`."* **The cause is ONE header**, isolated with a single experiment — the same model, prompt and gateway answers normally without `X-Forwarded-For` and returns the approval memo with it (`hivv.org/api/lib/policy.js:342` → `{verdict:'ask', memo:'human approval required — run: hivv approve ' + grant_id}`). The primary now points at the direct localhost hop (`http://localhost:3011/v1/chat/completions`), which is what `api/.env.example` and `ai-chat.ts` have always documented; the live `.env` had drifted to the public URL. |
+| 🧠 **THE HELP ME CHAT HAD NO RETRIEVAL — the model answered from its own weights and was told to *"always include real URLs"*** | ✅ shipped (12-02) | The site owns **5 020 620** extracted articles (63 241 in the last 24 h) and the chat was reading **hivv's** `news.google.com` RSS results instead. New `api/src/lib/grounding.ts` retrieves from `news_articles` + `news_sources` through the trigram GIN index (**0.5–0.8 s**), scores candidates by term rarity (a term that caught 2 of 60 candidates beats one that caught 30), excludes aggregators, and numbers the sources; the prompt then says **NEVER write a URL that is not in the SOURCES block**. The reader also gets the sources as a clickable strip. Live: the answer cites `[1] [12] [15] [5]` against 21 real publisher URLs. |
+| ⏱ **THE CHAT WAS SILENT FOR 23 SECONDS — `stream: true` was accepted by the schema and IGNORED, and the SSE reader lived in a 906-line file that nothing loaded** | ✅ fixed (12-02) | Gemma 4 E2B is a **reasoning** model: ~200 `reasoning_content` tokens before the first content token, at ~10 tok/s ≈ **20 s of nothing** behind a *"Thinking…"* bubble, and the 25 s timeout turned a slow answer into a hard error. `callOpenAICompat` hard-coded `stream: false` and the route always answered `c.json(...)`; `help-me-chat.v5.js` — a working SSE reader — was **never referenced by any file**. `/api/ai/chat` now implements real SSE passthrough, the reader is folded into `help-me-chat.js`, the dead file is deleted, and the reasoning trace is shown live. |
+| ⛅ **FIVE WEATHER OVERLAYS WERE DEAD FOR 3.5 DAYS — `find_latest_run()` was changed to return 3 values and 5 callers still unpacked 2** | ✅ fixed (12-02) | `ValueError: too many values to unpack (expected 2)` every 15 minutes: **temperature, wind, CAPE, IVT and the pressure-delta archive** were all frozen at the 2026-11-29 12Z cycle while the isobars kept going. All 5 callers now unpack the third value and log the offered product; all 5 units publish the 2026-12-02 12Z cycle. |
+| 🧠 **THE NEURAL NETWORK WRITES 12 676 845 PREDICTION ROWS (6.6 GB) EVERY FIVE MINUTES INTO A TABLE NOTHING IN THE READ PATH READS — and its feedback table has ZERO rows** | 🟡 known (12-02) | `nn_prediction_cache` is written by `xyzo-nn-infer.timer` (193 runs/day) and read only by the `/api/nn/*` debug page; `grep` for it across `pins.ts`/`search.ts`/`search_results.ts`/`explore.ts` returns **nothing**. `nn_feedback` = **0 rows**, `nn_score_history` = 0, `nn_inference_queue` = 0; `worker/nn_train.py` contains **zero** references to *feedback*. **44 % of the corpus (2 220 461 articles) has no sentence embedding** (September and October 2026 are dark), and there is **no HuggingFace cache on this box** — so `nn_train.py:149` can fall back to a *hash encoder*, which is not an embedding. Nothing has been retrained since 2026-09-25. The full diagnosis and the plan are in **`docs/AI_NN_HIVV_REVIEW_2026-12-02.md`**. |
+| 💾 **`compute_pmi` TOOK 26 GB OF THE BOX EVERY HOUR — which is why the hivv.org AI gateway had restarted 263 times** | ✅ fixed (12-02) | A `jsonb_each_text` SELF-JOIN over the 21 GB `news_articles`, parallelised across 4 workers at ~5 GB each: **17 GiB of swap in use, 66.7 % iowait, and PSI cpu at 0.35 %** — the CPUs were idle and the DISK was the constraint. The same thrash is why the hivv gateway's own schema calls logged *Connection terminated due to connection timeout*. Fixed with a session budget (`max_parallel_workers_per_gather=1`, `work_mem=96MB`, `jit=off`); the same for `compute_tfidf`. |
+| 🤖 **THE HELP ME CHAT SAID *Our AI is taking a quick break* — its FALLBACK pointed at a port where NOTHING was listening** | ✅ fixed (12-01) | Owner: *i'm not able to chat with the ai?* with the Help Me panel showing *Our AI is taking a quick break. Try again in a moment*🔧. That string is `help-me-chat.js:703`'s translation of an **HTTP 502** (`error: ai_unavailable`) — the AI was not down. **TWO FAULTS STACKED.** (1) The primary `https://hivv.org/v1/chat/completions` hit the `XYZO_AI_TIMEOUT=25000` budget then in force — journal: `[ai-chat] primary … unavailable (AbortError)`. (2) The fallback `XYZO_AI_FALLBACK_URL=http://192.168.1.3:8888/…` **could never succeed: 192.168.1.3 IS this host and nothing listens on 8888** (the legacy gemma box is gone) — journal: `error: Unable to connect`. So every primary blip became a hard 502 instead of a recovery. **FIX:** point the fallback at the llama.cpp server that IS running — `http://localhost:8090/v1/chat/completions`, serving the exact `gemma-4-E2B-it-Q4_K_M.gguf` the primary pins to — measured **7.6–8.0 s, 5/5 HTTP 200**. `api/.env.example`, the git-tracked deploy template, carried the SAME dead port; fixed too, with the reason written into its own comment so a fresh deploy cannot reproduce it. **VERIFIED END-TO-END** (Playwright, live site): `#help-me-btn` → type → **HTTP 200 + a full answer, no quick-break banner**, 0 failed requests; `bun test api/tests/ai-chat.test.ts` **7 pass / 0 fail** (that suite READS both `.env` and `.env.example`). **THE ROOT CAUSE, MEASURED WHILE FIXING IT:** the gateway's model pin resolves to THREE candidates and its per-candidate budget climbs to `LOCAL_TIMEOUT_MAX_MS = 45000` while xyzo gives up at 25000 — `remote-localhost:8090` **7.6–8.0 s** ✓, `masjid` (192.168.1.33) **9.8–13.2 s** with 5 budget-burns today, **`yalla` (192.168.1.209) a deterministic 24.2 s** with 6 budget-burns: the slowest member alone eats the whole 25 s budget, a 0.8 s margin. **yalla CANNOT BE SPED UP — TESTED, NOT ASSUMED:** it runs `llama-server` with no `-ngl` (CPU-only) where this box runs `-ngl 99`, so a SECOND instance was started on a spare port — never the live `llama.service`, which has `StartLimitBurst=3` and would have gone to `failed` — with `-ngl 99`: VRAM 1806 → 3402 MiB and **24.2–35.1 s, zero speedup**; the Quadro K1200 is hardware-limited. Test instance killed, service re-checked `active`, port 8080 `200`, VRAM back to 1806. **FOLLOW-THROUGH ON 12-02, BY A SECOND SESSION:** the primary moved off the public `https://hivv.org` URL to `http://localhost:3011` — because Caddy adds `X-Forwarded-For` on the public `/v1/*` route, the gateway read us as a remote client, armed the HIVE identity and the `web.search` tool, and the policy engine parked the search as an OPERATOR approval so the reader got `hivv approve G_...` instead of an answer (recorded in `.env.example`) — and `XYZO_AI_TIMEOUT` went **25000 → 90000**, so the 0.8 s margin above no longer exists. **ON 12-03** the test's transport bounds were still hard-coded at 30 000/35 000 while its own assertions allowed 90 000/105 000 — dead gates on both sides — and now derive from `AI_TIMEOUT_MS`; the suite's `FALLBACK_URL` default also still named the dead `:8888`. Full trail: Q-N73. |
+| 🔎 **"28 Stories in Chũ, VN" — ASCII FOLDING MATCHED A COMMON VIETNAMESE WORD TO A CITY, and the same four defects put ~300k articles on places their text never named** | ✅ fixed (11-30) | Owner: *"is this correct i zoom in and don't see a very large city?"*, pasting `#21.3740,106.5664,12/…`. **THE WORD WAS `chủ` (chairman), NOT THE TOWN.** `ascii_fold()` strips diacritics before the lookup, so `chủ` → `chu` and `Chũ` → `chu` are the same key — verified by running the shipped matcher: *"Hyundai Kona lăn bánh chủ xe lỗ bao nhiêu"* → **Chũ**, and an article about diabetes too. **THEN IT SELF-AMPLIFIED**: those false matches are *content* placements, so `news_source_geography` counted Chũ as Thanh Niên's top city (**720 articles**), and every article the fast path could not place was then pinned there by fallback — **19,022 of 22,526 at 84 %**, across **265 poisoned profiles**. **FOUR DEFECTS, FOUR FIXES, EACH MEASURED AGAINST THE SHIPPED CODE.** **(1) THE FOLD** — a lossy fold must be long enough to be distinctive (`MIN_DISTINCTIVE_FOLD = 5`): `chủ`→`chu` (3) dies, while `काठमाडौँ`→`kaatthmaaddaun` (14) and `München`→`Munchen` survive — the legitimate transliterations are long, the collisions are short. **(2) THE PREFIX PATH** — it drops the token's LAST character and takes the first key starting with what remains, so `Chile` → stem `chil` reached **`chillan` (Chillán)**, `schon` → `scho` reached `schoneberg`, `canal` → `cana` reached `canakkale`. `_prefix_is_plausible()` now demands a substantial stem **and** that it cover the key: `moskv`→`moskva` (5 of 6, keep) against `chil`→`chillan` (4 of 7, reject) — **and `Москве`→Moscow still works**, which is the whole reason the path exists. **Measured: "Chile" appears in 9,747 of Chillán's 15,906 articles and "Chillán" in almost none of them.** **(3) THE ENTITY TIER** — `wiki_geo` resolves keywords through `entity_locations` (company→HQ) FIRST and `_source_fallback` recorded the answer as a **text-derived** placement, so *"Nvidia beats estimates"* landed on **Santa Clara** and then counted as evidence the source reports from Santa Clara. `geolocate_article()` now skips `source == "entity"` — the same line `cities_text.stats()` already held. **(4) THE LABEL** — `geocode_one()` accepted a publication's own name as a place, and `find_location_by_coords()` was **`LIMIT 1` with no ORDER BY**, so the LOWEST id won and **one junk row at a city centre hijacked every article placed there**: `Silicon Republic, IE` sits on **Dublin** (17,586 articles), `WXYZ Detroit (Channel 7), US` on **Washington DC** (17,460), `36Kr Global, CN` on **Chongqing** (26,922) — the coordinates were right and only the *name* was wrong. The gate now rejects outlets, feed names, postcodes and Wikidata ids **before** the Nominatim call, and the lookup prefers a row whose label names a real place (widening to 500 m when the only row at that exact point is junk — **world_cities' Washington *is* the junk row's coordinates**). **THE COUNTRY WHITESPACE IS THE PART THAT NEARLY BROKE IT**: several real countries contain an outlet word — **Central African Republic, Dominican Republic, Czech Republic, Syrian Arab Republic, Democratic Republic of the Congo**, 135+ articles — so a label that *is* a country passes whatever it is phrased as, checked against the canonical ISO table (whose `Global`/`World` → `WW` catch-all entries are excluded, or "World Bank" reads as a country). **MEASURED BEFORE/AFTER over 5,000 real fast-path articles**: 73 % identical results, the losses almost all false positives (Persian `برای`→Bari, Arabic `سال`→Salé, `Chile`→Chillán), **and every legitimate case kept** — Moscow, Munich, Kathmandu, Dakar, Paris, Tehran, Baku, Doha, New York City. **THE CLEANUP IS `scripts/cleanup_geo_collisions.py`** (dry-run by default) **AND IT RAN, THREE FULL CYCLES.** Pass **A** repointed **77,618 articles** off junk LABEL rows onto a target that is a verified place **and agrees with its own coordinates** — the first draft would have moved 26,931 from Chongqing onto a *mislabelled* "Leshan" row 300 km away. Pass **B** re-decides the TEXT-derived articles (**63,281 attempted, 43,105 re-placed, 20,176 kept, 0 failed**) and pass **D** the PROFILE-derived ones (**71,215 attempted, 71,203 re-placed, 12 kept, 0 failed**) — **114,308 re-decisions in total, zero failures**, each one run through `_decide` / `_source_fallback` / `_record_apply`, never a copy of their logic. Pass **C** recomputed **725** poisoned `news_source_geography` profiles. **ORDER IS LOAD-BEARING: B before C** (the false text matches are what poison the profiles) **and C before D** (the fallback reads the profile, so re-deciding first would write the poisoned answer straight back). **IT NEVER BLINDLY UN-BINDS**: clearing first would strand every article the fixed code cannot place, and the queue that would recover them (`ORDER BY fetched_at DESC`) puts old rows behind a 45,754-article backlog — so rows are decided first and overwritten only when a decision exists. **MEASURED AFTER:** `Chũ` **22,526 → 99** (−99.6 %), `Chillán` **15,896 → 329**, `Schöneberg` **11,812 → 116**, and every outlet label emptied — `Silicon Republic, IE` **17,586 → 0**, `36Kr Global, CN` **26,922 → 0**, `WXYZ Detroit (Channel 7), US` **17,460 → 0**. **THE SECOND HALF OF THE FOLD BUG NEEDED A BIGGER FLOOR**: bare `chu` (no diacritics) and the Finnish verb `lähti` fold to 5 letters, so `MIN_DISTINCTIVE_FOLD` had to go **5 → 6** — measured over 4,000 real articles it blocks 68 matches and they are almost all false positives (`habra` → Habra, `cerro` → Cerro, the Persian "history" → Tarija, the Greek "time" → Cairo), while legitimate short transliterations survive because they resolve through the EXACT native-name index first, which the gate never touches. Pinned by **`worker/tests/test_geo_collisions.py` (84)** — every rule asserted against the *shipped* function, not a reimplementation, plus the two coordinate cases that only fail if the lookup regresses to `LIMIT 1`. |
+| ⛅ **THE CHANGE MAP WAS MIRRORED ABOUT THE EQUATOR — and the stitch silently dropped whole lines** | ✅ fixed (11-30) | Owner: *"the isometric pressure maps … dont show up for the north hemisphere but do in the south … pan around, a lot of the links are missing between the pressure lines as well, showing holes"* — on his own `delta=24h` link. **TWO DEFECTS, BOTH IN `delta-contour.js`, BOTH MEASURED LIVE.** **(1) THE MIRROR.** The cell walk measured rows north-to-south (a "screen order" flip) while the OUTPUT mapped them with the south-first formula `latMin + row·latStep` — **one flip missing of three** — so every line of the change map was drawn at **−(true latitude)**. Measured (Playwright, the DRAWN polylines against the viewport, before): his North-Atlantic view (12°S…56°N) received lines spanning **57°S…14°N — 5 % of vertices inside**, and viewports wholly inside **either** hemisphere got **0 %** — only equator-crossing (85 %) and world (96 %) views showed anything at all, which is exactly *"missing in the north, works in the south, holes when panning"*. The walk now runs in the **grid's own order (row 0 = south)** — the same one `worker/isobars.py::marching_squares` has always used — so ONE vocabulary (data rows) runs from `cellRangeFor()` through the walk to the output and there is nowhere to forget a third flip. **(2) THE CASCADE — the missing links.** The stitch grew FORWARD only and marked a failed one-piece chain as `used` **before** discarding it, so a line whose first piece in cell order pointed at its dead end cascaded away entirely: **a row-varying grid contoured to ZERO lines** — a whole line the reader should see and does not. It now grows at **BOTH ends** until neither moves, so each connected component becomes exactly one chain whatever direction its cases listed (still linear: every piece is consumed once). **WHY THE SUITE STAYED GREEN:** every field the old tests used was **zonal** — a function of the COLUMN alone — exactly the shape a latitude flip cannot be seen in. Three new pins use **row-varying** fields (true latitude, a cell-ranged NORTHERN viewport = the owner's exact path, the backwards-stitched line), and **all four relevant tests fail against the pre-fix file** (mutation-checked). The fourth is the range-equality test, which used to pass for a **sick** reason: both sides were missing the dateline line, because the no-range walk skipped the wrap cell — it walks **every** column now, and the comparison is a SET, since the two walks discover the same lines in a different order. **MEASURED AFTER (live, links loaded directly): 80–97 % of drawn vertices inside the viewport across six views (89.5 % on his own link)**, drawn latitudes tracking the box to the cell padding, **8/8 pan stops 78–90 %, 0 page errors**, screenshots `BEFORE` (zero lines over the whole Atlantic) vs after (full coverage). **PERF:** the world 0.10 hPa contour's worst long task **1035 ms → 1127 ms** (+9 % — the honest cost of drawing the lines the old stitch dropped; the both-end lookups allocate no arrays, which recovered 117 ms of the first attempt's +209 ms). A direct delta link is ready in **2.8 s**. Tests: `delta-contour.bun.test.js` **15 → 18**, suite **2037 pass / 0 fail** (118 files). Token `202611302232`. |
+| 🌊 **THE RIVER THICKNESS WAS NOT IN THE URL — and the proxy IGNORED it above z4, because the API was never restarted** | ✅ fixed (11-30) | Owner: *“we kinda need the thickness in the url..”* — and then, with a link already carrying it, *“it looks like the river thickness isn't working after you zoom in i clicked 5x and it shows 1 px”*. **TWO DEFECTS, AND THE SECOND ONE IS WHY THE FIRST LOOKED BROKEN.** **(1) THE URL.** Two segments, four readers, one grammar: **rivers=<level>:<weight>** for the FAO network (level and thickness together, the basins' shape) and **riverwidth=<weight>** for Natural Earth (it has no level to ride with, and the rivers= segment is the FAO network's). Everything after the level is **optional**, so a link written before this change still parses and leaves the reader's own thickness in force; both are written **whenever the layer is on, defaults and all** (omitting it hands the decision to the RECEIVER's stored choice), applied with **persist: false** and **before the overlay loop** so the FAO layer's ONE tile fetch already carries it, and honoured on the **hashchange** path too — a pasted link is a same-document navigation, so the boot restore never runs and that handler is the only thing that can apply it. **A THICKNESS THAT IS NOT OFFERED IS DROPPED, NEVER APPLIED**: the value is read off **the layer's own exported WEIGHT_CHOICES** (one source of truth — a second copy in app.js is a copy that eventually drifts from the chips the reader clicked), and the weight is taken as the WHOLE rest of the field then demanded to be an integer, so **rivers=medium:2.5 keeps its LEVEL and drops only the weight** (anchoring the pattern instead would lose the level over a typo in a field that is optional anyway). It travels through **all four hops** — getMapHash, parseMapHash, applyLayersFromParsedHash and the hashchange handler — plus **both style paths** (captureStyle/applySavedStyle and captureMapState/applyMapState), and the preset grammar in map-presets.js (sanitize + parse) speaks it too, because *a preset, a pasted link and a saved style can never diverge*. **(2) THE GLOBE MIRRORED IT** — globe.js painted its rivers at a hard-coded line-width 1.1, so a 5x set in 2D changed nothing in 3D (the exact gap the basin weight had until 11-28). It now mirrors RIVER_WEIGHTS = [1,2,3,5] (mirrored, not imported — the flat module needs a Leaflet map to load — and a test asserts the two lists are identical), reads and writes the **flat map's own key** (xyzo.rivers.weight), offers chips under its rivers row that repaint the live layer, **captures a link's thickness at module load — before the paint is built**, or the layer would be added at the reader's stored width — and writes riverwidth= into its own hash with **riverwidth= added to GLOBE_OWNED_PREFIXES** (the same reason basins= is there: the carried copy must not fight the live one). **(3) THE 1 PX WAS THE API.** The proxy change had landed in api/src/routes/faoRiversProxy.ts but the service had been running since **05:27**, so scaleSld() was not in the process: **measured, the proxy returned the byte-identical PNG for w=1 and w=5** (same md5) — the client was asking correctly and nobody was listening. systemctl restart xyzo-api (the documented deploy step for an api/src/ change) and the same tile over his own coordinates went from **19,573 ink px / 761 opaque** to **39,633 / 16,186**. **GATES:** the new **public_html/tests/river-weight-url.bun.test.js (11)** — the preset grammar is **RUN** (parse a link, read the state back, junk dropped, old links intact) and the four app.js hops plus the globe mirror are pinned by source; three existing gates were **updated in the same edit** (the parser-shape pin, the exact-literal GLOBE_OWNED_PREFIXES list AGENTS asks for, and a globe comment that contained the literal the projection gate finds by its first occurrence); **scripts/river_thickness_check.py** drives the shipped page at his own link twice and counts **pixels**: 1x = 336,038, 5x = **708,881 (2.11x)**, chips and state right, stored: None (a link is a view), 0 console errors. Suite **2034 pass / 0 fail** (118 files). Tokens **202611302055**. |
+| 🌊 **THE RIVERS HAD NO LINE-THICKNESS CONTROL — the hydrological basins did** | ✅ shipped (11-30) | Owner: *"for the hydrological basins we have a way to select how THICK the lines are surrounding the basins.. can we also do this for rivers we have several types of rivers incluing FAO ... thanks!"* **BOTH RIVER LAYERS NOW OFFER `1× · 2× · 3× · 5×`** as a chip row in their own legend (the basins' control: same `soil-prop-btn` chips, same *"the pressed chip IS what the map draws"*, same `WEIGHT_CHOICES` whitelist on the read **and** the write so a hand-edited `0` falls back instead of painting a line that vanishes), remembered in `localStorage["xyzo.rivers.weight"]` / `["xyzo.faoRivers.weight"]`. **A MULTIPLIER, NOT A PIXEL COUNT — the basins can take `1/3/5/10 px` because every basin outline is one line; a river layer's whole point is its hierarchy** (Natural Earth: Amazon 3.2 px → creek 0.5 px; FAO: great 1.25 px → fine 0.35 px) **and absolute chips would flatten it into a map where a creek is as fat as the Amazon.** Scaling keeps every river the same size *relative to the others*, and leaves the 0.4 px floor and the zoom bump untouched. **THE NATURAL EARTH LAYER IS ONE MULTIPLIER IN `styleFor()`** — re-styled in place, no refetch, no new URL, because the browser already holds the vectors. **THE FAO LAYER'S LINES ARE DRAWN BY THE SERVER, so a thicker picture is a different PICTURE and a different picture is a different URL**: the weight rides as `tiles/w<N>/` on our static pyramid (z0–z4) and as `&w=N` on the proxy (z5+), the proxy multiplies the published SLD's `stroke-width` **and its `stroke-dasharray`** (a 5× stroke under 4 px dashes is beads on a wire), and each weight gets its own disk-cache key. **THE DEFAULT OMITS `w=`** — `?v=` alone is what these URLs have always meant, so every tile already cached stays valid and a reader who never touches the control writes nothing new. **AN UNKNOWN `w` IS THE PUBLISHED WIDTH, NOT A 400**: five tile errors push the client onto the degraded direct-WMS path, so a hand-edited URL could have broken the layer. **THE BUILD TRAP, WHICH WOULD HAVE SHIPPED SILENTLY: SCALE THE PUBLISHED INTEGER, NOT THE WIDTH IN THE CLASS TABLE.** PIL's `draw.line(width=…)` wants an integer in the supersampled space and the published build already rounded once — the finest class is `round(0.35 × 2) = 1`, so scaling the table's `0.35` asks for `round(0.35 × 2 × 2) = 1`, **the same integer**, and the "2×" tile is **pixel-identical to the 1× one for that class**: the reader picks 2×, nothing moves, nothing errors. `w0 × scale` is an exact multiple of what is already on screen and costs nothing (the supersample stays 2). **THE BUILD IS PARALLEL NOW** — one dense tile is ~29 s (millions of PIL line calls) and the pyramid ~79 min a scale serially, so `--workers N` hands a task list to a **fork** pool that inherits the loaded network (never pickles 48 M points): **4,092 tiles — three thicknesses × 1,364 — in 1,426 s (23.8 min) on 6 workers at `nice -n 15`**, +343 MB of disk, `verify --scale 1,2,3,5` green. **MEASURED ON THE BUILT TILES**: line crossings grow 1–2 px → 3–5 px → 5–7 px across 1×/3×/5×, and on a synthetic isolated stroke the RAW ink ratio is exactly **1 : 2 : 3 : 5** (the published 512 px output reads 1.7–4.2× because overlapping strokes share pixels and alpha saturates — ink is not width, which is why the gate measures an isolated line). **GATES, FOUR, EACH RUN:** `tests/test_river_tiles_scale.py` (**5, mutation-checked** — restoring the table width takes it to 1 fail, and the two classes are chosen to fail in opposite directions: `great` too thick, `fine` pixel-identical), `river-layer.bun.test.js` **+5** and `fao-rivers-layer.bun.test.js` **+5** (both behavioural — driven with a **real key-value store**, because a closure-backed fake cannot tell a write from a non-write and a "does it persist?" assertion passes either way), `api/tests/fao-rivers-proxy.test.ts` **+7** (offline: each weight's cache file pre-written and read back). `scripts/fao_rivers_audit.py` gained **check 6** for the live run. Frontend suite **2022 pass / 0 fail** (116 files), which is the previous 2012 plus these ten. |
+| 🔎 **"Taraz, Kazakhstan" did not zoom in or show the city — THREE defects had to fail at once, and the city path was never even asked** | ✅ fixed (11-30) | Owner: *"why doesnt this zoom in or show the correct city? Taraz, Kazakhstan?"*. **MEASURED (Playwright, the shipped page, from Sydney): `Taraz, Kazakhstan` → 20,0 z2 — the WHOLE WORLD**, with a status reading *"31 matches · matching any of: taraz,, kazakhstan — none have all of them · Kazakhstan has 80 stories"*. **THREE INDEPENDENT FAILURES, EACH SUFFICIENT ON ITS OWN.** **(1) `detectCitySearch()` matched the WHOLE query against a city name**, so `"taraz, kazakhstan"` never matched `"Taraz"` — `findCities()` does exact/prefix/substring over the whole string and a comma is in none of them. **(2) BOTH downstream oracles rejected it too**, so there was no anchor to frame on: the geocoder answers in the **local script** (`Тараз, Тараз қаласының әкімшілігі…`), so `frameSearchRegion()`'s name gate failed, and `/api/locations/search` ranked the **COUNTRY row "Kazakhstan" (80 events)** first rather than "Taraz, KZ" (88), so its gate failed too — with no anchor the region came from the **STORIES**, which were `match_mode: "any"` over 1,000 pins spanning **lng −122…151 (273°)** → `WORLD_SPAN_DEG` (90°) → world view. *("Almaty, Kazakhstan" worked only because its location row happens to be literally named that — one row, not a rule.)* **(3) The 1.16 MB city index is fetched LAZILY**, so a search that beats the fetch gets `null` from `detectCitySearch()` **even for a bare `"Taraz"`** — measured: `?q=Taraz` on a cold load ended at 20,0 z2 with `CityEngine.isLoaded() === false` after 25 s, because the warm only fires on search-box focus/pointerdown/input or the first map touch, and a `?q=` link does neither. **THE FIX, TWO PARTS.** **① `detectCitySearch()` splits a comma query** into head + qualifier, looks the head up **EXACTLY** (`state.citiesByName` / ascii / alias — never a prefix, or this is the country-hijack bug again), and keeps only the candidates the qualifier actually **DESCRIBES**: the region the index records (`"London, England"`), the ISO code typed (`"Taraz, KZ"`), the country's English name via **`Intl.DisplayNames`** (so no second country table can drift), a 64-entry `COUNTRY_ALIAS` for the forms Intl does not print (`usa`, `uk`, `holland`, `burma`, `czech republic`), or a US state folded through `usStateKey()` — the index stores `"TX"` on Paris and `"Missouri"` on Springfield, so **both spellings, on both sides**. **No match → `null` → the old text path**, so a comma can only ever ADD an answer. **No population floor on this path**: that floor stops PREFIX matches on tiny places and there is no prefix match here — `"Paris, Texas"` (24 782) must survive it. **② Both search paths await `ensureCityIndex()` before deciding the city path** — bounded at **8 s** (a stalled download must not hang the search) and **memoised** (a reader panning during a search must not pay the bound again on every move). **VERIFIED LIVE (Playwright, the shipped page):** `Taraz, Kazakhstan` → **42.8981, 71.3727 z9**, *"All news in Taraz, Zhambyl, KZ · 2 stories"*; `Taraz` cold → **z9**; `Almaty, Kazakhstan` → **43.25, 76.91 z7**; `Paris, Texas` → **33.66, −95.56 z9** and **not** Paris FR; `Paris, France` → **48.85, 2.35 z7**; **no regressions**: `climate change` → **world view** ✓, `china` → **33.99, 104.14 z4** (country framing, no Chinandega hijack) ✓, **0 page errors**. `?v=` tokens bumped for `app.js` + `city-engine.js` (**202611301357**) — both are served `immutable` for a year, so an unstamped change reaches nobody. Tests: **`public_html/tests/search-qualified-city.bun.test.js` (11)**, which runs the SHIPPED city-engine against the real `cities.10k.json`; **mutation-checked** — removing the comma branch fails **4** of them, removing the three `await`s fails **1**. Suite **2012 pass / 0 fail (116 files)**. |
+| 🔬 **A PASTED POPUP COULD NOT SAY WHY A LINK WAS MISSING — and the semantic leg was ranking Persian noise for one pin in thirty** | ✅ fixed (11-30) | Owner, on a Kenyan story *"Arati Hits Back at Kisii MPs Over Attacks on His Chinese Wife"*: *"why doesn't this link show us other links to china in africa or vice versa shouldn't it be linked to china?"* plus *"can you provide more helpful debug info for you in each popup like that"*. **TWO SEPARATE FINDINGS, AND ONLY THE FIRST IS A BUG.** **(1) THE HNSW BEAM WAS 40, Postgres' default, and 40 MISSES.** The semantic leg is an index scan ordered by `vector <=> …`, and in a sparse region of the graph the greedy descent never reaches the query's own neighbourhood: at `ef=40` the scan for that article returned **four Persian news stories topping out at cos 0.414 and did NOT return the query article itself** — its own vector, cos 1.000 — so the popup's Related Stories were pure noise. `ef=100` returns self plus the true neighbours (**0.550** Helen Haines attack, 0.541 Awami League MPs…); `ef=400` recovers 26 of the exact top 30 against `ef=100`'s 21. **2 of a random 60-article sample of the previous week failed the same way at 40**, i.e. roughly one popup in thirty. Cost of the fix: the KNN leg 319 → 654 ms cold, inside the 6 s budget (the level query measures **17–64 ms warm**, 110 ms fresh). **(2) A PLAIN `SET` DOES NOT REACH THE QUERY UNDER LOAD — AND THE RACE IS SPECIFIC.** The first version did `SET hnsw.ef_search = 100` then ran the query, and the live endpoint **kept returning 0.414** while a single idle request returned 0.550. The mechanism: postgres.js pools **10** connections, so two concurrent tree calls interleave `SET` / query / `RESET` across them, and **one request's `RESET` lands between another's `SET` and its query** — the beam silently falls back to 40. Proved by 12 concurrent `?fresh=1` calls all returning 0.414 before the fix and **12/12 returning 0.550 after**. **The fix is one transaction with `SET LOCAL`** (scoped to its own connection, invisible to and unclobberable by any other), with the query **built inside** the transaction — passing a pre-built query would let postgres.js pick its connection first, defeating the whole point. **(3) THE DEBUG LINE.** `/api/pins/:id/tree` now returns `meta.debug` — `ef_search`, `seeds`, `root_embedding`, `root_links` (by type, **counted in both directions**: a root that only ever appears as a TARGET would otherwise report zero links while sitting mid-web), `root_topic_tags`, `root_has_facts`, `top_semantic_cos` — and the popup prints it as one always-visible, `user-select: all` monospace line: `🔬 art 159324518 · ev 1318707 · sem ef100 · cos 0.55 · links ai-detected:36 · tags 0 · facts ✗`. Every field answers a question a pasted popup used to leave us guessing, and they are the four inputs the linkers actually need (embedding → Pass 3, tags → the chip/topic path, facts → Pass 5, stored edges → the graph leg). **The three probes are SEPARATE try/catch blocks on purpose**: written as one query, the test database (which has no `article_facts`) took the whole block down and the line reported *"no embedding"* and *"0 tags"* — **affirmative claims rather than gaps**. A debug line that lies is worse than none. **ANSWERING THE ACTUAL QUESTION: no China link is correct here.** The best cosine to any China-in-Africa headline in 90 days is **0.256**, and the first such article ranks **150,213rd** of 2.6 M — the semantic leg can never reach it; `article_facts` has **no row** for this article so Pass 5 cannot fire; `topic_tags` is empty (as it is for **all 129,819** articles in the last 3 days); the 36 stored edges are all `ai_detected`, which weighs **0.0**; and the keyword *"chinese"* appears in **588** articles of the 3-day window, over Pass 2's 60-article boilerplate guard. The tree links **the same story**, not **the same theme** — see Q-N68 for what a theme-level leg would need. Tests: **`api/tests/story-tree.test.ts` 9 → 11** (the debug block from both directions, and a root with no embedding saying so); frontend **2001 pass / 0 fail** (115 files); `validate-api.sh --quick` ✅. Pinned by the `ef_search` assertion (`not.toBe(40)` — the defect this replaced). |
+| 🔬 **A PASTED POPUP COULD NOT SAY WHY A LINK WAS MISSING — and the semantic leg was ranking Persian noise for one pin in thirty** | ✅ fixed (11-30) | Owner, on a Kenyan story *"Arati Hits Back at Kisii MPs Over Attacks on His Chinese Wife"*: *"why doesn't this link show us other links to china in africa or vice versa shouldn't it be linked to china?"* plus *"can you provide more helpful debug info for you in each popup like that"*. **TWO SEPARATE FINDINGS, AND ONLY THE FIRST IS A BUG.** **(1) THE HNSW BEAM WAS 40, Postgres' default, and 40 MISSES.** The semantic leg is an index scan ordered by `vector <=> …`, and in a sparse region of the graph the greedy descent never reaches the query's own neighbourhood: at | 📍 **THE 3D GLOBE HAD NO WAY TO TURN THE MARKERS OFF — a clean map was one checkbox away** | ✅ shipped (11-30) | Owner: *"is there a way to TURN OFF MARKERS in 3d view ??? would be nice to have a clean map."* **THERE WAS NO CONTROL ANYWHERE**: the flat map has its master 📍 Markers row in the layers dropdown, but the globe's panel listed only overlays — and the pins are a source plus **three layers** (`pins`, `pins-halo`, `pin-hover-ring`) that no checkbox touched. **THE ROW IS FIRST IN THE PANEL'S OVERLAYS LIST**, with no opacity slider (pins are not a wash), checked from **LIVE state** — `markersOn()` reads `getLayoutProperty`, because `renderControls()` can run a second time and a rebuild must not roll the reader's choice back to the boot value. **ALL THREE LAYERS MOVE TOGETHER**, and hiding also **CLEARS THE HOVER RING** (a ring floating with no pins is a ghost of a story the reader dismissed) and resets the cursor (mouseleave never fires for an already-hidden layer). **THE FETCH IS GATED — the load-bearing half:** a `markers=off` link (or a stored choice) **never requests `/api/pins/map` at all** — measured live: reload with the segment → **0 requests, `pinsLoaded=false`, an empty globe** — and re-checking fetches on the spot (exactly 1 request, layers back, URL flips to `markers=on`). Enabling later runs `loadPins()` only if it has not run (`!pinsLoaded`). **THE SEGMENT IS ALWAYS WRITTEN** (`/markers=on|off`) — the isobar-step rule: omitting it would hand the READER's stored choice to the sender's receiver (a sender with markers on would share a link that opens empty for a reader who stored off). It is parsed **STRICTLY** (`markers=banana` → `null` → ignored, never guessed), the boot decision is computed at **MODULE SCOPE from the captured `INCOMING_HASH`** so the first `load` handler knows it before `loadPins()` runs (the basins-level ordering rule), and it is **GLOBE-OWNED** (`GLOBE_OWNED_PREFIXES`) so a carried copy can never shadow the live one — which meant updating `view-handoff.bun.test.js`'s exact-literal list, the same way `basins=` joined it. **A CLICK WHERE A HIDDEN PIN USED TO BE IS AN EMPTY CLICK** — MapLibre's delegated listeners skip hidden layers, so the satellite chip appears there: intended, the reader asked not to see markers. **MEASURED — `scripts/globe_markers_check.py`, 18/18 first run:** default row checked + three layers visible + the default fetch ran → uncheck → all three `none` + `markers=off` in the URL → **reload: 0 pins requests** → re-check: fetch on the spot, layers visible, `markers=on`, exactly 1 request, **0 page errors**. Tests: **`globe-markers.bun.test.js` (16 — EXECUTES `parseGlobeHash` / `applyPinsVisibility` / `markersOn` against stub maps, not a source grep)**; suite **2001 pass / 0 fail** (115 files). |
 | 🧪 **THE MIRRORED-WIND CONTROL COULD NOT FAIL — and the audit exited 1 on every run while its own test stayed green** | ✅ fixed (11-29) | Found by running `python3 -m worker.gfs_verify --field pressure` as a close-out check: **exit 1**, `PROBLEMS: ✗ the geostrophic cross-check does NOT notice a mirrored wind field — it has no teeth`, `control_mirrored_wind detected=False` at a median of **41.1° against the 45° gate**. **THE CONTROL FLIPPED `u` ALONE.** Zonal wind is nearly **symmetric about the equator** — the easterly trades sit in both hemispheres and the westerlies in both mid-latitudes — so reversing `u`’s rows leaves a field that still lines up with the pressure, while `v`, which carries the cross-isobar friction signal, was left untouched. **MEASURED ON THE REAL 2026-11-29 18Z GFS FIELD** (median angle off geostrophic): original **22.4°** · flip `u` alone **41.7°** (under the gate) · flip both rows **73.1°** · true mirror **69.1°** · swap u/v **93.6°** · negate v **73.4°** · negate u **106.6°** — **the shipped form was the only one of seven that failed to detect.** **WHY ITS OWN TEST COULD NOT CATCH IT:** `test_a_mirrored_wind_is_detected` builds `u` from `synthetic_pressure()`, whose lat term is `sin(k·lat)` — so `dp/dy` is **even** and `f` is **odd**, making `u = −dpdy/(ρf)` **odd** about the equator. Reversing an odd function flips its sign, so the test always noticed. **Real `u` is even; the fixture was the opposite of the data.** A gate that passes on a fixture the real data does not resemble is not a gate — the same trap as the source-shape tests recorded elsewhere in this file. **THE FIX IS A TESTABLE FUNCTION, `mirrored_wind_control()`,** injecting two faults that are *real bugs*, not abstractions: **rows reversed** (the grid upside down — a `jScansPositively` misread) and **u/v swapped** (the module docstring’s own failure mode). A **true mirror** (flip rows + negate `v`) also works on real data but is a **no-op on a perfectly equatorially-symmetric field** — even `u` and odd `v` mirror back onto themselves — so it cannot be pinned by a unit test and is deliberately **not** relied on; that is recorded in the docstring so nobody adds it back as if it were coverage. **MEASURED AFTER: `detected=True`, rows 72.7° / swap 92.8°, audit exits 0** and prints *"✓ the three GFS overlays agree with each other and with the analysis"* (isobars unchanged: 1,097 lines, p95 **0.019 hPa**, `grid_deg 0.25`, 18Z). **THE NEW TEST BUILDS THE FIXTURE THE OTHER WAY ROUND** — an **even** lat term (`cos`) so `dp/dy` is odd and `u` comes out **even**, with `v` antisymmetric as the Hadley cells are, balanced against the same pressure so the baseline starts healthy — and it **asserts the defect directly**: `u[::-1] == u`, and that the old `u`-only form stays **≤ 45°** while the shipped control must exceed it on both faults. **MUTATION-CHECKED: restoring the `u`-only form takes the suite red** (1 failed / 24 passed). It is **not in CI or cron** (a manual tool), so nothing automated was red — but a control that cannot fail is worthless the moment it is relied on. Suites: worker **195 pass**, frontend **1985 pass / 0 fail**, `security_check.py` **new=0**. |
 | 🛰️ **THE SATELLITE OVERLAY HAD BEEN BLANK — a cached resolution poisoned every OLDER date, and NASA stalled 27 days past our walk-back window** | ✅ fixed (11-29) | Found while closing out the population port, when `tile-proxy.test.ts` would not go green. **TWO INDEPENDENT DEFECTS, EACH MEASURED.** **(1) THE CACHE WAS CONSULTED BEFORE THE "a pinned date is served as asked" RULE.** `resolveDate()` cached the resolution of a RECENT request and tested it with `hit.date >= requested` — which is true for **every date older than the cached one**. So one recent request poisoned the whole hour: asking for **2026-10-01** answered with the cached **2026-11-29**, the origin 404'd on THAT, and a tile the origin held came back as the blank placeholder. **MEASURED, proxy against origin, same three dates:** proxy **70 B / 70 B / 70 B** against GIBS **15,623 B / 13,964 B / 16,774 B** for 2026-10-01, 2026-09-15 and 2026-11-02. The two guards now run **before** the cache, and the cache answers with **min(hit.date, requested)** — a cached newer date is never handed to an older request (the proxy never answers later than asked) while a cached older date IS the newest published one the walk found. After: all four probe dates serve their **own** real tile with their **own** `x-tile-date`. **(2) THE WALK-BACK COULD NOT REACH THE NEWEST REAL IMAGE.** NASA's own WMTS capabilities give `VIIRS_SNPP_CorrectedReflectance_TrueColor` a **Default of 2026-11-02** while the request was for 11-29 — a **27-day publication stall**, twice the fortnight the walk covered. So the walk failed, the proxy served the placeholder, and **the overlay drew nothing: measured 0 of 540,000 pixels** between it on and off. (Rain was fine at 11-28 — it was that one product.) The window is **14 → 45 days** (`WALK_BACK_DAYS`), named and commented with the capabilities evidence rather than a round number. **THE PROBE GOT CHEAPER AS THE WINDOW GOT LONGER, OR IT WOULD HAVE BEEN A TRADE, NOT A FIX.** Measured: the old 15-day walk at three attempts cost **12.5 s** on its first call; at one attempt a day it is **~275 ms**, so the 45-day walk that now FINDS the image costs **1.93 s** — *less* than the old one that returned nothing. The tile fetch keeps its retries (a flaky CDN must not report a tile that exists as missing); on the walk a mistyped miss merely lands a day earlier, which is the walk's whole job. **AND THE SUCCESS BROKE THE CACHE, WHICH I CAUGHT BY MEASURING SIX REQUESTS INSTEAD OF ONE.** The cache test was `hit.date >= requested`, which held only while a walk always FAILED (it cached `requested`). The moment the walk began SUCCEEDING with an older date, `11-02 >= 11-29` was false forever — **six consecutive requests measured 1.6-1.9 s each**, i.e. a 28-day walk re-running for every tile of a screenful instead of once an hour. After `min()`: **1.93 s first, then 0.17 s**. **THE OVERLAY NOW PAINTS: 0 px → 474,327 of 540,000 (87.84 %)**, 16 tiles fetched, **0 placeholders**, every one `x-tile-date: 2026-11-02`. **THE MEASUREMENT'S OWN TRAP, because it cost me two false "still blank" readings:** the pixel gate compared two loads in ONE browser context, and the second load's `overlay=` did not clear what the first had **persisted to localStorage** — so "OFF" still had the layer and the diff read 20-28 px (the attribution credit) over a working overlay. **Fresh context per state** is the correct gate: ON 16 tiles / OFF 0 tiles / 87.84 % changed. The same rule as the wind-containment and tile-heal gates — photograph a state you know is the state. **THE TEST'S DATE WAS BAKED IN, WHICH IS A DATE WITH AN EXPIRY.** `tile-proxy.test.ts` asked for the literal `2026-11-03`: it passed while that date sat inside the window, then went red on its own when it aged past the fortnight — and by then NASA had stalled too, so the tile did not exist either. It asks **today()** now, so the walk is exercised for as long as the suite runs. Tests: **tile-proxy 9 → 11 pass / 0 fail** (the new gate is red against the pre-fix code with `Expected: "2010-01-01" / Received: "2026-11-28"`), **tile-mirror 10**, **image-proxy 6**; frontend **1985 pass / 0 fail**; `validate-api.sh` ✅. |
 | 🧪 **ONE TEST FILE LEFT A FAKE DATABASE FOR THE WHOLE SUITE — `mock.restore()` does not undo `mock.module()`** | ✅ fixed (11-29) | Found while gating the isobar product change: `api/tests/weather-isobars.test.ts` failed **8 of its own tests in a full `bun test` run (3 pre-existing + 5 new) while passing 27/27 alone** — and the **clean checkout failed 3 of them too**, so it was not the new code. **THE MECHANISM, MEASURED DIRECTLY:** `tests/collab.test.ts` swaps `getDb()` for a stub with `mock.module("../src/db.js", …)` in a `beforeEach`, and undoes it in `afterEach` with `mock.restore()` — **which does not reverse `mock.module`**. A probe that installs a module mock, calls `mock.restore()`, then re-reads the module gets **the stub back** (`after fake= true`). `src/db.ts` states the reason in its own comment: **bun runs test files IN PARALLEL (max-concurrency 20) against one shared module registry**, so a stub that answers *every* query with `[]` empties **every other file's tables** for the rest of the process — `weather-isobars`' fixture insert "succeeded" against the stub and the route then read an empty table, so `sources.gfs` came back `undefined` and the label fell back to the static string. **THE FIX IS A PASS-THROUGH, NOT AN UNDO** — an undo is not available, and files run in parallel, so ordering cannot be relied on. `installFakeDb()` now answers only SQL naming a `collab_*` table (nothing outside that route touches one) and **forwards everything else to the real pool**, with `unsafe`/`begin`/`listen`/`transaction` delegated too — a stub that *throws* on `.begin` would turn a passing test into a 500. `adminAuth` is different and keeps its `afterAll` restore: a stub answering `ok: true` for every caller would wave through exactly the requests another file's auth test exists to reject. **MEASURED: the suite went 135 fail → 70 fail**, with **weather-isobars 0 failures** in two consecutive full runs (it was 8). The remaining ~70 are the documented parallel `truncateAll` race (AGENTS.md) — they **shift names between runs** (5 different tests failed in run 2 than run 1) and every one passes in isolation (`pins` 12/12, `admin` 10/10), which is what a race looks like and a regression does not. `collab` itself: **23 pass / 0 fail**, alone and paired with the file it used to break. |
@@ -726,7 +833,7 @@ Full-codebase review was completed 2026-09-26. See:
 | 🐢 **"IT TAKES 30 TO 45 SECONDS" — the MARKERS were waiting for the browser to decode 280 tile images** | ✅ fixed (11-12) | Owner report: *"markers seem to be taking a long time to load... it took more then a few min when my friend tried to load"* [the 15-overlay URL], then *"seems to take about 30 to 45 seconds... are you sure.???"*. **THE FIRST MEASUREMENT WAS WRONG AND THE OWNER WAS RIGHT.** It said "6.8 s" because it measured (a) the FIRST markers, not the finished page, (b) on THIS box over the loopback, and (c) the resource timing while the heavy responses were still in flight. **THE TRUTH, MEASURED ON A THROTTLED SLOW-3G LINK: the pins ARRIVE at t=10.6 s and the markers are PAINTED at t=30.5 s — a TWENTY-SECOND GAP.** The network was not the cause: the main thread was busy decoding and painting the **280 tile images of the eight raster overlays** the link asked for, and the pin canvas drew after all of them. **THREE FIXES, EACH MEASURED:** **① THE INITIAL VIEW IS THE LINK'S VIEW** — the map used to be created at the world view (z2) and moved to the hash's view a moment later, so the browser asked for **16 world tiles it threw away** and they competed with app.js for bandwidth; the hash is now parsed BEFORE the map exists and the view goes in as the constructor's own view. **② THE CITY INDEX IS NOT ON THE CRITICAL PATH** — a `<link rel="preload">` in the HEAD does **not** wait for idle (the browser starts it as soon as it parses the HTML): the 1.16 MB city index was the **FIRST request on the page (t=0.30 s, before app.js)** and stole the bandwidth app.js was waiting for — and the markers cannot start until app.js lands; the preload is gone and the index is fetched when the reader touches the search box or the map. **③ THE OVERLAYS ARE STAGED** — the basemap and the MARKERS come first, the overlays are added a frame later (which is what every map does anyway); the total time to "everything" is the same, the time to a USABLE MAP is twenty seconds shorter. **AFTER: the markers paint at 12.4 s (3G), 4.2 s (4G) and 2.9 s (loopback) — against 30.5 s, 9.0 s and 11.5 s before.** Tests: **`public_html/tests/first-load-speed.bun.test.js` (9)**. |
 | ⚡ **THE PRE-INDEX MISSED MOST READERS — the limit was part of the key, and the "all time" window was never built** | ✅ fixed (11-12) | The pre-index was built for `limit=1000` and the `24h` window ONLY, while the key is `query \| window \| tag \| limit` — so a reader asking for 100 or 250 pins of the same query **MISSED** and paid the whole live query (measured **1.07 s** for 250 pins of a query whose answer was already on disk). And the site's **"all time"** filter (the window a reader picks when they want everything — the expensive one, the whole corpus) was **never built at all**, because the timer passed `--window 24h`. **A SMALLER LIMIT IS NOW SERVED BY SLICING A BIGGER STORED ANSWER** — the stored answer is the RANKED list and the ranking does not depend on the limit, so the first N of a 1,000-pin answer is exactly what the live query would have answered for N; the pagination (`has_more`, `next_cursor`) is recomputed from the last row kept. **THE TIMER NOW BUILDS BOTH WINDOWS** (`--window 24h --window all`). Measured after: `limit=1000 → 0.26 s`, `250 → 0.21 s`, `100 → 0.19 s`, all `X-Search-Source: preindex` ✓ (before: the 250 and the 100 were live queries). Tests: `api/tests/pins-search-preindex.test.ts` (8). |
 | 🐢 **"Markers took minutes to load" — the background builder was starving the database the map reads** | ✅ fixed (11-12) | Owner report: *"markers seem to be taking a long time to load... in fact it took more then a few min when my friend tried to load"* [a 15-overlay URL over Idaho]. **THE MAP ITSELF WAS FINE — THE BOX WAS NOT.** The same URL measures **250 requests / 4 MB / 75 pins, settled in under 15 s** — but the box ran at **load average 23** while the new **pre-index builder** ran flat-out: every entry is one heavy search query (the ranking runs over the whole corpus), so a thousand of them back-to-back is a thousand seconds of **DATABASE TIME** — and the reader's marker fetch is the same database (`/api/pins/map` measured **1.27 s cold, 0.19 s warm** on a quiet box, and minutes on a loaded one). **THE BUILDER IS NOW A POLITE CITIZEN**: a **2-second pause between entries** and a **cap of 60 entries per pass** (the timer asks for a slice; the whole list still refreshes, it just does not starve the site while it does). **ALSO FIXED: THE RELATED STORIES ARE LINKS** — *"we need to be able to click on them and immediately go to the website that is linked or related"*. The tree API has carried each article's `url` all along (the publisher's own page) and the popup rendered the headline as plain text with a click that **flew the map instead** — so the link was there and was not used. **The headline is now a link** (target=_blank, so the map stays) and the **◎ button** beside it is the map move, so neither action is lost. **Measured live: 45 related stories, all real publisher URLs.** Tests: **`popup-related-stories.bun.test.js` (5)**. **NOTE FOR THE OPERATOR: the other half of that load was NOT this session's** — `worker.nn_batch_links --limit 3000 --min-score 0` runs at 60 % CPU on its own, and `nn_infer` beside it; they are the pipeline's own jobs and are worth a look (README Q-N37). |
-| 🌡️ **THE CHANGE MAP — the pressure of ONE analysis, and the CHANGE in it over any window** | ✅ shipped (11-12) | Owner ask: *"it would be nice if we could show a 'secular' version of the pressure maps.. so you click on a 'delta' and you can select to see the 'change in the last 24 hours map and kinda show a new isometric pressure map with lines of change.. 1 moon cycle meaning 29.(moon phase).. 1/4 (per season) a year 1/2 a year 1/3 1/6 a year or 1/8 a year 2/3 a year or one full year"* — and *"we still want to support 0.10 hPa 0.25 0.5 1 2 4 8 16 hPa for all the new maps as well correct?"* **THE CHANGE MAP IS THE Δp MAP — the pressure anomaly, what a synoptic chart calls the tendency: where the air ROSE and where it FELL.** The isobar layer's legend now carries a **CHANGE** row (⚙ → Pressure lines → CHANGE): **pressure** (the ordinary chart) · **24 h** · **3 d** · **7 d** · **moon** (29.53 d) · **season** (91.3 d) · **year** (365.25 d). **THE ARCHIVE HOLDS THE FIELD, NOT THE LINES** — a difference of two sets of contour lines is not a field (you cannot subtract a polyline), so `worker/pressure_delta.py` archives the 1° pressure field of every cycle (130 KB a cycle, **190 MB a year**) and the API differences two of them on demand, for ANY window and ANY past cycle; storing the delta per window would cost 1.5 GB a year for a field that is 190 MB. **THE CLIENT CONTOURS IT** (`public_html/delta-contour.js`), so **EVERY STEP OF THE LADDER WORKS FROM ONE FETCH** — 0.10, 0.25, 0.5, 1, 2, 4, 8, 16 hPa ✓ — and the server never contours a delta at all, so there is exactly ONE contouring implementation and nothing to drift. **THE GRID IS AT 0.05 hPa PER UNIT — THE GCD OF THE LADDER** ✓ (the same rule the isobar worker already follows: 0.25 is NOT a multiple of 0.1, so a 0.1 hPa grid could not hold a 0.25 hPa level at all). **THE CHANGE MAP GETS ITS OWN DIVERGING RAMP** — blue where the pressure fell, red where it rose, pale in the middle — because the pressure ramp (940–1060 hPa) means nothing on a map of differences; the labels are signed and carry their unit (**"+8 hPa"** / **"−3 hPa"**). **THE WINDOWS LIGHT UP AS THE ARCHIVE FILLS**: 24 h / 3 d / 7 d work **now** (the worker backfilled the ten days NOMADS keeps), and the lunar cycle, the season and the year are **greyed out with the reason** until the archive is old enough — a year-long change cannot be computed until a year of fields exists. Tests: **`api/tests/weather-delta.test.ts` (3)** and **`public_html/tests/delta-contour.bun.test.js` (8)**. |
+| 🌡️ **THE CHANGE MAP — the pressure of ONE analysis, and the CHANGE in it over any window** | ✅ shipped (11-12) | Owner ask: *"it would be nice if we could show a 'secular' version of the pressure maps.. so you click on a 'delta' and you can select to see the 'change in the last 24 hours map and kinda show a new isometric pressure map with lines of change.. 1 moon cycle meaning 29.(moon phase).. 1/4 (per season) a year 1/2 a year 1/3 1/6 a year or 1/8 a year 2/3 a year or one full year"* — and *"we still want to support 0.10 hPa 0.25 0.5 1 2 4 8 16 hPa for all the new maps as well correct?"* **THE CHANGE MAP IS THE Δp MAP — the pressure anomaly, what a synoptic chart calls the tendency: where the air ROSE and where it FELL.** The isobar layer's legend now carries a **CHANGE** row (⚙ → Pressure lines → CHANGE): **pressure** (the ordinary chart) · **24 h** · **3 d** · **7 d** · **moon** (29.53 d) · **season** (91.3 d) · **year** (365.25 d). **THE ARCHIVE HOLDS THE FIELD, NOT THE LINES** — a difference of two sets of contour lines is not a field (you cannot subtract a polyline), so `worker/pressure_delta.py` archives the 1° pressure field of every cycle (130 KB a cycle, **190 MB a year**) and the API differences two of them on demand, for ANY window and ANY past cycle; storing the delta per window would cost 1.5 GB a year for a field that is 190 MB. **THE CLIENT CONTOURS IT** (`public_html/delta-contour.js`), so **EVERY STEP OF THE LADDER WORKS FROM ONE FETCH** — 0.10, 0.25, 0.5, 1, 2, 4, 8, 16 hPa ✓ — and the server never contours a delta at all, so there is exactly ONE contouring implementation and nothing to drift. **THE GRID IS AT 0.05 hPa PER UNIT — THE GCD OF THE LADDER** ✓ (the same rule the isobar worker already follows: 0.25 is NOT a multiple of 0.1, so a 0.1 hPa grid could not hold a 0.25 hPa level at all). **THE CHANGE MAP GETS ITS OWN DIVERGING RAMP** — blue where the pressure fell, red where it rose, pale in the middle — because the pressure ramp (940–1060 hPa) means nothing on a map of differences; the labels are signed and carry their unit (**"+8 hPa"** / **"−3 hPa"**). **THE WINDOWS LIGHT UP AS THE ARCHIVE FILLS**: 24 h / 3 d / 7 d work **now** (the worker backfilled the ten days NOMADS keeps), and the lunar cycle, the season and the year are **greyed out with the reason** until the archive is old enough — a year-long change cannot be computed until a year of fields exists. Tests: **`api/tests/weather-delta.test.ts` (3)** and **`public_html/tests/delta-contour.bun.test.js` (18)** (three added 11-30). |
 | 🗺️ **The about page now answers WHY — the founder read a map of the world in the mineral rings of Grand Prismatic Spring** | ✅ shipped (11-12) | Owner ask: *"we need to add more details about WHY we made xyzo.org"* — with the founder's own account of standing at **Grand Prismatic Spring** in Yellowstone, reading the concentric mineral bands as **Antarctica at the centre, the north pole at the rim, a green patch for Greenland**, and coming home with two rules: **a map that can change**, and **be careful where you bring electronics and what you take photos of**. The page (linked from the map footer and the help panel) now carries the story as the site's origin: the spring is not a picture of a map, it is a map **being made** — which is what this site is; and the manners the trip taught are the same manners the crawler follows, because *a geyser does not consent to being photographed and a publisher does not consent to being crawled*. It also answers the question the account ends on, plainly: **"Not the map of the universe — nobody has that, and anyone who says they do is selling something. But the map of *today*: every story, every place, every connection, free and open and updating while you watch. That one exists. It is this page."** **THE THREE MAPS ARE GROUNDED IN WHAT THE SITE ACTUALLY HAS** — the ground you are standing on, the globe (the 🌐 button on the zoom bar), and the web of connections (the story tree) — with the site itself being the third. **THE EDITORIAL RULE (pinned by a test): the account is ATTRIBUTED, never asserted as fact** — the founder's words are carried as his words, and the private parts of the story are **not** published: a public page is not the place for someone's worst night, and the map is the part that belongs to everyone. It also notes the one thing the site's new **TIME MACHINE** makes literal: the map of the past is a lookup, not a memory. Tests: **`about-why.bun.test.js` (6)**. |
 | 📍 **A PIN NOW SAYS WHERE IT IS — the coordinates, the town, and a satellite view of the exact spot** | ✅ shipped (11-12) | Owner ask: *"when you click on a point.. can you have it show the details of that point including the google popup map showing the satellite view for example lat/lng and anything else a user might want to know about that point... nearest town nearest news... if that takes too long dont do it.. just show something so they can see at least the lat/lng and a few other things that are fast for us to provide"*. **EVERYTHING HERE IS ALREADY IN HAND — no request, no wait.** The pin carries its own coordinates, its place, its source and its time; the **nearest news** is the "Related Stories" section the popup already had (the event's other articles); the **nearest town** is the place badge the popup already had. The popup now reads **"📍 48.85771° N · 2.34884° E"** under the title, with a **📡** button (the satellite view) and a **📋** button (copy the coordinates) beside it. **THE SATELLITE VIEW IS A BUTTON, NOT AN EMBEDDED MAP** — it is a NESTED Leaflet map (a second map to build, four Esri tiles to fetch), so opening it automatically would make every pin tap wait for a picture of a field, which is exactly the *"if that takes too long dont do it"*. Clicked, it opens the existing satellite popup (the mini-map plus the Google and Bing satellite links ✓). **TWO TRAPS, both measured, both worth the record.** (1) **THE POPUP'S CONTENT IS 914 px LONG IN A 380 px SCROLL BOX**, and the content wrapper carries a CSS `zoom: 1.15` — so anything placed low in the popup is BELOW THE FOLD, and **clipped content is not hit-tested**, so a button down there is invisible AND dead (the first version put the satellite button in a block at the bottom, and it did nothing at all). The numbers and the buttons therefore live in the **header row**, which is always visible, and the content box was given the room the extra row needs (`maxHeight` 380 → **440**) so the EXISTING actions (view, Fix, Report…) stay visible too. (2) **THE LISTENERS ARE DELEGATED FROM THE POPUP ELEMENT, NOT BOUND TO THE BUTTONS** — the popup's content is a FUNCTION, so Leaflet rebuilds it and the buttons are replaced by brand-new nodes; a listener bound to a button dies with the old one (the same rule the close button follows). **MEASURED LIVE** (Playwright, desktop **and** a 393×852 phone): the 📡 button opens the satellite popup with **4 Esri tiles** on both, the ✕ and the existing actions still work, **0 page errors**. Tests: **`popup-point-details.bun.test.js` (5)**. |
 | 📏 **THE MAP NOW SAYS HOW FAR IT IS — the flat map had NO scale bar at all** | ✅ shipped (11-12) | Owner ask: *"can you show a distance measure on the map for all the maps i dont see it is it hiding under the 'help me' tab? its nice to know distance based on the zoom level"*. **THERE WAS NOTHING TO HIDE: the 3D globe has had a scale since it was written (`maplibregl.ScaleControl`) and the FLAT map had NO scale control at all** — Leaflet's `L.control.scale` was never called, so the corner the reader was looking in was empty. **IT IS IN THE BOTTOM LEFT**, because the bottom right of the flat map belongs to the **"Help me" pill** (position: fixed, z-index 9998 — it covers whatever is in that corner) and to Leaflet's attribution control, the top left is the zoom bar and the top right is the layers dropdown; the bottom left is the only corner with nothing in it. **IT FOLLOWS THE ZOOM** — measured live: "2000 km" at zoom 2, "10 km" at zoom 10, "3 km" at zoom 12. **METRIC ONLY**, like the globe's (the site is international; "both" is two numbers and two rules for one bar). **ON A PHONE IT CLEARS THE BOTTOM BAR** (which spans the width): the bar's top edge is MEASURED (`--bottom-bar-top`), and the rule that does it must carry **the same selector as Leaflet's own** — the vendored stylesheet sets `.leaflet-bottom .leaflet-control-scale { margin-bottom: 5px }`, and a lower-specificity rule simply loses (measured: the bar sat at the very bottom, UNDER the bottom bar — the same "where did it go?" as not having one). It also sits **under** the live panel (z-index 350 against the panel's 400) so it never floats over a panel that is reading the news. **BOTH VIEWS NOW WEAR THE HOUSE LOOK** — a dark pill, a light rule, the number in the map's own type — because MapLibre's default is a bright white box in the corner of a dark globe. Tests: **`map-scale-bar.bun.test.js` (4)**. |
@@ -1295,7 +1402,7 @@ same licence, same gate, whose tolerances are **0.4 / 0.25 / 0.6** again
 | 🪨 Geology | Macrostrat carto tiles | CC BY 4.0 | Hotlinked polygons, probe reads unit/age/lithology |
 | 🧭 Magnetic field | NOAA/BGS WMM2025 | Public domain | `worker/magmap.py::verify()` — NOAA's own ~100 published test points across **D, I, X/Y/Z, F, H and all four annual rates** (D/I to 0.005°, F/H to 0.0007 nT), plus the relationship gates: F ≥ H ≥ 0, F ≥ \|Z\|, the ramp brackets every cell the wash paints, and no plane overflows Int16. **Line files re-cut 11-29** with the grid-aware merge tolerance (one cell, not a 0.25° floor on a 1° grid) — same source, same licence, same gate; see *The merge tolerance follows the grid* below. |
 | 🌊 Hydrological basins | **FAO (HydroSHEDS / Hydro1K) — two sources:** the 2012 "Major hydrological basins of the world" (235 named basins) and the 2022 "Hydrological basins of the world" (**281 internally drained sub-basins**, `TO_BAS = -888` — a column only the 2022 file has) | CC BY-SA 4.0 (both) | `scripts/basin_build.py::verify()` — **per level**: major/detailed get **15** place probes and a 40–200 M km² total; internal/internal-detailed get **14** (Sahara, Aral, Balkhash, Dasht-e Kavir, Qinghai, Turpan, Lop Nur, Gobi, Great Salt Lake, Lake Frome, Borkou, Kyzylkum, Omuramba Ovambo, Egyptian desert) and — **since the internal levels became `MAJOR ∪ INTERNAL` (516 features, 140–180 M km²)** — a **500–540** feature count. The old **every-feature-is-`interior`** check could not survive a deliberately mixed level, so it is **`min_kind=("interior", 270)`**: the same teeth (a `TO_BAS` filter that selected nothing leaves 8 interior features, one that selected everything leaves 8,076 — both fail the count range, and `min_kind` independently fails "the 281 are not present"). The **place probes now accept a point contained by ANY basin**, because the union overlaps — a Sahara point sits inside both a coarse major basin and a fine endorheic one, and first-hit-wins would reject a correct build on file order alone (for the major levels nothing overlaps, so behaviour there is unchanged). **No source, no licence and no attribution moved**: still FAO/HydroSHEDS, still CC BY-SA 4.0, still two source zips — only what is published *from* them changed |
-| 🌊 **Rivers (FAO 2026)** | **FAO AQUASTAT — "Rivers (Global, edition 2026)", from HydroRIVERS (HydroSHEDS)** — every river reach on Earth with a catchment of 10 km² or an average flow of 0.1 m³/s. **The lines are rendered from our OWN copy of the network below z4** (the whole edition — 8,477,883 reaches — was paged out of the publisher's WFS and rendered into a static PNG pyramid; see `scripts/river_network_fetch.py` and `scripts/river_tiles_build.py`), and above z4 they come from the publisher's own WMS (`data.apps.fao.org/map/gsrv/gsrv1/aquamaps/wms`, layer `river_network`) through our caching proxy — the network is more than a million reaches and cannot be shipped as data | **CC BY 4.0** (attribution required — it is printed in the map's attribution bar) | `scripts/river_network_build.py::verify()` — the **six great rivers are probed against the SOURCE geometry** (the Amazon within 0.08°, the Nile 0.03°, the Congo 0.03°, the Yangtze 0.10°, the Danube 0.11°, the Mississippi 0.04°), the **four detail levels must draw four DIFFERENT pictures** (measured 38 KB / 73 KB / 144 KB / 226 KB over the lower Amazon), and the **published style's gap is confirmed every build**: a GetMap for the reaches of order 7 and finer comes back with **zero opaque pixels** under the publisher's own style, while our SLD draws them |
+| 🌊 **Rivers (FAO 2026)** | **FAO AQUASTAT — "Rivers (Global, edition 2026)", from HydroRIVERS (HydroSHEDS)** — every river reach on Earth with a catchment of 10 km² or an average flow of 0.1 m³/s. **The lines are rendered from our OWN copy of the network below z4** (the whole edition — 8,477,883 reaches — was paged out of the publisher's WFS and rendered into a static PNG pyramid **at each offered line thickness — `tiles/` (1×), `w2/`, `w3/`, `w5/`, 1,364 tiles and ~115 MB each, 5,456 in all**; see `scripts/river_network_fetch.py` and `scripts/river_tiles_build.py --scale`), and above z4 they come from the publisher's own WMS (`data.apps.fao.org/map/gsrv/gsrv1/aquamaps/wms`, layer `river_network`) through our caching proxy — the network is more than a million reaches and cannot be shipped as data | **CC BY 4.0** (attribution required — it is printed in the map's attribution bar) | `scripts/river_network_build.py::verify()` — the **six great rivers are probed against the SOURCE geometry** (the Amazon within 0.08°, the Nile 0.03°, the Congo 0.03°, the Yangtze 0.10°, the Danube 0.11°, the Mississippi 0.04°), the **four detail levels must draw four DIFFERENT pictures** (measured 38 KB / 73 KB / 144 KB / 226 KB over the lower Amazon), and the **published style's gap is confirmed every build**: a GetMap for the reaches of order 7 and finer comes back with **zero opaque pixels** under the publisher's own style, while our SLD draws them. **All four thickness pyramids are gated by `river_tiles_build.py --verify-only --scale 1,2,3,5`** (every tile present) and by `tests/test_river_tiles_scale.py` (the drawn stroke really is N× as thick) |
 | 🤝 Facebook friendships | NOAA SOS Explorer | Public domain | `scripts/facebook_build.py::verify()` — source + tile gates, 13 probes |
 | 🌍 Languages | Glottolog (MPI) | CC BY-SA 4.0 | `scripts/languages_build.py::verify()` — 6 known languages in known places |
 | 🧂 Sea salinity | NOAA GFDL CM2.6 | Public domain | Land masked to transparency, frame 0 of the published animation |
@@ -1962,6 +2069,52 @@ the instance. `overlay-opacity.js` also guards every call with
 `typeof layer.setOpacity === "function"` so a future overlay that
 forgets cannot brick the map again.
 
+### Line thickness (2026-11-30)
+
+Owner: *"for the hydrological basins we have a way to select how THICK
+the lines are surrounding the basins.. can we also do this for rivers we
+have several types of rivers incluing FAO ... thanks!"* A **`Thickness`
+chip row** (`1× · 2× · 3× · 5×`) now sits in this layer's legend, and
+`state.weight` multiplies the rank table's width inside `styleFor()`:
+
+```js
+weight: Math.max(0.4, (s.width || 1) * (zoom >= 8 ? 1.15 : 1) * state.weight)
+```
+
+**A MULTIPLIER, NOT A PIXEL COUNT.** This layer's whole point is the
+rank hierarchy — the Amazon at 3.2 px down to a creek at 0.5 px — and
+the basins can take `1/3/5/10 px` chips only because every basin
+outline is ONE line. Absolute chips here would flatten the hierarchy
+into a map where a creek is as fat as the Amazon; multiplying keeps
+every river the same size *relative to the others*, and leaves the
+`0.4` px floor and the zoom bump exactly as they were.
+
+The choice is remembered in `localStorage["xyzo.rivers.weight"]` and
+validated against `WEIGHT_CHOICES` **on read and on write** — a
+hand-edited `0` or `NaN` falls back to 1× instead of painting a line
+that vanishes silently. `setWeight(v, {persist:false})` applies a view
+without rewriting the reader's own choice (the basin rule), and a
+change **re-styles in place**: no refetch, no new URL, because these
+are vectors the browser already holds.
+
+Pinned by `river-layer.bun.test.js` (+5, behavioural — the module is
+driven with a real key-value store, because a closure-backed fake
+cannot tell a write from a non-write and the assertion would pass
+either way).
+
+**IT IS IN THE URL TOO (2026-11-30, closing Q-N70)**, on its own
+segment: **`riverwidth=<weight>`** — its own segment because it has
+no level to ride with, and the `rivers=` segment belongs to the FAO
+network. Written whenever the layer is on (**defaults and all**, or the
+RECEIVER's stored thickness would decide the picture), read back with
+**persist: false** (a link is a VIEW), validated against the layer's
+own exported `WEIGHT_CHOICES` so a hand-edited value is **dropped
+rather than applied** — forcing a default would overwrite the reader's
+own choice — and carried by the preset grammar, the saved style and the
+hashchange handler. The 3D globe mirrors the same list (see the FAO
+section below). Gate: `river-weight-url.bun.test.js` (11), plus
+`scripts/river_thickness_check.py` on the live page.
+
 ### Rebuild
 
 ```bash
@@ -2206,6 +2359,143 @@ the text now lives in the builder (`UPSTREAM`, `UPSTREAM_ATTRIBUTION`,
 out-of-web-root manifest — **imports it from there**: one statement, two
 places it travels.
 
+### Line thickness (2026-11-30) — the weight RIDES THE TILE URL
+
+Owner: *"for the hydrological basins we have a way to select how THICK
+the lines are surrounding the basins.. can we also do this for rivers we
+have several types of rivers incluing FAO ... thanks!"* The legend now
+carries a **`Thickness` chip row** (`1× · 2× · 3× · 5×`) under the
+Detail chips.
+
+**THE LINES ARE DRAWN BY THE SERVER, SO THERE IS NOTHING TO RE-STYLE
+HERE.** The tiles are PNGs — our own static pyramid to z4, the
+publisher's WMS through our proxy above it — which means **a thicker
+picture is a different PICTURE, and a different picture is a different
+URL**:
+
+| | 1× (default) | 2× / 3× / 5× |
+|---|---|---|
+| z0–z4 (ours) | `/data/rivers/fao/tiles/<level>/…` | `/data/rivers/fao/tiles/w<N>/<level>/…` |
+| z5+ (proxy) | `/api/tile/fao-rivers/<level>/…?v=…` | …`&w=N` |
+| proxy cache key | `<edition>/<level>/z/y/x.png` | `<edition>/<level>/w<N>/z/y/x.png` |
+
+- **THE DEFAULT OMITS THE PARAMETER.** `?v=` alone is exactly what
+  these URLs have always meant, so every tile already in a browser
+  cache and on the proxy's disk stays valid — a reader who never
+  touches the control pays nothing and writes nothing new.
+- **THE PROXY TRANSFORMS THE PUBLISHED SLD** (`scaleSld()`): only
+  `stroke-width` **and** `stroke-dasharray` are multiplied, so every
+  rule, filter and colour is the published file's and the map cannot
+  drift from the cartography the legend describes. **The dash scales
+  too** — a 5× stroke under 4 px dashes is beads on a wire, not a
+  dashed river.
+- **AN UNKNOWN `w` IS THE PUBLISHED WIDTH, NOT A 400.** Five tile
+  errors switch the client onto the degraded direct-WMS path, so a
+  hand-edited URL could have broken the whole layer; falling back keeps
+  the picture correct at the thickness the URL meant before this
+  parameter existed.
+- **THE DEGRADED PATH SCALES CLIENT-SIDE TOO** (`wmsUrl()` runs the
+  same transform on the SLD it sends), or the control would stop
+  working exactly when the proxy is missing.
+
+**REBUILDING THE THICKNESS PYRAMIDS** (the base pyramid is unchanged —
+a tile that exists is skipped, and the scale picks the directory):
+
+```bash
+python3 scripts/river_tiles_build.py --scale 2,3,5 --workers 6 --zoom-max 4
+python3 scripts/river_tiles_build.py --verify-only --scale 1,2,3,5
+```
+
+**Measured: 4,092 tiles (3 thicknesses × 1,364) in 1,426 s — 23.8
+minutes on 6 workers, against a 79-minute-per-scale serial estimate —
+116 / 115 / 112 MB for w2 / w3 / w5** (the base is 114 MB), built
+`nice -n 15` because the box is serving readers. The pool inherits the
+loaded network by **fork** — passing it as an argument would pickle 48
+million points into every child — and `--zoom-max 4` matches
+`STATIC_ZOOM_MAX` in the client: a z5 static tile is never fetched.
+
+**THE TRAP, AND IT IS THE ONE THAT WOULD HAVE SHIPPED SILENTLY: SCALE
+THE PUBLISHED INTEGER, NOT THE WIDTH IN THE CLASS TABLE.** PIL's
+`draw.line(width=…)` takes an INTEGER in the supersampled space, and
+the published build already rounded once — the finest class is
+`round(0.35 × 2) = 1`, not 0.7. Scaling the table's `0.35` asks for
+`round(0.35 × 2 × 2) = 1`: **the same integer**, so the "2×" tile
+comes out **pixel-identical to the 1× one for that class** — the reader
+picks 2×, the thin reaches do not move, and nothing errors. The build
+therefore multiplies `w0`, the integer it actually drew with, which
+makes every class an exact multiple of what is already on screen **and
+costs nothing** (the supersample stays at 2, so a scaled build takes as
+long as the base one).
+
+**GATES:** `tests/test_river_tiles_scale.py` (**5, Python,
+mutation-checked** — putting the table width back takes it to 1 fail;
+the two classes are chosen to fail in OPPOSITE directions, `great`
+coming out too thick and `fine` pixel-identical, so the upper and
+lower bounds each have something to catch);
+`fao-rivers-layer.bun.test.js` (+5, behavioural: the default URLs are
+unchanged, a weight reaches both tile sources, `setWeight` is a view
+and refuses junk, and the SLD transform is checked against the
+**published** `meta.json`);
+`api/tests/fao-rivers-proxy.test.ts` (**+7, offline** — each
+thickness's cache file is pre-written and read back, so the key is
+proved without asking the publisher);
+`scripts/fao_rivers_audit.py` gained **check 6**, which drives the
+live map: four chips, clicking 5× must fetch `w5` tiles, the state must
+read 5 and be remembered, exactly one chip pressed, and 1× must restore
+the default path.
+
+### In the URL — `rivers=<level>:<weight>` (2026-11-30, closing Q-N70)
+
+Owner: *"we kinda need the thickness in the url.."*. The segment GREW
+rather than being replaced — the basins' rule — so **`rivers=medium`
+still parses** and simply leaves the reader's own thickness in force:
+
+- **Written whenever the layer is on, defaults and all.** Omitting the
+  field hands the decision to the RECEIVER's stored choice, so a sender
+  on 5× would hand a receiver on 1× a link that opened hairline.
+- **Applied with `persist: false` and BEFORE the overlay loop** — the
+  tiles are fetched the moment the layer is added, so a thickness
+  applied after would cost a second fetch and show the default line
+  first (the isobar-step rule).
+- **Honoured on the hashchange path too.** A pasted link is a
+  same-document navigation: the boot restore never runs, so that
+  handler is the only thing that can apply it.
+- **Only a thickness the layer offers, read from the layer.** The
+  parser asks `riverWeightOk(window.FaoRiversLayer, w)`, which reads
+  the exported `WEIGHT_CHOICES` — there is no second copy of
+  [1,2,3,5] in app.js to drift from the chips. An unknown value is
+  **dropped, never applied**: forcing a default would overwrite the
+  reader's own choice. The weight is taken as the **whole rest of the
+  field** and then demanded to be an integer, so `rivers=medium:2.5`
+  keeps its LEVEL and drops only the weight.
+- **All four readers, one grammar** — `getMapHash` / `parseMapHash` /
+  `applyLayersFromParsedHash` / the hashchange handler, plus both style
+  paths (`captureStyle`/`applySavedStyle` and `captureMapState`/
+  `applyMapState`) and `map-presets.js` (sanitize + parse), because a
+  preset, a pasted link and a saved style can never diverge.
+
+### Deploying an `api/src/` change RESTARTS THE SERVICE — the 1 px bug
+
+The control shipped, the link carried `rivers=medium:5`, the client
+asked for `w=5` … and the map drew 1 px. **The proxy had never been
+restarted**: `faoRiversProxy.ts` gained `scaleSld()` on disk while the
+process had been running since 05:27, so `w=` was read by nothing.
+**Measured: the proxy returned the byte-identical PNG for `w=1` and
+`w=5`** (same md5) — and the first two tiles I compared to prove it
+were both blank ocean, which made identical md5s look like a
+confirmation rather than a coincidence. **`systemctl restart xyzo-api`
+is the documented deploy step for an `api/src/` change**, and
+**`scripts/river_thickness_check.py` is the gate that notices when it
+is missed**: it loads the owner's own link twice in fresh contexts,
+counts the **pixels** of every loaded tile in the FAO pane, and fails
+unless 5× carries substantially more ink — a page can report weight 5,
+tick the right chip and fetch the right URL while the bytes are
+identical, which is exactly this bug. **After the restart, at his own
+coordinates: 19,573 ink px / 761 opaque → 39,633 / 16,186**, and
+end-to-end on the shipped page **336,038 (1×) → 708,881 (5×), 2.11×**,
+chips and state correct, `stored: None` (a link is a view), 0 console
+errors.
+
 ### Rebuild and audit
 
 ```bash
@@ -2213,6 +2503,7 @@ python3 scripts/river_network_build.py            # fetch the names, publish, ve
 python3 scripts/river_network_build.py --skip-fetch  # rebuild from the cached download
 python3 scripts/river_network_build.py --verify-only
 python3 scripts/fao_rivers_audit.py                # drive the live map with Playwright
+python3 scripts/river_tiles_build.py --verify-only --scale 1,2,3,5   # all four pyramids
 ```
 
 `verify()` probes the six great rivers against the **source geometry**
@@ -3461,6 +3752,57 @@ unrelated stories (840 of them hold 25 % of all event membership). One
 event contained a router-bug article AND eight Ballon d'Or articles;
 seeding from an arbitrary member returned the Ballon d'Or stories as
 "most related" to a router story.
+
+**THE SEMANTIC LEG RUNS AT `hnsw.ef_search = 100`, NOT Postgres' 40.**
+The KNN is an index scan ordered by `vector <=> …`, and at 40 the greedy
+descent misses the query's own neighbourhood in a sparse region: measured
+on article 159324518, `ef=40` returned four **Persian** news stories
+topping out at **cos 0.414** and did not return the query article itself
+(its own vector, cos 1.000) — the popup's Related Stories were pure
+noise. `ef=100` returns self plus the true neighbours (**0.550**);
+`ef=400` recovers 26 of the exact top 30 against `ef=100`'s 21. **2 of a
+random 60-article sample failed the same way at 40** — about one popup in
+thirty. Cost: the KNN leg 319 → 654 ms cold, inside the 6 s budget.
+
+**THE BEAM WIDTH IS SET WITH `SET LOCAL` INSIDE A TRANSACTION, because a
+plain `SET` does not reach the query under load.** postgres.js pools 10
+connections, so two concurrent tree calls interleave `SET` / query /
+`RESET` across them and **one request's `RESET` lands between another's
+`SET` and its query** — the beam silently falls back to 40. Measured: a
+single idle request got 0.550 while the live endpoint under normal
+traffic kept returning 0.414; 12 concurrent `?fresh=1` calls all returned
+0.414 before the fix and **12/12 returned 0.550 after**. The query is
+**built inside** the transaction — passing a pre-built query would let
+postgres.js choose its connection first, defeating the point.
+
+**THE PASTED DEBUG LINE.** `meta.debug` carries `ef_search`, `seeds`,
+`root_embedding`, `root_links` (by type, **both directions** — a root
+that only ever appears as a TARGET would otherwise report zero links
+while sitting mid-web), `root_topic_tags`, `root_has_facts` and
+`top_semantic_cos`, and the popup prints them as one always-visible
+monospace line:
+
+```
+🔬 art 159324518 · ev 1318707 · sem ef100 · cos 0.55 · links ai-detected:36 · tags 0 · facts ✗
+```
+
+Those are the four inputs the linkers actually need, so the line answers
+"why is this relationship MISSING?" from the payload alone. The three
+probes are **separate try/catch blocks on purpose**: as one query, a
+database lacking `article_facts` took the whole block down and the line
+reported *"no embedding"* and *"0 tags"* — affirmative claims rather than
+gaps. **A debug line that lies is worse than none.**
+
+**LINKING THE SAME STORY IS NOT LINKING THE SAME THEME.** Asked why a
+Kenyan story about a politician's Chinese wife carries no link to
+China-in-Africa coverage: the best cosine to any such headline in 90 days
+is **0.256** and the first one ranks **150,213rd** of 2.6 M, so the
+semantic leg cannot reach it; `article_facts` has no row for that article
+so the entity pass cannot fire; `topic_tags` is empty for **all 129,819**
+articles of the last 3 days; its 36 stored edges are all `ai_detected`
+(type weight **0.0**); and *"chinese"* appears in **588** articles of the
+3-day window, over the keyword pass's 60-article boilerplate guard. The
+absence is correct. See **Q-N68** for what a theme-level leg would need.
 
 Full write-up: **`docs/STORY_TREE_2026-10-27.md`**.
 
@@ -8717,7 +9059,81 @@ cannot be computed until a year of fields exists. The route says the
 same thing in as many words rather than answering with an empty map.
 
 Tests: `api/tests/weather-delta.test.ts` (3),
-`public_html/tests/delta-contour.bun.test.js` (8).
+`public_html/tests/delta-contour.bun.test.js` (**18** — three of them added 11-30, mutation-checked).
+
+### THE CHANGE MAP WAS MIRRORED ABOUT THE EQUATOR — and the stitch dropped whole lines (2026-11-30)
+
+Owner: *"the isometric pressure maps are working.. for some reason they
+dont show up for the north hemesphere but do in the south? im talking
+about the delta=24h maps"*, on his own link
+`#26.7848,-52.8223,4/density=max/overlay=isobars@100/iso=0.1:pressure/isoSrc=auto/delta=24h`,
+then *"pan around a lot of the links are missing between the pressure
+lines as well showing holes are missing areas"*. **TWO DEFECTS, BOTH IN
+`public_html/delta-contour.js`, BOTH MEASURED ON THE LIVE SITE**
+(Playwright, the **drawn polylines** against the viewport — the metric
+that caught the 11-21 `wrapLine` bug, since `st.items` carries raw
+0…360 longitudes by design and would report a lie).
+
+**1. THE MIRROR — one flip of three was missing.** The cell walk
+measured rows north-to-south (a "screen order" flip), the cellRange was
+flipped data→walk, and the OUTPUT mapped the walk row with the
+south-first formula `latMin + row · latStep` — so every line of the
+change map was drawn at **−(true latitude)**. Measured before: his
+North-Atlantic view (12°S…56°N) received lines spanning **57°S…14°N —
+5.1 % of drawn vertices inside**; viewports wholly inside **either**
+hemisphere got **0 %** (NH-Europe, SH-Chile); only equator-crossing
+(**85.5 %**) and world (**96.2 %**) views showed anything at all —
+which is exactly *"missing in the north, works in the south, holes when
+panning"*. **THE FIX IS ONE VOCABULARY**: the walk now runs in the
+grid's own order (**row 0 = south**), the same one
+`worker/isobars.py::marching_squares` has always used (`y0 =
+lats[:-1]`, `y = lats[row]`), so `cellRangeFor()` → walk → output are
+all data rows and there is nowhere to forget a flip. A comment at the
+output says *do not re-flip this* and names the tests that fail either
+way round.
+
+**2. THE CASCADE — the "missing links".** The stitch grew **forward
+only** and marked a failed one-piece chain as `used` **before**
+discarding it, so a line whose first piece in cell order pointed at its
+dead end cascaded away entirely: **a row-varying grid contoured to
+ZERO lines**. On the real map that is a line the reader should see and
+does not — a hole. It now grows at **BOTH ends** until neither moves,
+so each connected component becomes exactly one chain whatever
+direction its cases listed (still linear: every piece is consumed
+once), and the two index lookups allocate no arrays.
+
+**WHY THE SUITE STAYED GREEN: every field the old tests used was
+ZONAL** — a function of the COLUMN alone — which is exactly the shape a
+latitude flip and a row-direction cascade cannot be seen in. Three new
+pins use **row-varying** fields: the true latitude, a **cell-ranged
+NORTHERN viewport** (the owner's exact path), and the
+backwards-stitched line — **mutation-checked: all four relevant tests
+fail against the pre-fix file.**
+
+**THE RANGE TEST WAS PASSING FOR A SICK REASON.** "A cell range does
+not change the lines" matched on both sides because **both were
+missing the dateline line**: the no-range walk stopped at `cols-1` and
+never walked the wrap cell, leaving a one-degree gap at the seam that
+the ranged walk did not have. The no-range walk now takes **every
+column**, and the comparison is a **SET** — the two walks start at
+different columns and discover the same lines in a different order, so
+content is the contract and array order is not.
+
+**MEASURED AFTER** (the links loaded directly, the real user path):
+**80–97 % of drawn vertices inside the viewport across six views —
+89.5 % on his own link** — drawn latitudes tracking the box to the
+cell's one-row padding, **8/8 pan stops 78–90 %, 0 page errors**, and
+the before/after screenshot pair shows the whole North Atlantic going
+from **zero lines** to full coverage. The same link is ready in
+**2.8 s**.
+
+**PERF:** the world 0.10 hPa contour's worst long task **1035 →
+1127 ms (+9 %)** — the honest cost of drawing the lines the old stitch
+dropped; the allocation-free lookups recovered 117 ms of the first
+attempt's +209 ms.
+
+Tests: `public_html/tests/delta-contour.bun.test.js` **15 → 18**;
+suite **2037 pass / 0 fail** (118 files). Token `202611302232`.
 
 ## The TIME MACHINE — a year of the weather maps (2026-11-12)
 
@@ -9234,7 +9650,358 @@ bash scripts/ci.sh --only security           # the CI stage
 
 **WHAT IT DOES NOT COVER** is in **Q-N50**.
 
-## Known Issues & Next Steps (updated 2026-11-29)
+## Known Issues & Next Steps (updated 2026-12-02)
+
+Q-N77. **THE READER-ENGAGEMENT LABEL DOES NOT EXIST YET — `news_interactions`
+    RECORDED 61 029 INTERACTIONS AND LINKED ALMOST NONE OF THEM TO A STORY.**
+    (2026-12-02.) This is the one thing that would make the neural network
+    learn what readers actually want, and the telemetry is broken at the
+    join:
+
+    | column | populated |
+    |---|---|
+    | `pin_id` | **0 of 61 029** |
+    | `event_id` | **0 of 61 029** |
+    | `article_id` | 138 of 61 029 (46 of 3 430 `pin_view`, **0 of 269 `pin_click`**) |
+    | `source_id` | 2 519 of 61 029 |
+
+    The client (`public_html/analytics.js:237-263`) sends `pin_id`,
+    `article_id` and `source_id` correctly. The server drops them:
+    `api/src/routes/analytics.ts:255,371` store `pin_id` only if
+    `EXISTS (SELECT 1 FROM pins WHERE id = ...)` — and the `pins` table
+    holds **6 rows**, so the guard is false for essentially every pin. The
+    `event_id` guard is the same shape against `news_events`.
+
+    **The consequence:** `pin_click` — the single most valuable ranking
+    label there is — has **zero** article links. The ranking model therefore
+    trains on an editorial proxy (`event_emerging_score`) instead of reader
+    behaviour, and says so in `label_aux.note`.
+
+    **The fix is small:** the comment in `analytics.ts:239-241` already says
+    the map id IS the article id for RSS/editorial pins and has always
+    arrived labelled `pin_id` — so the `EXISTS (pins)` guard should fall
+    through to `news_articles` rather than nulling the column. See
+    `docs/XYZO_PLAN_2026-12-02.md` T4.2.
+
+Q-N78. **A TEST IMPORTS A FUNCTION THAT DOES NOT EXIST — 9 errors,
+    pre-existing.** (2026-12-02.) `tests/test_nn_unit_score.py:33` does
+    `from worker.nn_infer import _unit_score`, and `_unit_score` does not
+    exist in that module (0 occurrences). All 9 tests in that file error
+    with ImportError. Verified pre-existing by stashing this session's
+    changes and re-running: the same 9 errors. Either the function was
+    removed without updating the test, or the test was written against a
+    design that never landed.
+
+Q-N79. **THE SCHEDULED TRAIN RUNS WITHOUT A FROZEN EVAL SET.**
+    (2026-12-02.) `xyzo-nn-train.timer` now trains daily at 04:20 and the
+    models improve (`article_understanding` loss 0.428 → 0.374 → 0.305 over
+    three epochs), but **a falling training loss is not a quality metric**.
+    Until `docs/XYZO_PLAN_2026-12-02.md` T1.3 lands — a frozen eval set
+    with a `ts_rank_cd` baseline and an NDCG@10 gate — no model may enter
+    the read path, and `is_active` only means *the newest one we trained*.
+
+Q-N76. **THE HIVV PROTOCOL PLANS (14 832 LINES, NINE DOCUMENTS) ARE
+    UNBUILT — AND THE GAP IS WIDER THAN *NOT STARTED*, BECAUSE THEY WERE
+    WRITTEN AGAINST AN IMAGINED SCHEMA.** (2026-12-02.) The nine documents
+    under `docs/superpowers/` were read in full and every named artifact was
+    checked against the working tree and the live database.
+
+    **OF THE ~52 CAPABILITIES THEY PROPOSE, EXACTLY 11 SUPPORTING ARTIFACTS
+    EXIST:** `feature_flags` + `feature_config`,
+    `tier_for_url_inline()`, `tier_for_url()`, the `analytics_inline` JobKind,
+    `ai-breaker.ts`, the `worker/handlers/` package, `discovery_jobs` +
+    `jobQueue.ts`, `news_coverage_gaps`, `source_poll_observations` (with its
+    per-poll `tier`), and `world_cities`.
+
+    **THE PLANS NAME FOUR TABLES THAT DO NOT EXIST** (`articles`,
+    `sources`, `geonames_countries`, `data_export_policies`), **TWELVE
+    COLUMNS THAT DO NOT EXIST** (`pins.location_id`, `pins.source_id`,
+    `news_sources.published_at` / `.tier` / `.host` / `.enabled`,
+    `news_story_links.rank`, `news_fetch_decisions.next_fetch_at`,
+    `source_poll_observations.observed_at` / `.respected`,
+    `discovery_jobs.payload_jsonb` / `.run_at`) and **THREE POSTGRES ROLES
+    THAT DO NOT EXIST** (`xyzo_improver`, `xyzo_owner`, `xyzo_public`) —
+    every one of which a migration would fail on.
+
+    **THE PLANS ARE MUTUALLY BLOCKED AND INCONSISTENT:** Plan D imports
+    `writeAudit` from Plan F's `api/src/audit.ts`, which Plan F creates
+    later; Plan A's own politeness test imports a `gate` that Plan A's
+    `eval-tiers.ts` does not export, so **Plan A's own test would not
+    compile**; Plan E's metric 3 reads a `loop` value in no enum; Plans
+    A/B use `deploy/` while Plans E/F/G use `scripts/systemd/` (which does
+    not exist); Plans E/F/G assume `User=hivv` while all 54 `deploy/` units
+    use `User=xyzo`; and Plan A would create a **third and fourth** tier
+    classifier with different rules and a **function-name collision** on
+    `tier_for_url_inline`.
+
+    **THE PLAN IS IN `docs/XYZO_PLAN_2026-12-02.md`** — seven phases, a
+    task per item with an acceptance criterion, the measured 20 % budget,
+    and an explicit list of what is NOT being done and why. The short
+    version: **Phase 0** (guardrails, one day), **Phase 1** (make the NN
+    trainable), **Phase 2** (give it a consumer), **Phase 3** (close the
+    embedding gap), **Phase 4** (the feedback loop), **Phase 5** (the
+    protocol, trimmed to what pays for itself), **Phase 6** (the reader
+    features). ~12–15 days, inside the 20 % budget.
+
+    **THE CHEAPEST REAL VALUE IS NOT IN ANY PLAN:** `news_coverage_gaps`
+    and `source_poll_observations` already hold two of Plan E's ten
+    humanity metrics, `worker/learn.py:900` already computes and discards
+    the extraction diff that Plan A wants to store, and `api/src/auth.ts:66`
+    `adminAuth(c, scopes)` already is the admin gate that Plans A/D/F would
+    each re-author.
+
+Q-N74. **THE NEURAL NETWORK IS A WRITE-ONLY TAX, AND THE BOX IS IO-BOUND
+    RATHER THAN CPU-BOUND — both are now measured, and neither is fixed.**
+    (2026-12-02.) Found by a full review of the NN, the LLM surfaces, the
+    hivv.org integration and the host's resource use. The full diagnosis, the
+    measurements and the plan are in **`docs/AI_NN_HIVV_REVIEW_2026-12-02.md`**.
+
+    **THE NN SERVES NO READER.** `nn_prediction_cache` holds **12 676 845**
+    rows (**6.6 GB**) written every five minutes by `xyzo-nn-infer.timer`
+    (193 runs/day), and `grep` for it across `api/src/routes/pins.ts`,
+    `search.ts`, `search_results.ts` and `explore.ts` returns **nothing** —
+    the search is `ts_rank_cd` plus trigram and the pins are ordered by
+    time. `nn_feedback` has **0 rows**, `nn_score_history` 0,
+    `nn_inference_queue` 0, and `worker/nn_train.py` contains **zero**
+    references to the word *feedback* — the 108 189 rows in
+    `news_extraction_feedback` are written by `worker/learn.py` and read by
+    nothing but tests. Nothing has been retrained since **2026-09-25**
+    (ten weeks), `article_understanding`'s metrics are an **empty object**,
+    and the `geolocation` head was removed on 2026-10-26 precisely because
+    *"its predictions were written to nn_prediction_cache and read by
+    nothing"* — the subsystem's own comment is the honest diagnosis.
+
+    **THE EMBEDDINGS HAVE A 44 % HOLE AND NO LOCAL MODEL.** Of 5 020 620
+    articles, **2 220 461 have no sentence embedding**: September 2026 is
+    22 % covered (303 092 of 1 346 821) and October 37 %. There is **no
+    HuggingFace cache on this host** — `worker/embeddings.py`,
+    `worker/populate_embeddings.py`, `worker/nn_infer.py` and
+    `worker/nn_train.py` all reach for `all-MiniLM-L6-v2`, a load attempt
+    downloads it, and `nn_train.py:149` logs *"sentence-transformers not
+    available — using simple hash encoder"*. A hash encoder is not an
+    embedding, and that fallback is silent.
+
+    **THE PLAN** (full text in the review): Phase 1 build a frozen
+    evaluation set — the labels already exist in `news_event_sources` and
+    the curated `news_story_links`; Phase 2 put the `ranking` model into
+    the read path as a **rerank** over the existing lexical candidates
+    (which gives `nn_prediction_cache` its first consumer); Phase 3 vendor
+    the model locally and backfill the 3.0 M missing embeddings; Phase 5
+    turn the reader's behaviour — **dwell, reformulation, click**, all
+    captured by `/api/search/journey` — into the labels the trainer
+    currently ignores.
+
+    **NOT FIXED, DELIBERATELY:** the NN was not disabled and not retrained
+    in this session. Retraining without a frozen evaluation set would
+    produce another model with no measured number, which is the failure
+    the registry already records.
+
+Q-N75. **THE BOX IS IO-BOUND, NOT CPU-BOUND — and the load guard watches
+    THE WRONG PSI CHANNEL.** (2026-12-02.) Measured on the live host:
+    **PSI cpu some avg10 = 0.35 %** (fifteen cores idle), **PSI io some
+    avg10 = 76.6 %**, `top` shows **66.7 % wa**, and **17.2 of 21 GiB of
+    swap is in use** with only 435–967 MiB of free RAM. The load average
+    of 12–25 is an I/O-queue number, not a CPU number. The immediate cause
+    was `compute_pmi` (now given a session budget) and `compute_tfidf`.
+
+    **`worker/load_guard.py` uses PSI — correctly — but watches `cpu`**,
+    which is ~0 % on this box and therefore never fires. It should watch
+    **PSI `io`** and **`MemAvailable`**. Until then the guard does not
+    protect against the thing that actually hurts.
+
+    **ALSO MEASURED, NOT FIXED:** (a) 14 of 24 background units still run
+    in `system.slice` rather than `background.slice`, and six have
+    `Nice=0` — including `search-preindex`, the canonical guest job;
+    (b) `scripts/vacuum_check.sh` runs untimed `VACUUM ANALYZE` on every
+    table with >10 % dead tuples every 6 h, which on an 84 GB table
+    rewrites the visibility map; (c) `scripts/backup.sh` (03:00) collides
+    with `xyzo-nightly` (03:00) — a full `pg_dump` of a 158 GB database
+    during the heaviest ingestion cycle; (d) the live
+    `xyzo-nn-infer.service` runs `--limit 2000` where the repo says
+    `--limit 500`, **and carries a hard-coded database password in a
+    world-readable unit file**; (e) `xyzo-nn-batch-links.service` runs live
+    but is not in `deploy/` at all.
+
+    **`isUserActive()` — the repo's best politeness primitive (slow
+    background work to one job per five seconds while a reader is on the
+    site) is wired to exactly ONE place**, the in-process job queue. It
+    should gate every new background AI job.
+
+
+Q-N74. **THE GROUNDING TEST IS DATA-DEPENDENT AND FAILS ABOUT ONE RUN IN THREE.** (2026-12-03.) Shipped with this commit, NOT fixed. `api/tests/ai-grounding.test.ts:145` asks *"What is happening with the flooding in Southern California?"* and asserts the answer cites sources by bracket number `[n]`. When the index holds no flooding story, retrieval still answers with **nearest-neighbour noise** (measured: landscapes in Southern Australia, a disability center in Israel, basketball, Gaza aid) and the model **correctly declines** — *"I do not have any information in the provided sources…"* — which carries no `[n]` to match. Measured over five runs: **1 fail → 14 pass/0 → 14 pass/0 → 1 fail**. Declining rather than fabricating is the behaviour the feature exists for, so the assertion is what is wrong: it assumes a live-news topic is always covered. Left to the grounding work, because choosing a query with guaranteed coverage — or asserting citation only when the answer actually draws on the sources — is a design call, not a typo, and weakening it to green would be the "gate that passes against broken code" this file elsewhere forbids. **Impact:** a red `bun test` that says nothing about the code.
+
+Q-N73. **THE CHAT'S DEAD FALLBACK IS FIXED — and the two things underneath it, a 25 s budget and an `.env` whose comments contradicted its own values, were closed the next day.** (2026-12-01 → 12-03.)
+
+The dead fallback was the actual cause of the reader-visible error: `XYZO_AI_FALLBACK_URL` pointed at `192.168.1.3:8888`, which IS this host with nothing listening on it, so every primary blip became a hard 502 instead of a recovery. Fixed 12-01 (`http://localhost:8090`, the llama.cpp serving the exact GGUF the primary pins to — **7.6–8.0 s, 5/5 HTTP 200**) and carried into `a0dec0d`. **THE TIMING GAP IT SAT ON WAS REAL, AND IT IS NOW CLOSED A DIFFERENT WAY:** `yalla` (192.168.1.209) answers a realistic prompt in a deterministic **24.2 s**, which against the then-current `XYZO_AI_TIMEOUT=25000` left a **0.8 s** margin. On 12-02 the budget went **25000 → 90000** — the model is a reasoning model that spends ~200 tokens (~20 s) before its first content token — so the margin problem was removed rather than routed around.
+
+**WHAT WAS MEASURED, AND WHAT WAS DONE.** Excluding `yalla` from the `gemma-4-E2B` pin was rejected — it costs the pool a member other gateway consumers use. Raising the timeout (proposed here on 12-01 at ~40 s and declined then) was subsequently done at **90 s** by the second session, together with moving the primary off the public URL: Caddy adds `X-Forwarded-For` on the public `/v1/*` route, so the gateway read us as a remote client, armed the HIVE identity and the `web.search` tool, and the policy engine parked the search as an OPERATOR approval — the reader got `hivv approve G_...` instead of an answer. **THE GATEWAY SIDE IS STILL UNTOUCHED**: it burns its per-candidate budget on `masjid` and `yalla`, and `LOCAL_TIMEOUT_MAX_MS = 45000` still exceeds any single xyzo budget. **`yalla` IS HARDWARE-LIMITED AND CANNOT BE SPED UP** — a second `llama-server` started on a spare port with `-ngl 99` (never the live `llama.service`, which has `StartLimitBurst=3` and would have gone to `failed`) measured **24.2–35.1 s against a CPU-only 24.2 s**, VRAM 1806 → 3402 MiB: **zero gain** on the Quadro K1200. Test instance killed, service re-checked `active`, VRAM back to baseline.
+
+**THE THREE STALE COMMENTS IN `api/.env` ARE FIXED — AND ONE WARNING THIS ENTRY CARRIED WAS WRONG, SO IT IS CORRECTED RATHER THAN LEFT.** The comments that contradicted their own values (`bumped to 90s` over 25000; `Direct localhost` over `https://hivv.org`; `separate box` over a value that WAS this host), plus the `.env.example`-vs-production drift, were all resolved on 12-02 with the reasoning written beside the values. **CORRECTION:** this entry previously warned that setting `XYZO_AI_TIMEOUT=90` would hand the workers a 90,000-second timeout. The hazard is real IN THE CODE — the API reads it as MILLISECONDS (`api/src/routes/ai-chat.ts`) while a dozen `worker/*.py` files read it as SECONDS (`float(os.environ.get("XYZO_AI_TIMEOUT", "25"))`) — **but no worker loads `api/.env`**: verified, only `xyzo-api.service` carries it as an `EnvironmentFile`, so 90000 never reaches Python. The trap stays live only if someone points a worker at that file.
+
+**ON 12-03 THE TEST'S OWN TRANSPORT WAS THE LAST STALE THING.** Its assertions had been widened to `AI_TIMEOUT_MS` (read from `.env`, now 90 000) but the fetch still aborted at 30 000 and the test's own timeout was 35 000 — so a legitimately slow reasoning answer anywhere in the 30–90 s window failed the suite while the widened assertions above it stayed unreachable: **dead gates on both sides**. `FALLBACK_URL`'s default also still named the dead `:8888`. All four now derive from `AI_TIMEOUT_MS`, and the default names an endpoint that answers. `bun test tests/ai-chat.test.ts` **7 pass / 0 fail**.
+
+**A TRANSIENT HTTP 400 ON PAGE LOAD WENT UNTRIAGED.** Two `Failed to load resource: … 400` console lines appeared during the first two browser runs of this session and **0** in a later identical run; the response URL was never captured because the capture only ran after it had stopped reproducing. Chat itself was unaffected (HTTP 200 both times). Unfixed because unreproduced — worth a capture pass if it shows again.
+
+Q-N72. **THE GEO-COLLISION CLEANUP RAN — AND WHAT IS LEFT IS A
+    DIFFERENT BUG.** (2026-11-30/12-01.) The code fixes in
+    `worker/cities_text.py`, `worker/wiki_geo.py` and
+    `worker/geocode.py` stop NEW pollution; `scripts/cleanup_geo_collisions.py`
+    ran three full cycles over what was already on disk (**A** 77,618
+    articles repointed off junk labels, **B** 63,281 text-derived
+    re-decisions → 43,105 re-placed, **D** 71,215 profile-derived →
+    71,203 re-placed, **C** 725 profiles recomputed, **0 failures**).
+    `Chũ` **22,526 → 99**, `Chillán` **15,896 → 329**,
+    `Schöneberg` **11,812 → 116**, and every outlet label emptied
+    (`Silicon Republic` 17,586 → 0, `36Kr Global` 26,922 → 0,
+    `WXYZ Detroit` 17,460 → 0).
+
+    **WHAT REMAINS, AND WHY IT IS NOT THE SAME DEFECT.** Four piles are
+    still standing and none of them is a fold or prefix collision:
+
+    - **`Lahti, FI` 6,046.** Iltalehti's profile still names Lahti
+      (61 content articles), so its fallback stream follows it. Those 61
+      are **person and club names** — "Ari Lahti", "FC Lahti" — matched
+      as the ASCII city name, which no fold rule may block without also
+      blocking "Lahti" itself. This is the **single-city fallback**
+      design (AGENTS.md already records it as the mechanism behind
+      Bamako): a source with a thin, name-collision-driven top city
+      dumps its whole unplaceable stream there. The honest fix is a
+      *share* threshold on the profile's top city, not another word rule.
+    - **`Sharjah, AE` 4,948 — GENUINE.** Verified by sampling:
+      *"Sharjah completes first phase of road project"*, *"Sharjah
+      Architecture Triennial"* — real UAE news matching `Sharjah`
+      through the exact global index. Left alone deliberately.
+    - **`Kentron, AM` 3,504** — the Armenian `կենտրոն` ("centre") is a
+      common word that folds to `kentron` (7 letters, above the
+      distinctive floor). Same shape as `lahti`, same fix needed:
+      a stop-list entry with the folded-skip disabled, which is the
+      mechanism already shipped for `chu`/`chillan`.
+    - **`Bari` 2,152, `Karaj` 1,677, `Ebina` 1,299, `Cardiff` 980,
+      `Salé` 892, `Santarém` 545** — sampled: mostly **genuine place
+      names appearing in the article body** (`کرج` IS the Persian
+      spelling of Karaj, resolved through `lang_exact`), so a further
+      sweep would start removing correct placements.
+
+    **THREE THINGS THE CLEANUP DELIBERATELY DID NOT DO.** **(a)** It
+    never un-binds: an article the fixed code cannot place keeps its
+    original location rather than dropping off the map — **20,176**
+    "kept as-is" across the B passes, against 0 failures. **(b)** It
+    never requeues to `pending`: both fetchers `ORDER BY fetched_at
+    DESC`, so these OLD rows would sit behind a **45,754-article**
+    backlog reaching to 2026-09-06 and vanish for months. **(c)** It
+    leaves the **112 junk rows** with no verified neighbour within 500 m
+    in place — an EMPTY junk row is inert, because
+    `find_location_by_coords()` filters junk labels before it chooses,
+    and `news_events.primary_location_id` references `news_locations`
+    with `ON DELETE SET NULL`, so deleting one cascades an UPDATE across
+    `news_events` and blew the 5 min `statement_timeout` on the first
+    attempt.
+
+    **STILL OPEN, TWO ROWS OF ITS OWN.** **The 146 address articles**
+    geocoded to the wrong country entirely — `National Irrigation
+    Administration … Tacloban, Philippines` sits at **Mexico City's
+    exact coordinates**, because Nominatim answered a Philippine street
+    address with Mexico; pass A relabels it to match where the pin is,
+    but the articles are still in the wrong country and are not in
+    `COLLISION_PLACES`. **`Cupertino, IE`** — a US city label carrying
+    Ireland's country code (AppleInsider's top city) — a country-code
+    defect the outlet gate does not touch.
+
+Q-N71. **A DELTA LINK PASTED INTO AN OPEN TAB WAITS FOR THE ORDINARY
+    CHART'S FETCH FIRST.** (2026-11-30.) Booting the page starts the
+    ordinary isobar fetch before the pasted link's `delta=` segment is
+    applied by the `hashchange` handler, so the change map finds
+    `state.inflight` and retries every 250 ms until that world-wide
+    0.10 hPa answer lands — measured ~8–10 s before it appears, against
+    **2.8 s** for the same link loaded directly (where the delta is
+    applied before the layer is enabled and the ordinary fetch never
+    starts). *Impact:* a cosmetic delay, and only when a fetch is
+    already in flight. *Why not now:* the fix is an `AbortController`
+    on the isobar fetch so a settings change drops the stale request —
+    the pattern `/api/pins` already uses — and the retry loop already
+    guarantees the right fetch runs after.
+
+Q-N69. **A QUALIFIED CITY QUERY STILL FALLS THROUGH WHEN THE HEAD IS A
+    SPELLING VARIANT, AND THE TWO ORACLES THAT WOULD HAVE CAUGHT IT ARE
+    STILL REJECTED BY THEIR OWN GATES.** (2026-11-30, the Taraz fix.)
+    `detectQualifiedCity()` matches the head **exactly** against
+    `citiesByName` / `citiesByAscii` / the alias table — deliberately,
+    because a prefix match there is the country-hijack bug again. So
+    `"Karlovi Vary, Czechia"` (index: **Karlovy Vary**),
+    `"Peking, China"` (index: **Beijing**) and any other
+    reader-spelling-vs-index-spelling gap still returns `null` and
+    falls through to `/api/pins?q=` — where the two oracles that could
+    have rescued it still both say no: **the geocoder answers in the
+    local script** (`Тараз, …`), so `frameSearchRegion()`'s exact
+    name gate rejects it, and **`/api/locations/search` ranks the
+    COUNTRY row first** for a comma query (measured: `Kazakhstan`, 80
+    events, ahead of `Taraz, KZ`, 88), so its gate rejects it too. The
+    result is the same world view the original report described.
+    *Impact:* narrow — it needs a head the index spells differently
+    AND a qualifier. *Why not now:* the fix is an alias or fuzzy pass on
+    the head, and BOTH existing gates are strict on purpose (the
+    `climate change` → California trail-sign case is the reason they
+    exist); loosening either to catch a spelling variant re-opens a
+    measured false positive. *If wanted:* resolve the head through the
+    same `ALIASES` table the bare path uses (already wired in — it just
+    needs the reader's spelling to be a key), or have
+    `detectQualifiedCity()` ask `/api/geocode` for the head only and
+    corroborate within `ANCHOR_AGREE_DEG` — the two-oracle rule, applied
+    to the head instead of the whole query.
+
+Q-N68. **THE TREE LINKS THE SAME STORY, NOT THE SAME THEME — SO A
+    KENYAN STORY ABOUT A CHINESE SPOUSE CARRIES NO CHINA-IN-AFRICA
+    LINK, AND NOTHING IN THE PIPELINE COULD PRODUCE ONE.**
+    (2026-11-30.) Owner: *"why doesn't this link show us other links
+    to china in africa or vice versa shouldn't it be linked to
+    china?"* The absence is CORRECT for the data as it stands — the
+    numbers are recorded in the 11-30 System Health row — but the
+    question names a real gap: **there is no theme-level candidate
+    generator.** Every one of the tree's three candidate sources
+    answers *"is this the same story?"*, never *"is this about the
+    same thing?"*:
+
+    - **HNSW KNN** — best cosine to any China-in-Africa headline in
+      90 days is **0.256**, rank **150,213rd** of 2.6 M. The
+      embedding is `title | title | summary[:150]`, so this article
+      embeds as an *attack / wife / marriage* story; "Chinese" is
+      one token of many. No beam width reaches rank 150k.
+    - **`news_story_links`** — 36 edges, all `ai_detected`
+      (type weight **0.0**), all pointing at other courts stories.
+    - **siblings** — the event has **1** member.
+
+    And the three write-time passes that COULD cross borders are all
+    blocked for this article specifically: **Pass 3** needs cosine
+    ≥ 0.80 (actual 0.256); **Pass 5** needs ≥ 2 shared
+    `article_facts.entities` and there is **no row** for this
+    article at all; **Pass 2** skips any keyword shared by > 60
+    articles of its 3-day batch, and *"chinese"* appears in **588**.
+    `topic_tags` — the obvious thematic signal — is empty for
+    **all 129,819** articles of the last 3 days (it has been thin
+    since the week of 11-09: 1,475 of 382,908), and no linker reads
+    it anyway.
+
+    **WHAT A THEME LEG WOULD ACTUALLY NEED, in dependency order:**
+    **(1) `topic_tags` populated again** — until the extractor
+    writes them there is no thematic signal to build on, and this is
+    the long pole; **(2) a candidate generator that uses them** —
+    today keyword overlap only *scores* candidates the other two
+    legs produced, it never *introduces* one, so an article sharing
+    the root's distinctive keywords but semantically distant can
+    never appear; **(3) a bucket rule for theme-level results** —
+    `0.70·sem` dominates the score, so a cos-0.25 thematic match
+    would land at ~0.18 and collapse into the Long tail even if it
+    were generated, and mixing "same story" with "same theme" under
+    one score would make "Most related" mean two different things.
+
+    **DO NOT just lower Pass 3's 0.80 threshold** — at 0.256 the
+    nearest 30 neighbours are Helen Haines attack stories and
+    Pattaya hit-and-runs (measured), i.e. it would add noise, not
+    China. **The lever is the thematic signal, not the cosine.**
+    Deferred rather than attempted: (1) alone is a multi-week
+    extractor change, and shipping (2) or (3) first would rank
+    guesses. Pinned in the meantime by the popup's debug line —
+    `tags 0 · facts ✗` states the cause in the payload.
 
 Q-N67. **THE SATELLITE OVERLAY WORKS AGAIN — BUT ITS IMAGERY IS
     27 DAYS OLD AND NOTHING SAYS SO.** (2026-11-29.) Fixed the

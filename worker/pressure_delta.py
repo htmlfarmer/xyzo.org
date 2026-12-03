@@ -244,7 +244,7 @@ def archive(backfill: bool = True) -> dict:
     if run_ref is None:
         log("no GFS run found on NOMADS — nothing to archive")
         return {"archived": 0}
-    date_str, cycle = run_ref
+    date_str, cycle, _available_product = run_ref
     log(f"current GFS cycle: {date_str} {cycle}Z")
     n = 0
     if archive_cycle(date_str, cycle):

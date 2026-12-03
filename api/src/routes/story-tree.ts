@@ -80,23 +80,61 @@ const CACHE_TTL_MS = 15 * 60 * 1000; // matches the 15-minute link write cadence
 // was 26 s, and the product contract is 10 s per click.
 const LEVEL_TIMEOUT_MS = 6000;
 
+// HNSW beam width for the semantic leg — Postgres' default is 40, and 40
+// is NOT enough. The semantic candidates come from an index scan ordered
+// by `vector <=> …`, and in a sparse region of the graph the greedy
+// descent never reaches the query's own neighbourhood.
+//
+// MEASURED on article 159324518 ("Arati Hits Back at Kisii MPs Over
+// Attacks on His Chinese Wife"): at ef=40 the scan returned four Persian
+// news stories topping out at cos 0.414 and did NOT return the query
+// article itself — its own vector, cos 1.000 — so the popup's Related
+// Stories were pure noise. ef=100 returns self plus the true neighbours
+// (0.550 Helen Haines attack, 0.541 Awami League MPs …); ef=400 recovers
+// 26 of the exact top 30 against ef=100's 21. 2 of a random 60-article
+// sample of the previous week failed the same way at ef=40, so roughly
+// one popup in thirty was ranking semantic garbage.
+//
+// Cost: the KNN leg goes 319 ms → 654 ms cold, well inside the 6 s
+// budget (the level query measured 1.6 s fresh end to end). Do not lower
+// this without re-measuring the miss rate — see README Q-N58.
+const EF_SEARCH = 100;
+
 /**
- * Run a query under a statement timeout.
+ * Run the level query under a statement timeout and a known HNSW beam
+ * width — both as `SET LOCAL` inside ONE transaction, so both land on
+ * the SAME connection as the query itself.
  *
- * `SET LOCAL` only applies inside a transaction, and postgres.js pools
- * connections, so the timeout is set and reset on the same connection
- * around the query. postgres.js runs one statement at a time per
- * connection, so nothing else can be affected in between.
+ * WHY A TRANSACTION AND NOT A PLAIN `SET`: postgres.js pools 10
+ * connections, so `SET` and the query are free to be handed different
+ * ones — and worse, two concurrent tree calls interleave like this:
+ *
+ *     A: SET ef_search=100      B: SET ef_search=100
+ *     A: query (ef 100 ✓)       A: RESET → 40
+ *     B: query (ef 40 ✗) ← clobbered by A's RESET
+ *
+ * Measured: a single idle request got ef=100 and returned the true
+ * neighbours (top cos 0.550), while the live endpoint under normal
+ * traffic kept returning 0.414 — the ef=40 answer — because a
+ * neighbouring request reset the GUC mid-flight. `SET LOCAL` is scoped
+ * to its own transaction and cannot be seen by, or clobbered from, any
+ * other connection, which is exactly the guarantee the beam width needs.
+ *
+ * `build` receives the transaction-scoped handle, so the query it
+ * builds is the query that runs under these settings.
  */
-async function withTimeout(sql: any, query: any, ms: number): Promise<any[]> {
-  // SET takes no bind parameters, and `ms` is an internal constant (never
-  // user input), so a literal is safe here.
-  await sql.unsafe(`SET statement_timeout = ${Math.floor(ms)}`);
-  try {
-    return await query;
-  } finally {
-    await sql.unsafe("RESET statement_timeout");
-  }
+async function withTimeout(
+  sql: any,
+  build: (tx: any) => any,
+  ms: number,
+): Promise<any[]> {
+  // SET LOCAL takes no bind parameters, and both values are internal
+  // constants (never user input), so the literals are safe here.
+  return await sql.begin(async (tx: any) => {
+    await tx.unsafe(`SET LOCAL statement_timeout = ${Math.floor(ms)}`);
+    await tx.unsafe(`SET LOCAL hnsw.ef_search = ${EF_SEARCH}`);
+    return await build(tx);
+  });
 }
 
 type TreeChild = {
@@ -144,7 +182,37 @@ type TreeResult = {
     cached: boolean;
     truncated: boolean;
     timed_out: boolean;
+    // Diagnostics for the popup's debug line. Every field here answers a
+    // question a reader's pasted popup used to leave us guessing about.
+    debug: TreeDebug;
   };
+};
+
+/**
+ * What the popup prints so a pasted screenshot is enough to diagnose.
+ *
+ * The rules for what goes in here: it must be CHEAP (two point lookups
+ * on the root article, no extra scan), it must be about the ROOT (a
+ * reader pastes one popup, not a corpus report), and it must explain a
+ * MISSING relationship rather than celebrate a present one — the question
+ * this exists to answer is "why are there no links to China here?", so
+ * "the root has 0 semantic links and no topic tags" is the useful line.
+ */
+type TreeDebug = {
+  /** HNSW beam width actually used for the semantic leg. */
+  ef_search: number;
+  /** Seed article ids the KNN ran from — the clicked article first. */
+  seeds: number[];
+  /** Does the root article have an embedding at all? */
+  root_embedding: boolean;
+  /** link_type → count, for edges touching the root article. */
+  root_links: Record<string, number>;
+  /** topic_tags on the root article — empty is the common failure. */
+  root_topic_tags: number;
+  /** article_facts row exists? Entity links need it (Pass 5). */
+  root_has_facts: boolean;
+  /** Best cosine in the returned set; null when the leg was skipped. */
+  top_semantic_cos: number | null;
 };
 
 const cache = new Map<string, { at: number; data: TreeResult }>();
@@ -437,14 +505,15 @@ async function buildLevel(
     ) DESC
     LIMIT ${MAX_CHILDREN}
   `;
-  // ?explain=1 returns the plan instead of the rows — used to chase the
-  // cold-start cost of this query.
-  const body = buildBody(sql, skipSemantic);
+  // The query is BUILT INSIDE the transaction, so the ef_search and
+  // statement_timeout that guard it are on the same connection that runs
+  // it. Passing a pre-built query would defeat that — postgres.js would
+  // have already chosen a connection for it.
   let timedOut = false;
   let rows: any[];
   {
     try {
-      rows = await withTimeout(sql, body, LEVEL_TIMEOUT_MS);
+      rows = await withTimeout(sql, (tx: any) => buildBody(tx, skipSemantic), LEVEL_TIMEOUT_MS);
     } catch (e: any) {
       const msg = String(e?.message || e);
       if (!/timeout|canceling statement/i.test(msg)) throw e;
@@ -453,7 +522,7 @@ async function buildLevel(
       // The contract is 10 s per click, so on a timeout the tree falls
       // back to the graph-only result instead of hanging.
       console.warn("[story-tree] level query timed out — falling back to graph-only");
-      rows = await withTimeout(sql, buildBody(sql, true), LEVEL_TIMEOUT_MS);
+      rows = await withTimeout(sql, (tx: any) => buildBody(tx, true), LEVEL_TIMEOUT_MS);
       timedOut = true;
     }
   }
@@ -512,6 +581,99 @@ function bucketize(children: TreeChild[]) {
     { key: "medium", label: "Related", children: medium },
     { key: "weak", label: "Long tail", children: weak },
   ];
+}
+
+/**
+ * Root-article diagnostics for the popup's debug line.
+ *
+ * Two point lookups on one article (plus its edges) — cheap enough to
+ * run on every uncached tree call, and the 15-minute response cache
+ * absorbs the repeat. Everything is coalesced to safe defaults so a
+ * missing table or a null article id can never fail the tree itself:
+ * the tree is the product, the debug line is a footnote on it.
+ */
+async function rootDebug(
+  sql: any,
+  articleId: number | null,
+  seedArticleIds: number[],
+  topSemCos: number | null,
+): Promise<TreeDebug> {
+  const base: TreeDebug = {
+    ef_search: EF_SEARCH,
+    seeds: seedArticleIds,
+    root_embedding: false,
+    root_links: {},
+    root_topic_tags: 0,
+    root_has_facts: false,
+    top_semantic_cos: topSemCos,
+  };
+  if (!articleId) return base;
+
+  // THREE SEPARATE LOOKUPS, each in its own try/catch. They were one
+  // query at first and the test database (which has no article_facts)
+  // took the WHOLE block down — so a relation absent in some environment
+  // silently reported "no embedding" and "0 tags", which are affirmative
+  // claims, not gaps. A debug line that lies is worse than no debug line:
+  // split the probes so each field degrades on its own, and only the
+  // field whose table is missing keeps its default.
+  try {
+    const [row] = await sql<any[]>`
+      SELECT EXISTS (
+        SELECT 1 FROM nn_article_sentence_embeddings
+        WHERE article_id = ${articleId}::bigint
+      ) AS has_embedding
+    `;
+    base.root_embedding = !!row?.has_embedding;
+  } catch (e) {
+    console.warn("[story-tree] embedding probe failed", e);
+  }
+
+  try {
+    const [row] = await sql<any[]>`
+      SELECT coalesce(
+        (SELECT array_length(topic_tags, 1) FROM news_articles
+          WHERE id = ${articleId}::bigint), 0
+      ) AS n_tags
+    `;
+    base.root_topic_tags = Number(row?.n_tags || 0);
+  } catch (e) {
+    console.warn("[story-tree] topic-tag probe failed", e);
+  }
+
+  try {
+    const [row] = await sql<any[]>`
+      SELECT EXISTS (
+        SELECT 1 FROM article_facts
+        WHERE article_id = ${articleId}::bigint
+      ) AS has_facts
+    `;
+    base.root_has_facts = !!row?.has_facts;
+  } catch (e) {
+    // Absent in some environments (the test DB) — keep the default and
+    // say so in the log rather than in the reader's popup.
+    console.warn("[story-tree] facts probe unavailable", e);
+  }
+
+  try {
+    // Both directions, because the graph is undirected in practice: a
+    // root that only ever appears as a TARGET would otherwise report
+    // zero links while sitting in the middle of a web of them.
+    const linkRows = await sql<any[]>`
+      SELECT link_type, count(*)::int AS n
+      FROM news_story_links
+      WHERE source_article_id = ${articleId}::bigint
+         OR target_article_id = ${articleId}::bigint
+      GROUP BY link_type
+    `;
+    for (const lr of linkRows) {
+      const k = String(lr.link_type ?? "unknown");
+      base.root_links[k] = Number(lr.n || 0);
+    }
+  } catch (e) {
+    console.warn("[story-tree] root link lookup failed", e);
+  }
+
+  return base;
 }
 
 // ── GET /api/pins/:id/tree ──────────────────────────────────────────
@@ -616,6 +778,14 @@ storyTreeRoute.get("/pins/:id/tree", async (c) => {
   );
   const levelMs = Date.now() - levelStart;
 
+  // Best cosine actually returned — the number that says whether the
+  // semantic leg found anything at all (0.414 in the defect case below).
+  const topSemCos = children.reduce<number | null>((best, ch) => {
+    if (ch.semantic_cos == null) return best;
+    return best == null || ch.semantic_cos > best ? ch.semantic_cos : best;
+  }, null);
+  const debug = await rootDebug(sql, root.articleId, seedArticleIds, topSemCos);
+
   const data: TreeResult = {
     root: {
       article_id: root.articleId ?? 0,
@@ -646,6 +816,7 @@ storyTreeRoute.get("/pins/:id/tree", async (c) => {
       cached: false,
       truncated: candidateCount >= MAX_CHILDREN,
       timed_out: !!timedOut,
+      debug,
     },
   };
   cachedSet(cacheKey, data);
@@ -697,6 +868,15 @@ storyTreeRoute.get("/events/:id/tree", async (c) => {
   );
   const levelMs = Date.now() - levelStart;
 
+  const topSemCos = children.reduce<number | null>((best, ch) => {
+    if (ch.semantic_cos == null) return best;
+    return best == null || ch.semantic_cos > best ? ch.semantic_cos : best;
+  }, null);
+  // The events route has no clicked article — seedArticleIds[0] is the
+  // first member the seeds query found, which is the best proxy for
+  // "whose links are we reporting" available here.
+  const debug = await rootDebug(sql, seedArticleIds[0] ?? null, seedArticleIds, topSemCos);
+
   const data: TreeResult = {
     root: {
       article_id: 0,
@@ -720,6 +900,7 @@ storyTreeRoute.get("/events/:id/tree", async (c) => {
       cached: false,
       truncated: candidateCount >= MAX_CHILDREN,
       timed_out: !!timedOut,
+      debug,
     },
   };
   cachedSet(cacheKey, data);

@@ -413,7 +413,7 @@ function showQuickFlagDialog(prefill) {
     window.XyzoFlagQuality.showQuickFlagDialog(prefill);
     return;
   }
-  loadChunk('flag-quality.js?v=202611281044').then(() => {
+  loadChunk('flag-quality.js?v=202612031036').then(() => {
     if (window.XyzoFlagQuality && window.XyzoFlagQuality.showQuickFlagDialog) {
       window.XyzoFlagQuality.showQuickFlagDialog(prefill);
     }
@@ -425,7 +425,7 @@ function showReportDialog(pin) {
     window.XyzoFlagQuality.showReportDialog(pin);
     return;
   }
-  loadChunk('flag-quality.js?v=202611281044').then(() => {
+  loadChunk('flag-quality.js?v=202612031036').then(() => {
     if (window.XyzoFlagQuality && window.XyzoFlagQuality.showReportDialog) {
       window.XyzoFlagQuality.showReportDialog(pin);
     }
@@ -437,7 +437,7 @@ function openPinAiChat(pin) {
     window.XyzoAiStoryChat.open(pin);
     return;
   }
-  loadChunk('ai-story-chat.js?v=202611281044').then(() => {
+  loadChunk('ai-story-chat.js?v=202612031036').then(() => {
     if (window.XyzoAiStoryChat && window.XyzoAiStoryChat.open) {
       window.XyzoAiStoryChat.open(pin);
     }
@@ -3163,7 +3163,32 @@ function getMapHash() {
     const faoRiversOn = FR && typeof FR.isEnabled === "function" && FR.isEnabled();
     if (faoRiversOn && FR && typeof FR.getLevel === "function") {
       const lvl = FR.getLevel();
-      if (lvl) rivers = `/rivers=${encodeURIComponent(lvl)}`;
+      if (lvl) {
+        rivers = `/rivers=${encodeURIComponent(lvl)}`;
+        // The THICKNESS rides the same segment —
+        // rivers=<level>:<weight>, the basins' grammar. Written
+        // ALWAYS when the layer is on, including at the default 1x:
+        // omitting it would leave the RECEIVER's stored weight to
+        // decide, so a sender on 5x would hand a receiver on 1x a
+        // link that opened hairline. Only a weight the layer actually
+        // offers is written (riverWeightOk reads the layer's own list).
+        const wt = (typeof FR.getWeight === "function") ? FR.getWeight() : null;
+        if (riverWeightOk(FR, wt)) rivers += `:${wt}`;
+      }
+    }
+  } catch (_) {}
+  // The Natural Earth rivers' thickness, on its OWN segment:
+  // `riverwidth=3`. It has no level to ride with, and putting it in
+  // `rivers=` would be a lie — that segment is the FAO network's.
+  // Written whenever that layer is on, defaults and all, for the same
+  // reason as every other view setting above.
+  let riverWidth = "";
+  try {
+    const RL = window.RiverLayer;
+    const neRiversOn = RL && typeof RL.isEnabled === "function" && RL.isEnabled();
+    if (neRiversOn && RL && typeof RL.getWeight === "function") {
+      const wt = RL.getWeight();
+      if (riverWeightOk(RL, wt)) riverWidth = `/riverwidth=${wt}`;
     }
   } catch (_) {}
   // The hydrological basins' DETAIL LEVEL: `basins=internal`.
@@ -3217,7 +3242,18 @@ function getMapHash() {
   const time = (timeFilter && timeFilter !== '24h') ? `/time=${timeFilter}` : '';
   // Include density so shared links preserve the pin density setting
   const density = (pinDensity && pinDensity !== 'medium') ? `/density=${pinDensity}` : '';
-  return `#${c.lat.toFixed(4)},${c.lng.toFixed(4)},${map.getZoom()}${time}${density}${search}${pin}${base}${overlays}${iso}${isoSrc}${delta}${wind}${rivers}${basins}`;
+  return `#${c.lat.toFixed(4)},${c.lng.toFixed(4)},${map.getZoom()}${time}${density}${search}${pin}${base}${overlays}${iso}${isoSrc}${delta}${wind}${rivers}${riverWidth}${basins}`;
+}
+
+// A river thickness may only be written into — or read back from — a
+// link if it is one the layer actually offers. The list lives in the
+// LAYER (one source of truth, the same chips the reader clicked), so
+// this never carries a second copy that could drift from them: an
+// unknown value is simply not carried, which leaves the reader's own
+// stored choice in force instead of forcing a default.
+function riverWeightOk(layer, w) {
+  return !!layer && Array.isArray(layer.WEIGHT_CHOICES) &&
+    layer.WEIGHT_CHOICES.indexOf(Number(w)) >= 0;
 }
 
 function parseMapHash(hash) {
@@ -3328,11 +3364,41 @@ function parseMapHash(hash) {
       }
     }
 
-    // The 2026 FAO river network's DETAIL LEVEL: `rivers=full`.
-    // Only the levels the layer actually offers are accepted, so a
-    // hand-edited link cannot ask for a detail that does not exist.
-    const riversMatch = p.match(/^rivers=([a-z]+)/);
-    if (riversMatch) res.riversLevel = riversMatch[1];
+    // The 2026 FAO river network's DETAIL LEVEL and LINE THICKNESS:
+    // `rivers=full`, and `rivers=full:5` for 5x as thick. The level
+    // is what it always was; the thickness rides the same way the
+    // basin's does (basins=<level>:<scheme>:<weight>), and everything
+    // after the level is OPTIONAL — a link written before this change
+    // still parses and simply leaves the reader's own thickness in
+    // force.
+    //
+    // Only values the layer actually offers are accepted, for BOTH
+    // fields — and an unknown thickness is IGNORED, never applied as a
+    // default: a hand-edited `rivers=medium:999` must not quietly
+    // reset the reader's stored 5x to 1x.
+    // The weight is captured as the WHOLE rest of the field and then
+    // demanded to be an integer, so `rivers=medium:2.5` keeps its
+    // LEVEL and drops only the weight — anchoring the whole pattern at
+    // the end instead would reject the segment outright and lose the
+    // level over a typo in a field that is optional anyway.
+    const riversMatch = p.match(/^rivers=([a-z]+)(?::([^:]+))?/);
+    if (riversMatch) {
+      res.riversLevel = riversMatch[1];
+      const rawW = riversMatch[2];
+      if (rawW != null && /^\d+$/.test(rawW)) {
+        const rw = Number(rawW);
+        if (riverWeightOk(window.FaoRiversLayer, rw)) res.riversWeight = rw;
+      }
+    }
+
+    // The Natural Earth rivers' thickness, on its own segment:
+    // `riverwidth=3`. Same rule: only a weight the layer offers, and
+    // anything else is dropped rather than forced.
+    const riverWidthMatch = p.match(/^riverwidth=(\d+)/);
+    if (riverWidthMatch) {
+      const rw = Number(riverWidthMatch[1]);
+      if (riverWeightOk(window.RiverLayer, rw)) res.riverWidth = rw;
+    }
 
     // The hydrological basins' DETAIL LEVEL: `basins=internal`.
     //
@@ -3584,6 +3650,32 @@ function applyLayersFromParsedHash(parsed) {
     } catch (_) {}
   }
 
+  // The two river LINE THICKNESSES, applied BEFORE the overlay list
+  // below — the FAO layer's tiles are fetched the moment it is added,
+  // so a thickness applied after would cost a second fetch and show
+  // the reader the default hairline first and watch it thicken (the
+  // same rule the isobar step follows). The Natural Earth layer is
+  // vectors the browser already holds, so for that one the ordering
+  // costs nothing either way; it is here for the same reason.
+  //
+  // `persist: false`: a link is a VIEW, not a settings change — the
+  // reader's own stored thickness survives opening someone else's map.
+  // And a field the link does NOT carry is not applied at all: a link
+  // written before this change has nothing to say, and forcing a
+  // default would overwrite the reader's own choice.
+  if (parsed.riversWeight != null && window.FaoRiversLayer &&
+      typeof window.FaoRiversLayer.setWeight === "function") {
+    try {
+      window.FaoRiversLayer.setWeight(parsed.riversWeight, { persist: false });
+    } catch (_) {}
+  }
+  if (parsed.riverWidth != null && window.RiverLayer &&
+      typeof window.RiverLayer.setWeight === "function") {
+    try {
+      window.RiverLayer.setWeight(parsed.riverWidth, { persist: false });
+    } catch (_) {}
+  }
+
   // Apply Weather Overlays if specified. Each entry is {name, opacity};
   // the opacity comes from the shared link and must be applied to the
   // layer AND to the slider, or the map and the number disagree.
@@ -3784,6 +3876,15 @@ function captureStyle() {
     riversLevel: (window.FaoRiversLayer &&
       typeof window.FaoRiversLayer.getLevel === "function")
       ? window.FaoRiversLayer.getLevel() : null,
+    // …and BOTH rivers' line thicknesses, for the same reason: a saved
+    // style is the EXACT picture, and hairline against 5x is a
+    // different map of the same rivers.
+    riversWeight: (window.FaoRiversLayer &&
+      typeof window.FaoRiversLayer.getWeight === "function")
+      ? window.FaoRiversLayer.getWeight() : null,
+    riverWidth: (window.RiverLayer &&
+      typeof window.RiverLayer.getWeight === "function")
+      ? window.RiverLayer.getWeight() : null,
     // And the hydrological basins' DETAIL LEVEL — for a stronger
     // reason: "Major basins" and "Internal" are DIFFERENT POPULATIONS
     // of basin, not two renderings of one.
@@ -3845,6 +3946,8 @@ function applySavedStyle(style) {
     deltaWindow: style.deltaWindow || undefined,
     wind: style.wind || undefined,
     riversLevel: style.riversLevel || undefined,
+    riversWeight: style.riversWeight != null ? style.riversWeight : undefined,
+    riverWidth: style.riverWidth != null ? style.riverWidth : undefined,
     basinLevel: style.basinLevel || undefined,
     basinScheme: style.basinScheme || undefined,
     basinWeight: style.basinWeight != null ? style.basinWeight : undefined,
@@ -3874,6 +3977,8 @@ function captureMapState() {
     deltaWindow: s.deltaWindow,
     wind: s.wind,
     riversLevel: s.riversLevel,
+    riversWeight: s.riversWeight,
+    riverWidth: s.riverWidth,
     basinLevel: s.basinLevel,
     basinScheme: s.basinScheme,
     basinWeight: s.basinWeight,
@@ -3906,6 +4011,8 @@ function applyMapState(state, opts) {
       deltaWindow: state.deltaWindow || undefined,
       wind: state.wind || undefined,
       riversLevel: state.riversLevel || undefined,
+      riversWeight: state.riversWeight != null ? state.riversWeight : undefined,
+      riverWidth: state.riverWidth != null ? state.riverWidth : undefined,
       basinLevel: state.basinLevel || undefined,
       basinScheme: state.basinScheme || undefined,
       basinWeight: state.basinWeight != null ? state.basinWeight : undefined,
@@ -4405,6 +4512,34 @@ window.addEventListener('hashchange', () => {
         }
         if (hashView.basinWeight != null && typeof window.BasinLayer.setWeight === "function") {
           window.BasinLayer.setWeight(hashView.basinWeight, { persist: false });
+        }
+      } catch (_) {}
+    }
+    // The two river THICKNESSES, for the same reason: a pasted link is
+    // a SAME-DOCUMENT navigation, so the boot-time restore never runs
+    // and this handler is the only thing that can apply them — without
+    // it the address bar would promise 5x while the map drew hairline.
+    //
+    // Unlike the FAO LEVEL they are applied whether or not the layer
+    // is drawn: the Natural Earth layer restyles in place, and the FAO
+    // layer only refetches when it is already on, so a thickness named
+    // by a link costs nothing until the reader asks for the picture.
+    //
+    // `persist: false` on each: a link is a VIEW, not a settings
+    // change — the reader's own stored thickness survives.
+    if (window.FaoRiversLayer) {
+      try {
+        if (hashView.riversWeight != null &&
+            typeof window.FaoRiversLayer.setWeight === "function") {
+          window.FaoRiversLayer.setWeight(hashView.riversWeight, { persist: false });
+        }
+      } catch (_) {}
+    }
+    if (window.RiverLayer) {
+      try {
+        if (hashView.riverWidth != null &&
+            typeof window.RiverLayer.setWeight === "function") {
+          window.RiverLayer.setWeight(hashView.riverWidth, { persist: false });
         }
       } catch (_) {}
     }
@@ -9951,6 +10086,7 @@ async function fetchPinsForViewport() {
       XLog.debug("[search-mode] Fetching all search results for:", q, "limit:", limit);
       canvasRenderer.enable();
 
+      await ensureCityIndex();
       const cityHit = detectStateSearch(q) || detectCitySearch(q);
       if (cityHit) {
         const radius = citySearchRadius(cityHit);
@@ -11372,6 +11508,23 @@ function buildPinMarker(p) {
         const dwellMs = Date.now() - openTime;
         _popupDwellMap.delete(pinId);
         _fireSearchJourney('popup_dwell', { dwell_ms: dwellMs });
+        // A READ, NOT A GLANCE — this is the ranking label.
+        //
+        // trackPinClick had been exported from analytics.js since it was
+        // written and CALLED FROM NOWHERE: the last pin_click row in
+        // news_interactions was 2026-09-07, and there are 269 of them against
+        // 3 430 pin_views. pin_view fires on popupopen, so "the reader saw
+        // this" and "the reader opened this" were the same event under two
+        // names — neither distinguishing someone who glanced from someone who
+        // read.
+        //
+        // So the click is DWELL, computed from the SAME map this handler
+        // already maintains (a second timer would be a second source of
+        // truth for one number). Four seconds is the floor: shorter than
+        // that and the reader was still finding the ✕.
+        if (dwellMs >= 4000 && typeof XyzoAnalytics !== 'undefined') {
+          XyzoAnalytics.trackPinClick(marker._pinData || p);
+        }
       }
     }
     clearSelectedPin();
@@ -12365,6 +12518,44 @@ async function renderPinTree(popupEl, pin) {
     const foot = [];
     if (meta.elapsed_ms != null) {
       foot.push(`<span class="popup-tree-timing">${meta.elapsed_ms}ms</span>`);
+    }
+    // THE DEBUG LINE. A reader pastes a popup into a chat window and the
+    // first thing anyone needs is the ids and the reason a relationship
+    // is MISSING — not a second timing chip. Everything here answers a
+    // question that used to need a database round trip:
+    //   art/ev  → which rows to query
+    //   sem     → did the embedding leg run at all (and at what beam)
+    //   cos     → the best it found; 0.4xx means "no real neighbours"
+    //   links   → the stored edge counts by type; ai-only means the
+    //              graph contributed nothing (ai_detected weighs 0.0)
+    //   tags/facts → the two inputs Pass 2 and Pass 5 need; both empty
+    //              is why no cross-country link was ever built.
+    const dbg = meta.debug;
+    if (dbg) {
+      const linkBits = Object.entries(dbg.root_links || {})
+        .sort((a, b) => b[1] - a[1])
+        .map(([k, n]) => `${k.replace(/_/g, "-")}:${n}`)
+        .join(" ");
+      const semLabel = dbg.root_embedding
+        ? `sem ef${dbg.ef_search}`
+        : "sem ✗ no embedding";
+      const cosLabel =
+        dbg.top_semantic_cos != null
+          ? `cos ${Number(dbg.top_semantic_cos).toFixed(2)}`
+          : "cos —";
+      const dbgLine =
+        "🔬 art " + (root.article_id || pin.id) +
+        " · ev " + (root.event_id ?? "—") +
+        " · " + semLabel +
+        " · " + cosLabel +
+        " · links " + (linkBits || "none") +
+        " · tags " + dbg.root_topic_tags +
+        " · facts " + (dbg.root_has_facts ? "✓" : "✗");
+      foot.push(
+        '<span class="popup-tree-debug" title="Debug: article id, event id, and why these related stories are (or are not) here. Paste this line when reporting a bad connection.">' +
+          escapeHtml(dbgLine) +
+          "</span>",
+      );
     }
     if (root.is_mega_cluster) {
       foot.push(
@@ -16136,6 +16327,36 @@ const citySearchRadius = (city) => window.CityEngine?.cityRadius?.(city) ?? 30;
 // country answer ("japan" -> 日本).
 const isBiggerPlace = (q) => window.CityEngine?.isBiggerPlace?.(q) ?? false;
 
+// The city index is fetched LAZILY — on search-box focus, or the first
+// touch of the map — so a search that fires before it lands silently
+// loses the city path: detectCitySearch() returns null while
+// !state.loaded, and the query falls through to /api/pins?q=, whose
+// results span the globe and frame the whole world. Measured 2026-11-29:
+// "?q=Taraz" on a cold load ended at 20,0 z2 with the index never
+// loaded at all, and a fill-then-immediate-click on "Taraz" did the
+// same. Both search paths await this before choosing a path.
+//
+// THE WAIT IS BOUNDED, AND ONCE ONLY. load() catches its own errors so
+// the promise settles on failure — but a fetch that never settles must
+// not hang the search either, and a reader panning during a search must
+// not pay the bound again on every move. Resolving early costs at worst
+// the text path we ship today; never resolving costs the search.
+let _cityIndexWait = null;
+function ensureCityIndex() {
+  if (!window.CityEngine || typeof window.CityEngine.ensureLoaded !== "function") {
+    return Promise.resolve();
+  }
+  if (window.CityEngine.isLoaded()) return Promise.resolve();
+  if (!_cityIndexWait) {
+    _cityIndexWait = new Promise((resolve) => {
+      const settle = () => resolve();
+      Promise.resolve().then(() => window.CityEngine.ensureLoaded()).then(settle, settle);
+      setTimeout(settle, 8000);
+    });
+  }
+  return _cityIndexWait;
+}
+
 function detectStateSearch(query) {
   if (!window.CityEngine || typeof window.CityEngine.findState !== "function") return null;
   return window.CityEngine.findState(query);
@@ -16263,6 +16484,10 @@ async function runTextSearch(opts = {}) {
   _searchAbortCtrl = ctrl;
 
   const { since, until } = searchWindow();
+  // The city path needs the index; a search that beats the lazy fetch
+  // silently takes the text path instead (see ensureCityIndex).
+  await ensureCityIndex();
+  if (ctrl.signal.aborted || !searchActive || _searchAbortCtrl !== ctrl) return;
   const cityHit = detectStateSearch(q) || detectCitySearch(q);
 
   if (cityHit) {
@@ -16485,6 +16710,10 @@ async function runSearch(opts = {}) {
   fetchJournalistSearch(q);
 
   const { since, until } = searchWindow();
+  // Same lazy-index race as runTextSearch: without this a fast submit
+  // takes the text path and frames the world (see ensureCityIndex).
+  await ensureCityIndex();
+  if (ctrl.signal.aborted || !searchActive || _searchAbortCtrl !== ctrl) return;
   const cityHit = detectStateSearch(q) || detectCitySearch(q);
 
   if (cityHit) {

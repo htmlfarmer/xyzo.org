@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { aiBreaker } from "../ai-breaker";
+import { usageToday } from "../lib/ai-meter.js";
 
 export const aiStatusRoute = new Hono();
 
@@ -7,7 +8,8 @@ const startedAt = Date.now();
 
 // ── GET /api/ai-status ───────────────────────────────────────────────
 // Full AI diagnostics: breaker state, endpoint config, uptime, call stats.
-aiStatusRoute.get("/ai-status", (c) => {
+// async because it now awaits the daily token meter (T0.4).
+aiStatusRoute.get("/ai-status", async (c) => {
   const snap = aiBreaker.snapshot();
   const uptimeMs = Date.now() - startedAt;
   const uptimeH = Math.floor(uptimeMs / 3_600_000);
@@ -46,9 +48,24 @@ aiStatusRoute.get("/ai-status", (c) => {
     // FIX_NOTES 2.4: this leaked the internal AI host/port to every
     // anonymous visitor (and the default embedded a LAN address).
     endpoint: {
-      configured: Boolean(process.env.XYZO_AI_URL),
-      timeout_ms: Number(process.env.XYZO_AI_TIMEOUT ?? 25) * 1000,
+      // The chat route reads XYZO_AI_PRIMARY_URL (and XYZO_AI_FALLBACK_URL).
+      // This panel read XYZO_AI_URL — a DIFFERENT variable, which no chat
+      // route sets — so it always reported configured:false and made the
+      // panel look broken when it was working. And the timeout was read as
+      // SECONDS and multiplied by 1000, so a 25 000 ms timeout was reported
+      // as 25 000 000 ms (seven hours). Both are now the truth.
+      configured: Boolean(
+        process.env.XYZO_AI_PRIMARY_URL || process.env.XYZO_AI_URL,
+      ),
+      timeout_ms: Number(process.env.XYZO_AI_TIMEOUT ?? 25000),
     },
+
+    // T0.4 — the 20 % hivv.org ceiling, made visible. The plan sets the
+    // budget at 129 239 input tokens a day; the reader of this endpoint
+    // should see how much of it today has spent, and what happened when it
+    // ran out (the route answers from the index instead of the model and
+    // sets degraded_calls).
+    budget: await usageToday(),
 
     // Process info
     process: {

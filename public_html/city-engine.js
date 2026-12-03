@@ -1091,6 +1091,27 @@
     // must not become Indianapolis: the geocoder and /api/pins?q= are
     // the oracles that answer for a country.
     if (isBiggerPlace(q)) return null;
+    // "Taraz, Kazakhstan" — a city name followed by the country or state
+    // it is in. findCities() matches the WHOLE query against a city name,
+    // so "taraz, kazakhstan" never matches "Taraz" — and neither oracle
+    // downstream will rescue it either: the geocoder replies in the local
+    // script ("Тараз, …"), so frameSearchRegion()'s name gate rejects it,
+    // and /api/locations/search ranks the COUNTRY row ("Kazakhstan")
+    // first, so its gate rejects it too. All three say no, the 1000 pins
+    // that come back are match_mode "any" across the globe, and
+    // WORLD_SPAN_DEG then frames that as the whole world. Measured
+    // 2026-11-29: "Taraz, Kazakhstan" ended at 20,0 z2.
+    //
+    // So split the query and qualify the city. The head must be an EXACT
+    // city name — never a prefix, or this is the country-hijack bug
+    // again — and the qualifier must actually describe that city's
+    // country or state. Anything less returns null and the query keeps
+    // its old text-search behaviour, so a comma can only ever ADD an
+    // answer, never replace one.
+    if (q.includes(",")) {
+      const qualified = detectQualifiedCity(query);
+      if (qualified) return qualified;
+    }
       const cities = findCities(q, 3);
     if (!cities || cities.length === 0) return null;
     const best = cities[0];
@@ -1116,6 +1137,151 @@
     if (q.length >= 3 && (cityNameLower.startsWith(q) || asciiLower.startsWith(q))) return best;
     return null;
   }
+
+  // ── "<city>, <country-or-state>" ─────────────────────────────────────
+  //
+  // The qualifier has to DESCRIBE the candidate, not merely be a place
+  // name: "Paris, France" must not answer with Paris, Texas. Three
+  // independent ways to be the same place, checked in this order:
+  // the region the index itself records, the ISO code the reader typed,
+  // and the country's English name — the reader's spelling or Intl's.
+
+  // The country name Intl prints for an ISO code, folded the same way
+  // BIG_PLACE_NAMES is, so "Kazakhstan" and "kazakhstan" compare equal.
+  // Memoised; "" when Intl.DisplayNames is missing or the code is
+  // unknown, in which case COUNTRY_ALIAS still answers.
+  let _regionNames = null;
+  function countryNameFor(cc) {
+    if (!cc) return "";
+    try {
+      if (_regionNames === null) {
+        _regionNames = (typeof Intl !== "undefined" && Intl.DisplayNames)
+          ? new Intl.DisplayNames(["en"], { type: "region" }) : false;
+      }
+      return _regionNames ? normPlace(_regionNames.of(cc)) : "";
+    } catch (e) { return ""; }
+  }
+
+  // Only the forms Intl does NOT already print need to live here —
+  // "usa", "uk", "holland", "burma", "czech republic". Canonical
+  // names ("Kazakhstan", "France", "Canada") are answered by Intl at
+  // runtime, so this stays a small table beside BIG_PLACE_NAMES instead
+  // of a second copy of the world's country names.
+  const COUNTRY_ALIAS = {
+    "america": "US", "antigua": "AG", "antigua and barbuda": "AG",
+    "bosnia": "BA", "bosnia and herzegovina": "BA", "britain": "GB",
+    "brunei darussalam": "BN", "burma": "MM", "cabo verde": "CV",
+    "congo": "CG", "czech republic": "CZ", "democratic republic of the congo": "CD",
+    "dprk": "KP", "dr congo": "CD", "drc": "CD",
+    "east timor": "TL", "england": "GB", "federated states of micronesia": "FM",
+    "great britain": "GB", "heard island and mcdonald islands": "HM", "hellenic republic": "GR",
+    "herzegovina": "BA", "holland": "NL", "hong kong": "HK",
+    "iran, islamic republic of": "IR", "ivory coast": "CI", "korea": "KR",
+    "korea, republic of": "KR", "macau": "MO", "macedonia": "MK",
+    "myanmar": "MM", "northern ireland": "GB", "palestine": "PS",
+    "people s republic of china": "CN", "pitcairn": "PN", "republic of korea": "KR",
+    "republic of moldova": "MD", "republic of the congo": "CG", "saint kitts and nevis": "KN",
+    "saint lucia": "LC", "saint pierre and miquelon": "PM", "saint vincent and the grenadines": "VC",
+    "sao tome and principe": "ST", "scotland": "GB", "slovak republic": "SK",
+    "south georgia and the south sandwich islands": "GS", "srilanka": "LK", "st kitts": "KN",
+    "st vincent": "VC", "svalbard and jan mayen": "SJ", "swaziland": "SZ",
+    "the netherlands": "NL", "trinidad and tobago": "TT", "turkey": "TR",
+    "u k": "GB", "u s a": "US", "uae": "AE",
+    "uk": "GB", "united states of america": "US", "us": "US",
+    "usa": "US", "venezuela, bolivarian republic of": "VE", "viet nam": "VN",
+    "wales": "GB",
+  };
+
+  // A US state may be stored as an abbreviation ("TX") or as a full
+  // name ("Missouri") — the index does both — and the reader may type
+  // either. Fold both to the two-letter key before comparing.
+  let _stateByName = null;
+  function usStateKey(v) {
+    if (!v) return "";
+    const s = String(v).trim();
+    if (!s) return "";
+    const up = s.toUpperCase();
+    if (US_STATES[up]) return up;
+    if (_stateByName === null) {
+      _stateByName = new Map();
+      for (const k of Object.keys(US_STATES)) _stateByName.set(normPlace(US_STATES[k][0]), k);
+    }
+    return _stateByName.get(normPlace(s)) || "";
+  }
+
+  function qualifierMatches(city, tailNorm) {
+    if (!city || !tailNorm) return false;
+    // The region the index itself records: "London, England",
+    // "Springfield, Illinois", "Taraz, Zhambyl".
+    if (city.s && normPlace(city.s) === tailNorm) return true;
+    // The country, by the ISO code the reader typed: "Taraz, KZ".
+    if (city.cc && tailNorm === String(city.cc).toLowerCase()) return true;
+    // The country, by name — the reader's spelling or Intl's.
+    const cn = countryNameFor(city.cc);
+    if (cn && cn === tailNorm) return true;
+    const aliasCc = COUNTRY_ALIAS[tailNorm];
+    if (aliasCc && aliasCc === city.cc) return true;
+    // A US state, by either spelling on either side.
+    if (city.cc === "US") {
+      const have = usStateKey(city.s);
+      const want = usStateKey(tailNorm);
+      if (have && want && have === want) return true;
+    }
+    return false;
+  }
+
+  // "Taraz, Kazakhstan" → Taraz/KZ; "Paris, Texas" → Paris/US-TX;
+  // "climate change, france" → null (no city named "climate change").
+  // Returns null rather than a guess: an unqualified comma query keeps
+  // its old text-search behaviour, so a comma can only add an answer.
+  function detectQualifiedCity(query) {
+    const s = String(query).trim();
+    if (s.length < 3) return null;
+    // Peel qualifier segments off the right until the head is a bare
+    // name. The OUTERMOST segment is the country — "United States" in
+    // "Washington, D.C., United States" — and that is what the city
+    // has to be in.
+    let rest = s;
+    let qualifier = null;
+    for (let i = 0; i < 4; i++) {
+      const at = rest.lastIndexOf(",");
+      if (at < 1) break;
+      const seg = rest.slice(at + 1).trim();
+      if (!seg) break;
+      if (qualifier === null) qualifier = seg;
+      rest = rest.slice(0, at).trim();
+      if (rest.indexOf(",") === -1) break;
+    }
+    if (!qualifier) return null;
+    const head = rest;
+    // Still qualified after peeling — not a bare city name.
+    if (!head || head.indexOf(",") !== -1) return null;
+    const tailNorm = normPlace(qualifier);
+    if (!tailNorm) return null;
+    const h = head.toLowerCase();
+    // EXACT name only. A prefix here is the country-hijack bug again:
+    // "china, japan" must never become Chinandega. The alias table is
+    // how "tema, ghana" still resolves.
+    let cands = state.citiesByName.get(h) || state.citiesByAscii.get(h);
+    if (!cands || !cands.length) {
+      const target = state.aliases[h];
+      if (target) cands = state.citiesByName.get(target.toLowerCase()) || [];
+    }
+    if (!cands || !cands.length) return null;
+    const matched = cands.filter((c) => qualifierMatches(c, tailNorm));
+    if (!matched.length) return null;
+    // No population floor here: the qualifier is what disambiguates, so
+    // "Paris, Texas" (24 782) must survive the 50 000 the bare path
+    // requires — that floor exists to stop PREFIX matches on tiny places,
+    // and there is no prefix match on this path.
+    matched.sort((a, b) => (b.p || 0) - (a.p || 0));
+    const best = matched[0];
+    return {
+      name: best.n, ascii_name: best.a, country_code: best.cc,
+      state: best.s, lat: best.la, lng: best.ln, population: best.p || 0,
+    };
+  }
+
   function cityToBbox(city, radiusKm) {
     // A state brings its own extent — fitting a 70 km circle around the
     // centroid of Texas would show a slice of Texas, not Texas.

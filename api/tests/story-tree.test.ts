@@ -367,6 +367,68 @@ describe("GET /api/pins/:id/tree", () => {
     expect(body.meta.elapsed_ms).toBeLessThan(10_000);
     expect(body.siblings.count).toBe(40);
   });
+
+  test("the debug block explains a MISSING relationship, not just a present one", async () => {
+    // The owner's report that motivated this: a Kenyan story about a
+    // politician's Chinese wife showed no link to China-in-Africa
+    // coverage, and the popup gave no way to tell WHY. The debug block
+    // has to answer that from the payload alone.
+    const src = await makeSource("outlet-debug");
+    const loc = await makeLocation("Nairobi", "KE", -1.29, 36.82);
+
+    const rootArticle = await makeArticle(src, loc, "Arati hits back at Kisii MPs", {
+      wordFreq: { arati: 17, kisii: 11, chinese: 5 },
+    });
+    const rootEvent = await makeEvent("Arati hits back at Kisii MPs", loc);
+    await attach(rootEvent, rootArticle);
+
+    // An edge where the root is the TARGET only. Counting the source
+    // direction alone would report zero links for a root that sits in
+    // the middle of a web — the graph is undirected in practice.
+    const other = await makeArticle(src, loc, "A neighbouring story");
+    await link(other, rootArticle, "ai_detected", 0.95);
+    await embed(rootArticle, 3);
+
+    const res = await app.request(`/api/pins/${rootArticle}/tree`);
+    expect(res.status).toBe(200);
+    const body: any = await res.json();
+    const dbg = body.meta.debug;
+
+    expect(dbg).toBeTruthy();
+    expect(dbg.ef_search).toBe(100);
+    expect(dbg.ef_search).not.toBe(40); // the defect this replaced
+    expect(dbg.seeds).toContain(rootArticle);
+    expect(dbg.root_embedding).toBe(true);
+    // Counted from BOTH directions.
+    expect(dbg.root_links).toEqual({ ai_detected: 1 });
+    expect(dbg.root_topic_tags).toBe(0); // empty tags are the common case
+    expect(dbg.root_has_facts).toBe(false);
+    // Derived from the SAME rows as semantic_available, so the two must
+    // agree — a debug line that contradicts the flag above it is worse
+    // than no debug line.
+    if (body.meta.semantic_available) {
+      expect(typeof dbg.top_semantic_cos).toBe("number");
+    } else {
+      expect(dbg.top_semantic_cos).toBeNull();
+    }
+  });
+
+  test("a root with no embedding says so instead of reporting a number", async () => {
+    const src = await makeSource("outlet-debug-2");
+    const loc = await makeLocation("Leeds", "GB", 53.8, -1.55);
+
+    const rootArticle = await makeArticle(src, loc, "A story nobody embedded");
+    const rootEvent = await makeEvent("A story nobody embedded", loc);
+    await attach(rootEvent, rootArticle);
+
+    const res = await app.request(`/api/pins/${rootArticle}/tree`);
+    expect(res.status).toBe(200);
+    const body: any = await res.json();
+
+    expect(body.meta.debug.root_embedding).toBe(false);
+    expect(body.meta.debug.root_links).toEqual({});
+    expect(body.meta.debug.top_semantic_cos).toBeNull();
+  });
 });
 
 describe("GET /api/events/:id/tree", () => {

@@ -20696,6 +20696,33 @@
       "region": "unknown",
       "enabled": true,
       "homepage_url": "https://www.the-independent.com/rss"
+    },
+    {
+      "name": "Kisii TV - Amandegere Y'Omogusii",
+      "feed_url": "https://www.kisiitv.co.ke/feed",
+      "country": "KE",
+      "language": "en",
+      "region": "unknown",
+      "enabled": true,
+      "homepage_url": "https://www.kisiitv.co.ke"
+    },
+    {
+      "name": "Kisii Kenya Wire",
+      "feed_url": "https://kisii.kenyawire.news/feed.xml",
+      "country": "KE",
+      "language": "en",
+      "region": "unknown",
+      "enabled": true,
+      "homepage_url": "https://kisii.kenyawire.news"
+    },
+    {
+      "name": "Hushread Blog",
+      "feed_url": "https://hushread.com/rss.xml",
+      "country": "IN",
+      "language": "en",
+      "region": "unknown",
+      "enabled": true,
+      "homepage_url": "https://hushread.com/"
     }
   ]
 }

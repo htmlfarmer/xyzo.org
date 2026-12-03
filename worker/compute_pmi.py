@@ -84,6 +84,30 @@ def get_co_occurrences(terms: list[str]) -> dict[tuple[str, str], int]:
         # TimeoutStartSec=infinity, so there is no outer limit to fight
         # with, and the batches run sequentially inside one job.
         conn.execute("SET statement_timeout = '600s'")
+        # MEMORY BUDGET (2026-12-02). This is the single heaviest query
+        # on the box: a jsonb_each_text SELF-JOIN over the whole 21 GB
+        # news_articles table. Postgres parallelised it across 4 workers
+        # and each one built a ~5 GB hash aggregate — ~26 GB RSS on a
+        # 46 GB host that already holds the API and the fetchers. The
+        # measured effect was 17 GiB of swap and 66% iowait, and it is
+        # what starves every OTHER database client: the hivv.org AI
+        # gateway's own schema calls were timing out ("Connection
+        # terminated due to connection timeout") while this ran.
+        #
+        # The fix is a SESSION BUDGET, not a semantic change:
+        #   * max_parallel_workers_per_gather = 1 — one worker, one
+        #     aggregate. The query is IO-bound on the JSONB TOAST reads,
+        #     so four parallel readers bought almost no wall-clock and
+        #     cost four times the RAM.
+        #   * work_mem = 96MB — the hash aggregate spills to disk instead
+        #     of claiming gigabytes.
+        #   * jit = off — the JIT adds memory for a query whose plan is
+        #     a straight aggregate.
+        # Together these take the peak from ~26 GB to a couple of GB and
+        # give the reader's path its RAM back.
+        conn.execute("SET max_parallel_workers_per_gather = 1")
+        conn.execute("SET work_mem = '96MB'")
+        conn.execute("SET jit = off")
         try:
             cur.execute(f"""
                 SELECT 

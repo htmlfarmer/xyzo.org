@@ -1,0 +1,43 @@
+[Unit]
+Description=Xyzo NN training — snapshot features, then train whatever is labelled
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/var/www/vhosts/xyzo.org
+Environment=XYZO_DB_URL=postgres://xyzo_app:CHANGE_ME@localhost:5432/xyzo
+# The DSN above is a PLACEHOLDER — the repo carries no credentials.
+# The real value lives outside the repo; EnvironmentFile= overrides Environment=.
+EnvironmentFile=-/etc/xyzo/xyzo.env
+Environment=PYTHONUNBUFFERED=1
+Environment=CUDA_VISIBLE_DEVICES=
+Environment=OMP_NUM_THREADS=2
+Environment=OPENBLAS_NUM_THREADS=2
+Environment=MKL_NUM_THREADS=2
+# CPU torch on purpose: the box has one RTX 3050 with ~950 MiB free, held by
+# Xorg and the Kokoro TTS server, and a nightly train is not worth evicting
+# anything for. The models here are 77K–127 MB; the CPU is the honest home.
+
+# ONE AT A TIME, structurally. Two trains would write the same version
+# directory and both would set is_active on their own row.
+ExecStart=/usr/bin/flock -n -E 75 /run/xyzo/nn-train.lock /usr/bin/python3 -m worker.nn_train --epochs 3
+SuccessExitStatus=75
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=xyzo-nn-train
+
+# A GUEST ON THE READER'S DATABASE. The load guard inside nn_train stands
+# this down on its own when the box is busy; these are the systemd-side
+# belt and braces, matching the house drop-in used by every xyzo unit.
+Nice=15
+CPUQuota=200%
+CPUWeight=25
+MemoryHigh=4G
+MemoryMax=6G
+MemorySwapMax=512M
+Slice=background.slice
+TimeoutStartSec=3600
+
+[Install]
+WantedBy=multi-user.target

@@ -26,6 +26,25 @@ import httpx
 
 _CONFIG_PATH = Path(__file__).parent / "ai_config.json"
 log = logging.getLogger("newsium.ai_client")
+#
+# TOOLS OFF — a security decision, not a preference. The hivv gateway
+# AUTO-ATTACHES its toolkit to every chat request unless the client opts out
+# (hivv.org/api/server.js:167-187 resolveToolAttachment: `tools: []` or the
+# `X-Hivv-Tools: off` header both return null). With tools attached,
+# `web.search` is an "ask" capability: for a non-loopback caller it mints a
+# pending grant and the model relays `hivv approve <id>` to whoever asked —
+# which is exactly the reader-visible bug in the Help Me chat. Worse, a
+# loopback caller is treated as an OPERATOR (`trust proxy = loopback`), so
+# the toolkit web-search admin bypass fires and the pipeline can search the
+# open internet with no approval at all.
+#
+# XYZO does not need a web-search tool: it owns 5 020 620 extracted
+# articles, and the grounding layer retrieves from its own index. The model
+# job is to EXPLAIN the stories we gave it, not to go and look for them.
+#
+# Placed AFTER the kwargs spread at every call site so no caller can turn
+# it back on by accident.
+_NO_TOOLS: list = []
 
 
 @dataclass
@@ -135,7 +154,7 @@ class AIClient:
         async with httpx.AsyncClient(timeout=60.0) as client:
             resp = await client.post(
                 f"{base_url}/v1/chat/completions",
-                json={"model": self.model, "messages": messages, **kwargs},
+                json={"model": self.model, "messages": messages, **kwargs, "tools": _NO_TOOLS},
                 headers=self.extra_headers,
             )
             resp.raise_for_status()
@@ -158,7 +177,7 @@ class AIClient:
                     async with client.stream(
                         "POST",
                         f"{self.primary_base_url}/v1/chat/completions",
-                        json={"model": self.model, "messages": messages, **kwargs},
+                        json={"model": self.model, "messages": messages, **kwargs, "tools": _NO_TOOLS},
                         headers=self.extra_headers,
                     ) as resp:
                         resp.raise_for_status()
@@ -198,7 +217,7 @@ class AIClient:
         async with httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=5.0, read=300.0, write=10.0)) as client:
             resp = await client.post(
                 f"{self.fallback_base_url}/v1/chat/completions",
-                json={"model": self.model, "messages": messages, **fallback_kwargs},
+                json={"model": self.model, "messages": messages, **fallback_kwargs, "tools": _NO_TOOLS},
             )
             resp.raise_for_status()
             data = resp.json()

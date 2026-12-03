@@ -50,6 +50,36 @@ Usage:
   python3 scripts/river_tiles_build.py --zoom-max 6
   python3 scripts/river_tiles_build.py --level medium
   python3 scripts/river_tiles_build.py --verify-only
+  python3 scripts/river_tiles_build.py --scale 2          # 2x as thick
+  python3 scripts/river_tiles_build.py --scale 2,3,5 --workers 5
+  python3 scripts/river_tiles_build.py --scale 3 --level major
+
+LINE THICKNESS (the --scale flag)
+---------------------------------
+The map offers a thickness control on this layer (1x / 2x / 3x / 5x,
+the same control the hydrological basins have). The lines are DRAWN
+into these PNGs, so a thicker picture is a different FILE: each scale
+is a pyramid of its own under tiles/w<N>/, and the client asks for
+that directory when the reader picks a thickness.
+
+THE SCALE APPLIES TO THE PUBLISHED INTEGER, NOT TO THE CLASS WIDTH.
+PIL's draw.line(width=...) takes an INTEGER in the supersampled space,
+and the published build already ROUNDED the class widths once: the
+finest class is round(0.35 * 2) = 1, not 0.7, so the tile on disk is
+drawn at 1/2 tile pixels. Scaling the NUMBER IN THE TABLE instead would
+ask for round(0.35 * 2 * 2) = 1 -- the SAME integer the base build
+uses -- and the "2x" tile would be pixel-identical to the 1x one for
+that class: the reader picks 2x, the thin reaches do not move, and
+nothing says why. Scaling the PUBLISHED INTEGER (w0 * scale) makes every
+class an exact multiple of what is already on the screen at every
+offered scale, and it costs nothing: the supersample stays at 2, so a
+scaled build takes the same time as the base one.
+
+COST. One dense tile is ~29 s (millions of PIL line calls), so the
+whole pyramid is ~80 minutes single-process. That is why --workers
+exists: tiles are independent, the network is loaded ONCE and inherited
+by fork, and 5 workers bring it to ~16 minutes a scale. Run it NICE'd
+(see the header of this file's callers) -- the box is serving readers.
 """
 
 from __future__ import annotations
@@ -319,14 +349,16 @@ def square_to_lonlat(x0, y0, x1, y1):
 
 
 # ── drawing ────────────────────────────────────────────────────────────
-def draw_tile(net: Network, z: int, x: int, y: int, level: str) -> bytes:
+def draw_tile(net: Network, z: int, x: int, y: int, level: str,
+              scale: float = 1.0) -> bytes:
     x0, y0, x1, y1 = tile_square(z, x, y)
     lon0, lat0, lon1, lat1 = square_to_lonlat(x0, y0, x1, y1)
     idx = net.in_box(lon0, lat0, lon1, lat1)
     min_cms = LEVEL_MIN_CMS[level]
     if len(idx):
         idx = idx[net.dis[idx] >= min_cms]
-    W = TILE_PX * SUPERSAMPLE
+    ss = SUPERSAMPLE
+    W = TILE_PX * ss
     img = Image.new("RGBA", (W, W), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
     if len(idx):
@@ -340,13 +372,18 @@ def draw_tile(net: Network, z: int, x: int, y: int, level: str) -> bytes:
             seg = net.coords[net.starts[i]:net.starts[i] + net.counts[i]]
             px = (sx * (seg[:, 0] * R / 180.0 - x0)).astype(np.float64)
             py = (sy * (y0 - my_arr(seg[:, 1]))).astype(np.float64)
-            w = max(1, int(round(width * SUPERSAMPLE)))
+            # SCALE THE PUBLISHED INTEGER, NOT THE TABLE'S WIDTH --
+            # see the module docstring. w0 is exactly what the 1x tile
+            # on disk was drawn with, so w0 * scale is an exact multiple
+            # of the line the reader is already looking at.
+            w0 = max(1, int(round(width * SUPERSAMPLE)))
+            w = max(1, int(round(w0 * scale)))
             col = colour
             if dashed:
-                _draw_dashed(draw, px, py, w, col)
+                _draw_dashed(draw, px, py, w, col, scale * SUPERSAMPLE)
             else:
                 draw.line(list(zip(px.tolist(), py.tolist())), fill=col, width=w)
-    if SUPERSAMPLE > 1:
+    if ss > 1:
         img = img.resize((TILE_PX, TILE_PX), Image.LANCZOS)
     import io
     buf = io.BytesIO()
@@ -363,10 +400,18 @@ def my_arr(lat: np.ndarray) -> np.ndarray:
     return np.log(np.tan(np.pi / 4 + np.radians(lat) / 2)) / np.pi * R
 
 
-def _draw_dashed(draw, px, py, w, col) -> None:
-    """A dashed line: 4 px on, 4 px off, in tile pixels."""
-    on = 4 * SUPERSAMPLE
-    off = 4 * SUPERSAMPLE
+def _draw_dashed(draw, px, py, w, col, unit=None) -> None:
+    """A dashed line: 4 px on, 4 px off, in tile pixels.
+
+    unit is the supersampling (x the thickness scale) the tile is
+    rendered at: the DASH has to grow with the line, or a 5x river is
+    drawn as 4 px beads on a 6 px stroke -- the same rule the SLD
+    scaling on the proxy follows.
+    """
+    if unit is None:
+        unit = float(SUPERSAMPLE)
+    on = 4 * unit
+    off = 4 * unit
     period = on + off
     for (x0, y0), (x1, y1) in zip(zip(px[:-1], py[:-1]), zip(px[1:], py[1:])):
         dx = x1 - x0
@@ -385,25 +430,68 @@ def _draw_dashed(draw, px, py, w, col) -> None:
 
 
 # ── the build ──────────────────────────────────────────────────────────
-def build(net: Network, zoom_max: int, levels, out_dir: str) -> int:
-    made = 0
-    for level in levels:
-        for z in range(0, zoom_max + 1):
-            n = 2 ** z
-            t0 = time.time()
-            for x in range(n):
-                for y in range(n):
-                    path = os.path.join(out_dir, level, str(z), str(x), f"{y}.png")
-                    if os.path.exists(path):
-                        continue
-                    os.makedirs(os.path.dirname(path), exist_ok=True)
-                    png = draw_tile(net, z, x, y, level)
-                    with open(path, "wb") as fh:
-                        fh.write(png)
-                    made += 1
-            log(f"  {level} z{z}: {n * n} tiles "
-                f"({time.time() - t0:.0f}s)")
-    return made
+#
+# TILES ARE INDEPENDENT, so the build is a TASK LIST handed to a pool.
+# The network (~1.5 GB of numpy) is loaded ONCE in the parent and
+# inherited by fork -- never passed as an argument, which would pickle
+# 48 million points into every child.
+_NET: "Network | None" = None
+
+
+def out_dir_for(scale: float, root: str | None = None) -> str:
+    """Where a thickness variant's pyramid lives.
+
+    THE SCALE PICKS THE DIRECTORY. A variant is a different set of
+    files, and a tile that already exists is SKIPPED -- so writing a 2x
+    pyramid over the 1x one would keep every base tile it found and
+    fill in only the rest: a pyramid that is a mixture of two
+    thicknesses with nothing saying which is which.
+
+    `root` (the --out flag) is the BASE the same rule applies under, so
+    a staging run keeps the published layout.
+    """
+    base = root or OUT_DIR
+    if scale == 1:
+        return base
+    return os.path.join(base, f"w{scale:g}")
+
+
+def pending(scales, roots, levels, zoom_max):
+    """Every tile not on disk yet, expensive ones first.
+
+    Ordered scale -> level -> zoom, so the world tiles (z0, minutes
+    each) start before the z4 ones (fractions of a second) and the pool
+    is never left waiting on one long task at the very end.
+    """
+    tasks = []
+    for scale in scales:
+        root = roots[scale]
+        for level in levels:
+            for z in range(0, zoom_max + 1):
+                n = 2 ** z
+                for x in range(n):
+                    for y in range(n):
+                        path = os.path.join(root, level, str(z),
+                                             str(x), f"{y}.png")
+                        if os.path.exists(path):
+                            continue
+                        tasks.append((scale, root, level, z, x, y))
+    return tasks
+
+
+def _render(task) -> str:
+    scale, root, level, z, x, y = task
+    path = os.path.join(root, level, str(z), str(x), f"{y}.png")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    png = draw_tile(_NET, z, x, y, level, scale)
+    # Write to a temporary name and rename: a build interrupted halfway
+    # must not leave a half-written PNG that the NEXT run skips as
+    # though it were done.
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "wb") as fh:
+        fh.write(png)
+    os.replace(tmp, path)
+    return path
 
 
 def verify(out_dir: str, zoom_max: int, levels) -> bool:
@@ -425,31 +513,75 @@ def verify(out_dir: str, zoom_max: int, levels) -> bool:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", default=SRC_DIR)
-    ap.add_argument("--out", default=OUT_DIR)
-    ap.add_argument("--zoom-max", type=int, default=5)
+    ap.add_argument("--out", default=None,
+                    help="output root (default: the published pyramid, "
+                         "or tiles/w<N>/ for a thickness variant)")
+    # z0-z4, because that is where the CLIENT stops asking for static
+    # tiles: fao-rivers-layer.js STATIC_ZOOM_MAX is 4 and everything
+    # above it comes from the proxy. A z5 static tile is never fetched.
+    ap.add_argument("--zoom-max", type=int, default=4)
     ap.add_argument("--level", default="",
                     help="build only this level (default: all four)")
     ap.add_argument("--verify-only", action="store_true")
+    ap.add_argument("--scale", default="1",
+                    help="comma-separated thickness multipliers "
+                         "(default 1 = the published pyramid)")
+    ap.add_argument("--workers", type=int, default=1,
+                    help="parallel render processes; the network is "
+                         "loaded once and inherited by fork (default 1)")
     args = ap.parse_args()
 
     levels = [args.level] if args.level else list(LEVEL_FILTER.keys())
+    scales = [float(s) for s in str(args.scale).split(",") if s.strip()]
+    if not scales:
+        print("[river-tiles] no scale given", file=sys.stderr)
+        return 2
+    roots = {s: out_dir_for(s, args.out) for s in scales}
 
     if args.verify_only:
-        return 0 if verify(args.out, args.zoom_max, levels) else 2
+        ok = all(verify(roots[s], args.zoom_max, levels) for s in scales)
+        return 0 if ok else 2
 
-    log("loading the local copy")
+    log(f"loading the local copy "
+        f"({', '.join(f'{s:g}x -> {roots[s]}' for s in scales)})")
     net = Network()
     net.load(args.src)
     log(f"{len(net.starts)} reaches, "
         f"{len(net.coords)} points")
 
-    t0 = time.time()
-    made = build(net, args.zoom_max, levels, args.out)
-    log(f"built {made} tiles in {time.time() - t0:.0f}s")
+    global _NET
+    _NET = net
+    tasks = pending(scales, roots, levels, args.zoom_max)
+    if not tasks:
+        log("the pyramid is already complete")
+        return 0
+    log(f"{len(tasks)} tiles to build with {args.workers} worker(s)")
 
-    if not verify(args.out, args.zoom_max, levels):
-        print("[river-tiles] the pyramid is INCOMPLETE", file=sys.stderr)
-        return 2
+    t0 = time.time()
+    if args.workers <= 1:
+        for i, task in enumerate(tasks, 1):
+            _render(task)
+            if i % 25 == 0:
+                log(f"  {i}/{len(tasks)} ({time.time() - t0:.0f}s)")
+    else:
+        import multiprocessing as mp
+        # FORK, explicitly: the whole point is that the children inherit
+        # the loaded network. The default start method is fork on this
+        # platform today, but a Python that changes it would silently
+        # pickle the network instead (or fail to).
+        with mp.get_context("fork").Pool(args.workers) as pool:
+            done = 0
+            for _ in pool.imap_unordered(_render, tasks, chunksize=1):
+                done += 1
+                if done % 25 == 0:
+                    log(f"  {done}/{len(tasks)} ({time.time() - t0:.0f}s)")
+    log(f"built {len(tasks)} tiles in {time.time() - t0:.0f}s")
+
+    for s in scales:
+        if not verify(roots[s], args.zoom_max, levels):
+            print("[river-tiles] the pyramid is INCOMPLETE",
+                  file=sys.stderr)
+            return 2
     log("the pyramid is complete")
     return 0
 

@@ -403,6 +403,21 @@ def geolocate_article(
         if result is None:
             continue
 
+        # A company -> HQ hit is not a place this article is about.
+        # cities_text.stats() already refuses to promote an entity match
+        # to a primary city for exactly this reason ("Nvidia" says where
+        # the company is headquartered, not where the news happened), and
+        # this function feeds the placement path — so without this guard a
+        # keyword like "nvidia" answered from tier 1, the loop returned
+        # before any place tier ran, and the article was written to Santa
+        # Clara as a text-derived (fast_path) placement. Skip the keyword
+        # and let the next one try; if none resolve, the caller falls
+        # through to its source-geography fallback instead.
+        if result.get("source") == "entity":
+            log.info("wiki_geo: article %s keyword %r is an entity HQ (%s) — "
+                     "not a place, skipping", article_id, kw, result.get("place_name"))
+            continue
+
         if result.get("place_name"):
             try:
                 from .place_disambiguation import disambiguate
