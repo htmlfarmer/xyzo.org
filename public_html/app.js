@@ -413,7 +413,7 @@ function showQuickFlagDialog(prefill) {
     window.XyzoFlagQuality.showQuickFlagDialog(prefill);
     return;
   }
-  loadChunk('flag-quality.js?v=202612060642').then(() => {
+  loadChunk('flag-quality.js?v=202612061923').then(() => {
     if (window.XyzoFlagQuality && window.XyzoFlagQuality.showQuickFlagDialog) {
       window.XyzoFlagQuality.showQuickFlagDialog(prefill);
     }
@@ -425,7 +425,7 @@ function showReportDialog(pin) {
     window.XyzoFlagQuality.showReportDialog(pin);
     return;
   }
-  loadChunk('flag-quality.js?v=202612060642').then(() => {
+  loadChunk('flag-quality.js?v=202612061923').then(() => {
     if (window.XyzoFlagQuality && window.XyzoFlagQuality.showReportDialog) {
       window.XyzoFlagQuality.showReportDialog(pin);
     }
@@ -437,7 +437,7 @@ function openPinAiChat(pin) {
     window.XyzoAiStoryChat.open(pin);
     return;
   }
-  loadChunk('ai-story-chat.js?v=202612060642').then(() => {
+  loadChunk('ai-story-chat.js?v=202612061923').then(() => {
     if (window.XyzoAiStoryChat && window.XyzoAiStoryChat.open) {
       window.XyzoAiStoryChat.open(pin);
     }
@@ -9153,6 +9153,20 @@ function openPinPopupFromCanvas(pin) {
   tmpMarker.bindPopup(() => buildPopup(pinData), POPUP_OPTIONS);
   tmpMarker.on("popupopen", (e) => {
     wirePopupActions(e.popup, pinData);
+    // ANALYTICS — THE CANVAS PATH MUST RECORD WHAT THE DOM PATH RECORDS.
+    //
+    // These two calls existed only on the L.marker handler below (the
+    // DOM-marker path), and canvas pins are what the reader actually
+    // gets: pin_view stopped on 2026-11-30 and pin_click on 2026-09-07,
+    // with no rows since, while source_click — which is wired inside the
+    // popup CONTENT and therefore shared — kept firing. The dwell map is
+    // what turns "opened" into "read", and without it there is no
+    // ranking label at all (T1.3b: the eval set cannot be built from an
+    // event that never fires).
+    if (typeof XyzoAnalytics !== "undefined") {
+      XyzoAnalytics.trackPinView(pinData);
+    }
+    if (pinData.id != null) _popupDwellMap.set(pinData.id, Date.now());
     // Shift the popup down if it opened above the top bar.
     //
     // IT READS THIS POPUP'S OWN ELEMENT. `document.querySelector` returns
@@ -9186,6 +9200,20 @@ function openPinPopupFromCanvas(pin) {
     requestAnimationFrame(fixPopupShift);
   });
   tmpMarker.on("popupclose", () => {
+    // DWELL — the other half of the analytics above. Mirrors the DOM
+    // marker path exactly: same 4-second floor, same map, so there is
+    // one definition of "read" rather than two that drift.
+    if (pinData.id != null) {
+      const openTime = _popupDwellMap.get(pinData.id);
+      if (openTime != null) {
+        const dwellMs = Date.now() - openTime;
+        _popupDwellMap.delete(pinData.id);
+        _fireSearchJourney("popup_dwell", { dwell_ms: dwellMs });
+        if (dwellMs >= 4000 && typeof XyzoAnalytics !== "undefined") {
+          XyzoAnalytics.trackPinClick(pinData);
+        }
+      }
+    }
     if (_currentCanvasTmpMarker === tmpMarker) _currentCanvasTmpMarker = null;
     clearSelectedPin();
     if (typeof canvasRenderer !== "undefined" && canvasRenderer) {

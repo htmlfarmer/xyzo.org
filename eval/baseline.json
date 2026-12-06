@@ -1,0 +1,19 @@
+{
+  "baseline": {
+    "mrr_at_k": 0.04642857142857143,
+    "ndcg_at_k": 0.10033109771718149,
+    "queries_scored": 7,
+    "queries_skipped": 0
+  },
+  "frozen_at": "2026-12-06T07:36:22.184986+00:00",
+  "k": 10,
+  "labels_used": 13,
+  "note": "ts_rank_cd + trigram composite from api/src/routes/pins.ts (strict branch), restricted to columns on news_articles.",
+  "pool": 50,
+  "positives": 11,
+  "queries": 7,
+  "queries_skipped_no_negatives": 0,
+  "ranking_expression": "COALESCE(ts_rank_cd(to_tsvector('english', a.title),\n                        plainto_tsquery('english', %(q)s)), 0) * 10000\n    + (CASE WHEN a.source_kind = 'web_discovered'\n                AND a.discovery_query ILIKE %(like)s THEN 2000 ELSE 0 END)\n    + (CASE\n         WHEN a.auto_categorize_method IN ('nn_word_freq','ai_study')\n              AND a.auto_categorize_confidence = 'high' THEN 2000\n         WHEN a.auto_categorize_method IN ('nn_word_freq','ai_study')\n              AND a.auto_categorize_confidence = 'medium' THEN 1500\n         WHEN a.auto_categorize_method IN ('nn_word_freq','ai_study')\n              AND a.auto_categorize_confidence = 'low' THEN 800\n         WHEN a.auto_categorize_method IN ('nn_word_freq','ai_study') THEN 1000\n         WHEN a.auto_categorize_confidence = 'high' THEN 300\n         ELSE 0\n       END)\n    + GREATEST(0, 100 - EXTRACT(EPOCH FROM\n                (%(now)s - COALESCE(a.fetched_at, %(now)s))) / 3600)",
+  "ranking_jsonl_sha256": "75af23c8c4f65686dc45a52d0f7e326fa676fc9f53905f9e14a4a7037460489f",
+  "rows": 286
+}
