@@ -10,6 +10,6 @@ WorkingDirectory=/var/www/vhosts/xyzo.org
 EnvironmentFile=/etc/xyzo/xyzo.env
 ExecStart=/usr/bin/python3 -m worker.event_velocity --limit 5000
 ExecStart=/usr/bin/python3 -m worker.compute_event_stats --limit 5000
-ExecStart=/usr/bin/python3 -m worker.compute_tfidf --limit 500
+ExecStart=/usr/bin/python3 -m worker.compute_tfidf --limit 1000
 ExecStart=/usr/bin/python3 -m worker.compute_pmi --limit 3000
 MemoryMax=1G

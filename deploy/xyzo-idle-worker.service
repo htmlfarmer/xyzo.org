@@ -3,13 +3,16 @@ Description=Xyzo Idle Worker (fetch when CPU/GPU idle)
 After=network.target postgresql.service
 
 [Service]
+# PLACEHOLDER only: the credential lives in /etc/xyzo/xyzo.env
+# (mode 0640, root:asher). systemd documents EnvironmentFile as
+# overriding Environment=.
+EnvironmentFile=-/etc/xyzo/xyzo.env
 Type=simple
 User=www-data
 Group=www-data
 WorkingDirectory=/var/www/vhosts/xyzo.org
 ExecStart=/var/www/vhosts/xyzo.org/scripts/idle-worker.sh
-# DB credentials come from the operator-managed env file — no in-unit default.
-EnvironmentFile=/etc/xyzo/xyzo.env
+Environment=XYZO_DB_DSN=postgresql://xyzo_app:CHANGE_ME@localhost:5432/xyzo
 Environment=PYTHONUNBUFFERED=1
 Restart=always
 RestartSec=10

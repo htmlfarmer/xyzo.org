@@ -169,7 +169,7 @@ describe("the WebGL renderer probe", () => {
   // Both are OUR file's lines in the READER's console, on every page
   // load, so neither may be printed.
   function fakeGl(opts = {}) {
-    const calls = { extensions: [], parameters: [], lost: 0 };
+    const calls = { extensions: [], parameters: [], lost: 0, contexts: 0 };
     const gl = {
       RENDERER: 0x1f01,
       UNMASKED_RENDERER_WEBGL: 0x9246,
@@ -190,7 +190,14 @@ describe("the WebGL renderer probe", () => {
         return null;
       },
     };
-    const canvas = { width: 300, height: 150, getContext: () => (opts.noGl ? null : gl) };
+    const canvas = {
+      width: 300,
+      height: 150,
+      getContext: () => {
+        calls.contexts++;
+        return opts.noGl ? null : gl;
+      },
+    };
     return { gl, calls, canvas };
   }
 
@@ -230,6 +237,23 @@ describe("the WebGL renderer probe", () => {
     const { P } = loadPerf({ ua: CHROME_UA, canvas });
     expect(P.gpuName()).toBe("Apple GPU");
     expect(calls.extensions).not.toContain("WEBGL_debug_renderer_info");
+  });
+
+  test("the probe creates ONE context per page load, and asks for one spelling", () => {
+    const { calls, canvas } = fakeGl();
+    const { P } = loadPerf({ ua: CHROME_UA, canvas });
+    P.gpuName();
+    P.gpuName();
+    // Two probes would be two GPU contexts for nothing — and on a
+    // machine with NO WebGL, two "Failed to create WebGL context"
+    // warnings that the console guard cannot suppress (Firefox emits
+    // them straight to the console service, bypassing the JS console
+    // API the guard intercepts).
+    expect(calls.contexts).toBe(1);
+    // "experimental-webgl" was the 2011 spelling; every browser that
+    // has WebGL at all answers "webgl", and asking for BOTH prints the
+    // failure twice on a machine with none.
+    expect(perfJs).not.toMatch(/getContext\("experimental-webgl"\)/);
   });
 
   test("a page with no WebGL at all reports nothing and does not throw", () => {

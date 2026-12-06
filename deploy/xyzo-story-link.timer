@@ -1,6 +1,5 @@
 [Unit]
 Description=Xyzo story linking + PageRank every 6 hours
-Requires=xyzo-story-link.service
 
 [Timer]
 # Fire every 6 hours. The story linker scans a 3-day window of articles

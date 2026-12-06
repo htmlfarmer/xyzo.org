@@ -6,4 +6,21 @@ Wants=postgresql.service
 [Service]
 Type=oneshot
 WorkingDirectory=/var/www/vhosts/xyzo.org
+# FIX 2026-11-14:
+#   1. the file had TWO `[Service]` sections — the Environment= line sat
+#      under a second header after ExecStart=. systemd merges duplicate
+#      sections so the variable did apply, but it is a footgun.
+#   2. the DSN was spelled out inline. xyzo-api.service documents why
+#      that is wrong: "A unit file is world-readable; a committed one is
+#      a published password." Use the root-only env file like every
+#      other xyzo-* unit.
+EnvironmentFile=/etc/xyzo/xyzo.env
 ExecStart=/usr/bin/python3 scripts/retention_prune.py
+
+# The prune deletes expired telemetry rows; it must never take the whole
+# box with it if a table is large, so bound it.
+TimeoutStartSec=900
+MemoryHigh=1G
+MemoryMax=2G
+CPUQuota=100%
+Nice=10

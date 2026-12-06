@@ -18,7 +18,7 @@ StandardError=journal
 # the extraction cycle alone takes ~1h45m, so the old 3600s (1h) limit
 # killed the job mid-run every night — it always failed with a timeout and
 # never reached the cleanup/verification steps.
-TimeoutStartSec=14400
+TimeoutStartSec=28800
 
 [Install]
 WantedBy=multi-user.target

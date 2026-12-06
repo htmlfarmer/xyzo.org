@@ -1,6 +1,5 @@
 [Unit]
 Description=Fast news cycle: fetch + parse + geocode + cluster (no AI) every 5 minutes
-Requires=xyzo-fast-fetcher.service
 
 [Timer]
 # Fire every 5 minutes. This is the lightweight cycle that skips AI

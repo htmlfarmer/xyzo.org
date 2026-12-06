@@ -790,6 +790,8 @@ Full-codebase review was completed 2026-09-26. See:
 
 | Area | Status | What it was |
 |---|---|---|
+| 🗑️ **"↺ CLEAR" LEFT THE WIND-SPEED FIELD, CAPE, THE POPULATION WASH AND THE CITY NAMES ON THE MAP — while the URL said the map had no overlays at all** | ✅ fixed (12-05) | Owner, on their own fifteen-overlay link: *"when i have this map … and click clear.. for some reason 'wind speed' is still kept as an option even though i wanted to clear it to the base map??? or sometimes it keeps the others"*. **TWO defects, both reproduced with Playwright against the live page.** **(1) THE REMOVAL HALF READ THE WRONG SET.** `applySavedStyle()`'s removal half asked `_activeOverlayNames` — the tracking Set the layers control's `overlayadd` event fills. But **nine layer modules restore THEMSELVES** from their own `localStorage` key inside `init()` (the field-layer family — wind-speed, CAPE, IVT, wave, relief, population, HWSD — plus city-labels), and `init()` runs **BEFORE the layers control exists**, so `overlayadd` never fires for them and the Set never learns they exist. **MEASURED** with `xyzo.windSpeedLayer=1`, `xyzo.capeLayer=1`, `xyzo.populationLayer=1` and `xyzo.cityLabels=1`: a Clear left **all four** on the map while the hash read `#14.6048,10.8984,3/density=max` — **the picture and the link disagreed**, and the reader was told the map was clear while four layers were still drawing over it. The fix reads **THE MAP** (`map.hasLayer`) — the rule the boot-time enumeration gate in `_restoreMapView()` already followed. **(2) THE BOOT'S STAGED OVERLAYS OUTLIVED THE CLEAR.** The boot stages a link's overlays so the MARKERS paint first (the pin query can take 30–90 s to settle); a Clear while that queue still held the fifteen removed nothing — they were not on the map yet — and the queue then **released them a minute later**: the map said "clear" and then was not. **MEASURED: Clear 3 s into the load → every overlay came back**, in Chromium and in Firefox. Every state apply now cancels the queue (`cancelStagedOverlayAdds()`); the boot plan is the ONE caller that leaves it alone, because the `?base=&overlay=` query params are staged in the same breath. Pinned by `clear-overlays.bun.test.js` (**9**, mutation-checked: the pre-fix code fails 3 of them). |
+| 🔇 **THE PERFORMANCE PROBE PRINTED TWO FIREFOX WARNINGS IN EVERY READER'S CONSOLE** | ✅ fixed (12-05) | Owner: *"WEBGL_debug_renderer_info is deprecated in Firefox and will be removed. Please use RENDERER. perf-report.js:142:22 / WebGL context was lost. perf-report.js:147:22"*. Both are Firefox's, and both are **our** file's lines in the reader's console on **every page load**: Firefox prints the first the moment the deprecated extension is **REQUESTED**, and the second for `WEBGL_lose_context.loseContext()`. The probe now reads **`gl.getParameter(gl.RENDERER)`** — the replacement the warning itself names — and asks for the unmasked extension **only where the browser still answers it without a warning** (Chrome masks `gl.RENDERER` to "WebKit WebGL" but still answers the extension), **never in Firefox**, which has deprecated it. The context is released by **dropping it** (the canvas is resized to 0×0) instead of being force-lost — a reader's console must not carry our housekeeping — and it is created **ONCE per page load** (the renderer does not change), so a machine with no WebGL at all prints one line instead of four. Pinned by `perf-report.bun.test.js` (**22**, mutation-checked: the pre-fix code fails 3 of them). |
   | 💥 **A READER'S BROWSER CRASHED ON THE FIRST VISIT — and anyone with an older browser got a dead screen** | ✅ fixed (12-05) | Owner: *"my friend has an old mac … chromium crashes when it asks for location"*. Two defects: `resolveLiveHome()` called `getCurrentPosition` **one second after load, with no gesture**, and accepting that prompt on **Chromium ≥117 running macOS ≤10.14** (an unofficial build — Chrome 116 was the last official one for 10.13/10.14) reaches `-[CLLocationManager requestWhenInUseAuthorization]`, an API macOS only gained in **10.15** (Apple docs) → SIGILL; and app.js is **ES2020** (350 `?.` + 128 `??`), so a browser that predates it cannot even parse the map. **The passive prompt is gone** (geolocation is the "Set my location" BUTTON's job — a real gesture, which is what both the crash and the reader needed), and an **ES5 probe in `<head>`** compiles one ES2020 expression: on SyntaxError it sets `window.__xyzoLegacy` + the `xyzo-legacy` class, an **inline** stylesheet (styles.css is async — only an inline sheet dresses the first paint) keeps `#text-fallback` visible, hides every piece of map chrome and shows an honest `#legacy-notice`. Three runtime-API guards for the cohort that PASSES the probe and still predates the API: `AbortSignal.timeout` (Chrome 80–115 — the throw sat inside ApiHealth's `try`, so the catch COUNTED it as a health-check failure: a false *"Live data is unavailable"* banner on a healthy site), `crypto.randomUUID` (Safari 13.1–15.3 — the bare call at module load killed ALL analytics, not one event), `createImageBitmap` (Safari <15.4 — the Köppen overlay blanked silently inside its try). `console-guard.js` rewritten **ES5 with XLog defined FIRST**; `offline.js`'s boot probe stands down in legacy mode, or it would announce *"The map didn't load"* over a page that deliberately shows its text edition. **Measured live** by the new `scripts/legacy_browser_check.py` (3 runs): control → map boots, **0 geolocation calls**; legacy sim → text edition + notice, chrome hidden, **no** false boot notice; app.js blocked WITHOUT the flag → the boot notice **appears** (so run 2's pass cannot be a broken notice). Pinned by `legacy-browser.bun.test.js` (21). |
   | 🧠 **A MODEL COULD BE TRAINED ON A HASH THAT CHANGES EVERY RUN — and nothing would say so** | ✅ fixed (12-03) | `worker/nn_train.py:149` caught every load failure and fell back to `abs(hash(text)) % 8192` — a hash of the WHOLE STRING over Python's built-in `hash()`, which is **seeded per process**. So the vocabulary changed every run: training completed, the registry recorded a version, and the artifact was noise. A silent fallback on a training path is worse than a crash, because a crash is noticed. **Both encoders are now vendored** (`worker/data/models/`, 88 MB MiniLM + 254 MB distilbert, gitignored) behind `worker/model_paths.py`, and `require()` **raises** with a readable reason instead of falling back. Verified: the vendored MiniLM loads in **0.8 s from local disk** and yields real 384-dim vectors (381 non-zero). |
   | 🧠 **THE INFERENCE PIPELINE WAS BROKEN FOUR WAYS — and each fix exposed the next** | ✅ fixed (12-03) | `nn_infer` reported `ranking` as failing while `article_understanding` succeeded, four times over: **(1) CUDA out of memory** — `torch.cuda.is_available()` is True and ~950 MiB is free (Xorg + Kokoro hold the rest), so the one-liner picked a card with no room; **(2) statement timeout** — the ranking query is a GROUP BY over every article fetched in 24 hours against the pool's 60 s default; **(3) train/serve skew** — `infer_ranking` still joined `nn_event_velocity` (**0 rows**) while `snapshot_ranking` had been repointed at `news_event_velocity` (**1 067 656 rows**), so the model was trained on one feature distribution and served on another; **(4) a device mismatch** — `nn_train.py` had its own `DEVICE` (CUDA) while `nn_infer` had been changed to CPU, so `RankingModel.forward` moved tensors to CUDA while the weights sat on CPU. **The device policy now lives in ONE place** (`model_paths.pick_device`, the same rule as the one-AI-client fix), inference defaults to CPU with `XYZO_NN_DEVICE=cuda` to opt in, and the query carries the session budget. **Verified: `ranking` scores 50 and `article_understanding` encodes 50 in one run, with the three retired models reporting `no_active_model`.** |
@@ -804,6 +806,11 @@ Full-codebase review was completed 2026-09-26. See:
 | 🛡️ **THE LOAD GUARD WATCHED THE ONE CHANNEL THAT NEVER MOVES ON THIS BOX** | ✅ fixed (12-03) | `worker/load_guard.py` paused cycles on **PSI cpu** stall and `MemAvailable`. Measured live: **cpu some avg10 = 0.22–0.35 %** (fifteen cores idle) while **io some avg10 = 76.6 %**, `top` showed **66.7 % iowait** and **17.2 of 21 GiB of swap** was in use — so neither threshold could ever be crossed and the pause flag was never set. **The guard was green precisely when the box was at its worst.** Load average is not the fix either: it is inflated by D-state tasks, so it reads as a busy CPU when the CPU is idle and the **disk** is the constraint. Added an **io channel** (`IO_PRESSURE_HIGH = 30 %`, resume below `15 %`) alongside the CPU one, all three now in the pause decision and in the status line. **The thresholds are set from a measurement, not from an observed pause/resume cycle** — see Q-N81. |
 
 | ⚙️ **THE LIVE SYSTEMD UNIT HAD DRIFTED FROM THE REPO — AND CARRIED THE DATABASE PASSWORD** | ✅ fixed (12-03) | `/etc/systemd/system/xyzo-nn-infer.service` had `XYZO_DB_DSN=…:REDACTED@…` in plaintext, `--limit 2000` (4× the reviewed value) and a `limits.conf` drop-in, while the repo's copy said `CHANGE_ME` and `--limit 500` — **the two had never been reconciled**, and the repo copy was the one under version control, i.e. the one that lied. `deploy/xyzo-nn-infer.{service,timer}` is now the source of truth (installed, password gone, limit 500, `EnvironmentFile=-/etc/xyzo/xyzo.env` supplies the real DSN, plus `CPUQuota=400%` / `MemoryHigh=4G` / `Slice=background.slice`); the stale root-level `xyzo-nn-infer.service` is removed. **Four more live units had no `deploy/` copy at all** (`xyzo-lock-dir`, `xyzo-nlp-extract`, `xyzo-nn-batch-links`, `xyzo-nova`) — copied in, so **every live `.service` is now in `deploy/`**. Same class of defect as the GFS timers that said `6h` on disk while the docs said `15min`: a unit file only drifts because nothing compares it to the copy in git. |
+| 🔐 **EIGHT LIVE UNITS CARRIED THE DATABASE PASSWORD IN A WORLD-READABLE FILE** | ✅ fixed (12-05) | The 12-03 row above fixed the repo side and left the live side: **eight** `/etc/systemd/system/xyzo-*.service` files still held `REDACTED` in `Environment=`, at mode **`-rw-r--r--` root:root** — readable by any local user — while `/etc/xyzo/xyzo.env` sits at **`-rw-r-----` root:asher**, which is where it belongs. Each unit now says `CHANGE_ME` and takes the real value from `EnvironmentFile=` (systemd documents EnvironmentFile as *overriding* Environment=). **The three that use `XYZO_DB_URL` needed a different fix each**, because the env file defines `XYZO_DB_DSN` only: `xyzo-embeddings` now sets `XYZO_DB_DSN` (`worker/db.py` reads DSN *first* and treats URL as an alias); `xyzo-story-link` had its line **deleted outright** — `scripts/trigger-story-link.sh` reads only `XYZO_API_BASE` and calls the local API over HTTP, so the credential was dead weight; `xyzo-nova` points at `api/.env`, the same file `xyzo-api.service` uses. A stale `xyzo-fast-fetcher.service.bak.*` carrying the password was removed too. **Verified: `grep -rl` over both `deploy/` and `/etc/systemd/system/` returns nothing**, and the active fetcher restarted with **0 auth errors**. |
+
+| 🔧 **`deploy/` AND THE LIVE UNITS AGREED ON 34 OF 52 — AND THE DISAGREEMENTS RAN BOTH WAYS** | ✅ fixed (12-05) | A blanket sync would have broken things, because **neither side was uniformly right**: live had the *tighter, deliberate* `xyzo-api` limits (`MemoryMax=768M` / `MemoryHigh=450M` / `CPUQuota=400%`, with the comment *"set higher than typical usage to avoid spurious restarts"*) against `deploy/`'s stale `512M/384M`, **and** live carried a deprecated `StartLimitInterval` where `deploy/` had the correct `StartLimitIntervalSec`. So each file was copied in the direction it was authoritative: `deploy/` now records the tuned limits and keeps the correct key; the four units I had just fixed on the live side were synced back the other way (including `Type=simple` on the fetcher, where `deploy/` said `oneshot` — a real semantic difference, not a typo); and the timers dropped `deploy/`'s `Requires=`, which would have **stopped the schedule after a single failed run**. Also fixed the stale clone URL (`github.com/xyzo/xyzo`) in `xyzo-story-link`. **Result: 52 identical, 0 drifted** — measured by diffing every live `xyzo-*.service`/`.timer` against its `deploy/` copy with comments stripped. |
+
+| 🛡️ **THE LOAD GUARD'S IO CHANNEL FIRED IN PRODUCTION — AND IT WAS RIGHT** | ✅ observed (12-05) | Q-N81 asked for an *observed* pause/resume cycle before trusting the thresholds. **The pause side arrived on its own** while two duplicate `bun test` runs and a Playwright pass saturated the box: `data/load_pause` read **"paused at 2026-12-05 22:32:01 — io stall 61.7% > 30%"**, with load at **25.4 on 16 cores**, **18 of 20 GiB of swap** used and **0 free RAM**. Before the io channel existed the guard watched PSI **cpu**, which reads ~0.2 % here, so it would have stayed silent through the whole storm — exactly the failure the row above describes. Cancelling the duplicate jobs took load **25.4 → 7.8**. **The resume side is still untested** — see Q-N81. |
 
 | ⏰ **`backup.sh` RAN AT 03:00 — THE SAME MINUTE AS THE HEAVIEST CYCLE ON THE BOX** | ✅ fixed (12-03) | `xyzo-nightly.timer` fires at **03:00** and is the heaviest ingestion run here; `scripts/backup.sh` also ran at **03:00** and dumps a **158 GB** database — so the two competed for exactly the I/O the nightly needed. Moved to **05:30** (after the nightly, off every other timer's offset). The same edit removed a **hard-coded database password from the plaintext crontab** (`XYZO_DB_DSN='…:REDACTED@…'` on the health-monitor line): the DSN already lives in `/etc/xyzo/xyzo.env`, so the line now sources it. **A credential in a crontab is readable by anyone who can read the crontab**, which is a wider group than anyone who can read `/etc/xyzo/`. Crontab backed up to `/tmp/opencode/crontab.bak` before the change. |
 
@@ -6508,6 +6515,30 @@ of `parseMapHash()`:
   before the adds. Without it a "Clear" would not survive the layer
   modules that restore themselves from their own `localStorage` keys on
   boot — they would re-add themselves after the clear.
+- **THE REMOVAL HALF READS THE MAP, NOT THE TRACKING SET (12-05).**
+  It asks `_activeOverlayNames` — the Set the layers control's
+  `overlayadd` event fills. But nine layer modules restore THEMSELVES
+  from their own `localStorage` key inside `init()`, and `init()`
+  runs **before the layers control exists**, so `overlayadd` never
+  fires for them and the Set never learns they exist. **MEASURED** with
+  `xyzo.windSpeedLayer=1`, `xyzo.capeLayer=1`,
+  `xyzo.populationLayer=1` and `xyzo.cityLabels=1` set: a Clear
+  left **all four** on the map while the hash said the map had no
+  overlays — the picture and the link disagreed. The removal half now
+  walks `WEATHER_OVERLAYS` and asks `map.hasLayer`, which is the
+  rule the boot-time enumeration gate in `_restoreMapView()` already
+  followed. The isobar layer is not a `WEATHER_OVERLAYS` entry, so it
+  is asked directly (`IsobarLayer.isEnabled()`).
+- **A CLEAR ALSO CANCELS THE BOOT'S STAGED OVERLAYS (12-05).** The boot
+  stages a link's overlays so the MARKERS paint first, and the pin query
+  can take 30–90 s to settle — so the queue can still be holding fifteen
+  overlays when the reader clicks Clear. It removed nothing (they were
+  not on the map yet) and the queue then **released them a minute
+  later**: the map said "clear" and then was not. **MEASURED: Clear 3 s
+  into the load → every overlay came back.** `cancelStagedOverlayAdds()`
+  empties the queue on every state apply; the **boot plan** is the one
+  caller that leaves it alone, because the `?base=&overlay=` query
+  params are staged in the same breath.
 
 **First visit is hardware-gated.** `deviceTier(nav)` returns `"low"` on
 save-data, 2G/3G, <4 cores, <4 GB (when `deviceMemory` is reported at
@@ -9469,11 +9500,30 @@ browsers."*
   twelve seconds after the map appears (`settled`), and again twelve
   seconds after the wind switches on (`wind`, with the dot speed). Two
   rows a reader a day, remembered in `localStorage["xyzo.perf"]`.
-  **`gpu`** comes from `WEBGL_debug_renderer_info` and **`probe_ms`**
+  **`gpu`** comes from `gl.getParameter(gl.RENDERER)` and **`probe_ms`**
   from a fixed-shape canvas benchmark (120 filled circles, 20 frames) so
   a browser that withholds its renderer can still be told apart —
   llvmpipe/SwiftShader/Software means every pixel of every layer is
   being painted by the CPU, which is exactly the regime above.
+  **THE WEBGL PROBE ASKS FOR NOTHING FIREFOX HAS DEPRECATED (12-05).**
+  It used to request `WEBGL_debug_renderer_info` — Firefox prints
+  *"WEBGL_debug_renderer_info is deprecated in Firefox and will be
+  removed. Please use RENDERER."* the moment the extension is requested
+  — and to release the context it called
+  `WEBGL_lose_context.loseContext()`, for which Firefox prints *"WebGL
+  context was lost."*. Both were in every reader's console on every page
+  load. The probe now reads `gl.RENDERER` (the replacement the warning
+  itself names), asks for the unmasked extension **only** where the
+  browser still answers it without a warning, and releases the context by
+  **dropping it** (the canvas is resized to 0×0) instead of force-losing
+  it. **Firefox returns a SANITISED renderer through `gl.RENDERER`** —
+  e.g. *"ANGLE (NVIDIA, NVIDIA GeForce GTX 980 Direct3D11 vs_5_0 ps_5_0),
+  or similar"* — and the constant *"Mozilla"* only under strict
+  fingerprinting resistance, so the column still says something useful
+  there; Chrome hardcodes `gl.RENDERER` to *"WebKit WebGL"* and is asked
+  for the unmasked extension instead. **One context per page load**, and
+  one spelling (`webgl`, not the 2011 `experimental-webgl`) — see
+  Q-N85.
 * **Privacy:** the UA is parsed to two short strings (`"Firefox/153"`,
   `"Linux"`) before it leaves the browser; no IP is stored (the rate
   limiter only sees it), no raw user-agent, `view` is the URL hash (the
@@ -9918,6 +9968,28 @@ Q-N84. **globe.html HAS NO GATE.** (2026-12-05.) The ES2020 probe and
     /globe), but the honest fix is the same probe plus a text fallback,
     and it is not built.
 
+Q-N85. **A MACHINE WITH NO WEBGL AT ALL STILL PRINTS ONE WARNING THAT
+    CANNOT BE SUPPRESSED.**
+    (2026-12-05.) The perf probe asks for a WebGL context to name the
+    GPU, and a browser that cannot give one prints *"Failed to create
+    WebGL context"*. Firefox emits that straight to the console service,
+    so `console-guard.js`'s pattern list cannot catch it — the guard
+    intercepts the JS `console.*` methods, and browser-emitted notices
+    never pass through them (the same reason the Leaflet
+    `mozPressure` notice had to be fixed at the source). The probe now
+    creates **ONE** context per page load and asks for **one** spelling
+    (`webgl`, not the 2011 `experimental-webgl`), so it is one line
+    instead of four. **What Firefox returns through
+    `gl.getParameter(gl.RENDERER)` is a SANITISED renderer** — e.g.
+    *"ANGLE (NVIDIA, NVIDIA GeForce GTX 980 Direct3D11 vs_5_0 ps_5_0),
+    or similar"* — and the constant *"Mozilla"* only under strict
+    fingerprinting resistance, so the column still says something useful
+    there; Chrome hardcodes `gl.RENDERER` to *"WebKit WebGL"* and is
+    asked for the unmasked extension instead (never in Firefox, which
+    has deprecated it). The remaining line is the price of naming the GPU
+    at all: the probe could stop asking, and then the column would be
+    empty on every machine without WebGL.
+
 Q-N80. **THE MIGRATION STILL DECLARES A FIXED BUDGET THAT NOTHING CALLS.** (2026-12-03.) `api/migrations/2026-12-02-ai-token-meter.sql` defines `ai_token_budget_daily()` returning the literal **129 239**, and that is no longer the ceiling — the live rule is `SHARE × trailing-7-day-mean daily total` in `api/src/lib/hivv-usage.ts` (System Health, 12-03). The function has **zero call sites** (verified: only its own `CREATE` mentions it), so nothing behaves wrongly today. The hazard is a reader who greps the schema, finds an authoritative-looking `RETURNS bigint` hard-coded at 129 239, concludes the dynamic rule is not in force, and "fixes" the code back to match it. Migrations are immutable history so it is deliberately not edited here; if it is ever wired up it must be made dynamic first, or it becomes a second source of truth that silently disagrees with the route. Read the live number from `/api/ai-status` → `budget`, which also carries `budget_source`.
 Q-N81. **THE LOAD GUARD'S IO THRESHOLDS ARE SET FROM A SNAPSHOT, NOT
     FROM AN OBSERVED PAUSE/RESUME CYCLE.** (2026-12-03.) The io channel
@@ -9930,9 +10002,18 @@ Q-N81. **THE LOAD GUARD'S IO THRESHOLDS ARE SET FROM A SNAPSHOT, NOT
     untested by construction**. The risk is a threshold that is either too
     twitchy (cycles pause on ordinary fetch I/O and the pipeline stops
     ingesting) or too slack (it still never fires during a real storm).
-    **Next IO storm, check `logs/xyzo-load-guard.log` for a PAUSED line
-    and whether it cleared on its own**; adjust from that, and record the
-    observed pair here. Related: Q-N75 (the box is IO-bound, not
+    **THE PAUSE SIDE IS NOW OBSERVED (2026-12-05).** While two duplicate
+    test runs and a Playwright pass saturated the box — load **25.4 on 16
+    cores**, **18 of 20 GiB swap**, 0 free RAM — `data/load_pause` read
+    *"paused at 2026-12-05 22:32:01 — io stall 61.7% > 30%"*, so 30 % is
+    a threshold that fires on a real storm rather than on ordinary fetch
+    I/O (the quiet box reads 8.4 %). Before the io channel existed the
+    guard watched PSI **cpu**, which reads ~0.2 % here, and it would have
+    stayed silent through all of it. **THE RESUME SIDE IS STILL
+    UNTESTED** — nothing has cleared the flag on its own yet, so the 15 %
+    resume threshold is still a reasoned placement rather than a measured
+    one; check `data/load_pause` disappearing after the next storm and
+    record the pair here. Related: Q-N75 (the box is IO-bound, not
     CPU-bound) and Q-N74 (NN writes into tables nothing reads).
 Q-N77. **THE READER-ENGAGEMENT LABEL DOES NOT EXIST YET — `news_interactions`
     RECORDED 61 029 INTERACTIONS AND LINKED ALMOST NONE OF THEM TO A STORY.**

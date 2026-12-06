@@ -4,12 +4,17 @@ After=network-online.target postgresql.service
 Wants=network-online.target
 
 [Service]
-Type=oneshot
+# PLACEHOLDER only: the credential lives in /etc/xyzo/xyzo.env
+# (mode 0640, root:asher). systemd documents EnvironmentFile as
+# overriding Environment=.
+EnvironmentFile=-/etc/xyzo/xyzo.env
+Environment=XYZO_AI_CONCURRENCY=6
+Type=simple
 WorkingDirectory=/var/www/vhosts/xyzo.org
-# DB credentials come from the operator-managed env file — no in-unit default.
-EnvironmentFile=/etc/xyzo/xyzo.env
+Environment=XYZO_DB_DSN=postgresql://xyzo_app:CHANGE_ME@localhost:5432/xyzo
+Environment=NEWSIUM_AI_MAX_PER_CYCLE=2000
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/usr/bin/python3 -m worker.run --limit 60
+ExecStart=/usr/bin/python3 -m worker.run --limit 2000
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=xyzo-fetcher

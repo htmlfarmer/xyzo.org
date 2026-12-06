@@ -28,8 +28,19 @@ StartLimitBurst=10
 
 # Resource limits. Bun will be killed and respawned by systemd if it
 # starts to balloon — far better than a server-wide OOM.
-MemoryMax=512M
-MemoryHigh=384M
+#
+# These match the LIVE unit (2026-12-05): the live file had been raised
+# from 512M/384M to 768M/450M with the note "MemoryHigh set higher than
+# typical usage to avoid spurious restarts", and had gained CPUQuota=400%
+# — while deploy/ still carried the older, tighter numbers. deploy/ is
+# what a restore runs from, so a drift here means restoring the repo
+# silently reverts a deliberate tuning decision. Live is authoritative;
+# this file now records it. StartLimitIntervalSec stays as-is: the live
+# file says StartLimitInterval, which is the deprecated pre-230 name and
+# is not valid in [Service].
+MemoryMax=768M
+MemoryHigh=450M
+CPUQuota=400%
 OOMPolicy=stop
 OOMScoreAdjust=-200
 

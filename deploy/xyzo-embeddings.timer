@@ -1,6 +1,5 @@
 [Unit]
 Description=Xyzo article sentence embeddings every2 hours
-Requires=xyzo-embeddings.service
 
 [Timer]
 OnBootSec=10min

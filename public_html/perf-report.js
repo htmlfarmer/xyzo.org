@@ -158,10 +158,20 @@
   // extension, so on Firefox the column says what the browser says and
   // nothing is asked for.
   const MASKED_RENDERERS = /^(mozilla|webkit webgl|google inc\.?)$/i;
+  // ONE context per page load: the renderer does not change, and a
+  // second probe is a second "Failed to create WebGL context" warning
+  // on a machine with no WebGL at all.
+  let _gpuName = null;
+  let _gpuProbed = false;
   function gpuName() {
+    if (_gpuProbed) return _gpuName;
+    _gpuProbed = true;
     try {
       const c = document.createElement("canvas");
-      const gl = c.getContext("webgl") || c.getContext("experimental-webgl");
+      // "experimental-webgl" was the 2011 spelling. Every browser that
+      // has WebGL at all answers "webgl", and asking for BOTH means a
+      // machine with no WebGL prints the failure twice.
+      const gl = c.getContext("webgl");
       if (!gl) return null;
       let name = null;
       try { name = gl.getParameter(gl.RENDERER); } catch (_) {}
@@ -176,7 +186,8 @@
       }
       // Release the drawing buffer without the noisy forced loss.
       try { c.width = 0; c.height = 0; } catch (_) {}
-      return name ? String(name).slice(0, 160) : null;
+      _gpuName = name ? String(name).slice(0, 160) : null;
+      return _gpuName;
     } catch (_) {
       return null;
     }
