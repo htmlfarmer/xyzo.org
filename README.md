@@ -12745,6 +12745,36 @@ Q-N86. **THE RANKING GATE IS RED BECAUSE THE LABELS ARE THIN, AND
     claims is the exact failure T1.3b spent three permutation runs
     identifying.
 
+Q-N87. **THE API TEST SUITE IS LOAD-SENSITIVE, AND THE FIX IS NOT IN
+    THE TESTS.** (2026-12-06.) `tests/pins.test.ts` passes **14/0** on a
+    quiet box and **9/5** while `worker.nn_infer` and `worker.run` are
+    mid-cycle; every failure is the same one — *"a beforeEach/afterEach
+    hook timed out"* at **5001 ms**. `truncateAll()` is not doing work
+    (the test DB's `news_articles` holds **0 rows**) — it is **waiting
+    for an ACCESS EXCLUSIVE lock**, and `xyzo_test` lives on the same
+    Postgres server that is serving production. So the cost of a
+    millisecond-long truncate is set by how busy the box is, not by the
+    query.
+
+    Three things were tried and are in the code because each is
+    individually right even though none of them removes the flake:
+    a bounded retry on `ExecuteTruncateGuts` (a combined three-file run
+    went **15 failures → 2**), a per-attempt `SET LOCAL statement_timeout`
+    so a blocked attempt fails fast instead of hanging, and — after the
+    first version silently did nothing because postgres.js checks out a
+    connection **per statement** outside a transaction, so the `SET` and
+    the `TRUNCATE` landed on different pooled connections — wrapping both
+    in `sql.begin` so they share one. `bunfig.toml`'s
+    `testTimeout = 20000` does **not** cover hooks; it is kept for
+    ordinary tests and is explicitly not the fix.
+
+    **The real fix is structural** and matches what the session notes
+    already say: *per-file schemas, or serial execution*. Until then the
+    honest reading of a red run is **"the box was busy"**, and each file
+    run alone is the signal that matters. The second recurring failure,
+    `ai-grounding`'s *"the answer is grounded in real, citable stories"*,
+    is Q-N74 and is data-dependent by design.
+
 ## Contributing
 
 ### Rules
