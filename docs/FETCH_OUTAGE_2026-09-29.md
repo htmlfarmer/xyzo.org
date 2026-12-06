@@ -27,7 +27,7 @@ coordinates — and the map only serves rows with coordinates.
 ## Root cause
 
 `worker/fetch.py` → `fetch_all()` restructured its claim loop on 2026-09-28
-(commit `e853efb`, "fetch lease batching"):
+(commit `777a69a`, "fetch lease batching"):
 
 ```python
 while True:

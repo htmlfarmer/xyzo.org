@@ -140,7 +140,7 @@ If any issues arise, rollback is straightforward:
 
 1. **Spatial index:** `DROP INDEX idx_news_articles_native_coords_gist;`
 2. **AI cache:** `DROP TABLE ai_cache;`
-3. **Code changes:** `git revert HEAD` (backup commit: `e9165ff`)
+3. **Code changes:** `git revert HEAD` (backup commit: `d17f853`)
 
 ---
 
