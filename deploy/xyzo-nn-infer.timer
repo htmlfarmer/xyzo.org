@@ -1,0 +1,13 @@
+[Unit]
+Description=Xyzo NN inference every 5 minutes
+Requires=xyzo-nn-infer.service
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+Persistent=true
+AccuracySec=1m
+Unit=xyzo-nn-infer.service
+
+[Install]
+WantedBy=timers.target

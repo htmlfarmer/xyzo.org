@@ -10,10 +10,41 @@
 //   3. To enable debug logging: window.XYZO_DEBUG = true (in DevTools console)
 //
 // If you need to add a new suppression pattern, add it to SUPPRESS_PATTERNS.
+//
+// ES5 ON PURPOSE. This is the FIRST script on the page, and it must
+// define `XLog` on every engine that can load the page at all —
+// including the legacy ones the ES2020 gate in index.html's <head>
+// keeps on the text edition. An engine that cannot parse THIS file
+// would leave XLog undefined and every module that logs through it
+// dead. So: no arrow functions, no `const`, no template literals, no
+// optional chaining, no spread — and XLog is assigned FIRST, before
+// anything that could throw, because a guard that dies halfway has
+// not guarded anything.
 // ────────────────────────────────────────────────────────────────────────
 
 (function consoleGuard() {
   "use strict";
+
+  // ── Silent logger for app code ──────────────────────────────────────
+  // All XYZO code uses XLog instead of console.warn/error/log.
+  // Output only appears when window.XYZO_DEBUG is truthy.
+  //
+  // DEFINED FIRST, deliberately — it used to be the LAST thing in this
+  // file, so any throw above it (a console that is not there, a
+  // prototype that refuses defineProperty) killed the logger with the
+  // rest of the guard. The console lookup happens at CALL time, so
+  // logging still passes through the interception installed below.
+  var hasConsole = typeof console !== "undefined" && console;
+  function logThrough(level, args) {
+    if (!window.XYZO_DEBUG || !hasConsole || typeof console[level] !== "function") return;
+    console[level].apply(console, args);
+  }
+  window.XLog = {
+    warn: function () { logThrough("warn", arguments); },
+    error: function () { logThrough("error", arguments); },
+    log: function () { logThrough("log", arguments); },
+    debug: function () { logThrough("debug", arguments); }
+  };
 
   // ── Firefox's "MouseEvent.mozPressure is deprecated" ────────────────
   //
@@ -45,16 +76,18 @@
   // In Chrome (and any browser without the descriptors) this is a
   // no-op: the property is simply not there.
   try {
-    for (const prop of ["mozPressure", "mozInputSource"]) {
-      const proto = (typeof MouseEvent !== "undefined") ? MouseEvent.prototype : null;
+    var deprecatedProps = ["mozPressure", "mozInputSource"];
+    for (var dpi = 0; dpi < deprecatedProps.length; dpi++) {
+      var prop = deprecatedProps[dpi];
+      var proto = (typeof MouseEvent !== "undefined") ? MouseEvent.prototype : null;
       if (!proto) continue;
-      const d = Object.getOwnPropertyDescriptor(proto, prop);
+      var d = Object.getOwnPropertyDescriptor(proto, prop);
       if (!d || !d.get || d.configurable === false) continue;
       Object.defineProperty(proto, prop, {
         get: d.get,
         set: d.set,
         configurable: true,
-        enumerable: false,
+        enumerable: false
       });
     }
   } catch (_) {
@@ -63,7 +96,7 @@
     // come through console.warn.
   }
 
-  const SUPPRESS_PATTERNS = [
+  var SUPPRESS_PATTERNS = [
     // Leaflet 1.9.x Firefox deprecation spam
     /MouseEvent\.mozPressure is deprecated/i,
     /MouseEvent\.mozInputSource is deprecated/i,
@@ -121,48 +154,67 @@
     /net::ERR_NAME_NOT_RESOLVED/i,
     /net::ERR_FAILED/i,
     // Generic image load failures
-    /Failed to load resource.*(?:jpg|jpeg|png|gif|webp|svg)/i,
+    /Failed to load resource.*(?:jpg|jpeg|png|gif|webp|svg)/i
   ];
 
   function shouldSuppress(args) {
-    const text = args
-      .map((a) => (typeof a === "string" ? a : a?.message || String(a)))
-      .join(" ");
-    return SUPPRESS_PATTERNS.some((re) => re.test(text));
+    var parts = [];
+    for (var i = 0; i < args.length; i++) {
+      var a = args[i];
+      parts.push(typeof a === "string" ? a : (a && a.message) ? a.message : String(a));
+    }
+    var text = parts.join(" ");
+    for (var j = 0; j < SUPPRESS_PATTERNS.length; j++) {
+      if (SUPPRESS_PATTERNS[j].test(text)) return true;
+    }
+    return false;
   }
 
-  // Intercept ALL console methods to catch any warnings Leaflet might emit
-  for (const level of ["warn", "error", "log", "info", "debug"]) {
-    const original = console[level].bind(console);
-    console[level] = (...args) => {
-      if (shouldSuppress(args)) return;
-      original(...args);
-    };
+  // Intercept ALL console methods to catch any warnings Leaflet might
+  // emit. The `typeof console` guard covers engines with no console at
+  // all (IE without devtools open) — a throw here would abort the rest
+  // of the guard, though XLog itself is already safe above.
+  if (hasConsole) {
+    var levels = ["warn", "error", "log", "info", "debug"];
+    for (var li = 0; li < levels.length; li++) {
+      (function (level) {
+        if (typeof console[level] !== "function") return;
+        var original = console[level];
+        console[level] = function () {
+          var args = Array.prototype.slice.call(arguments);
+          if (shouldSuppress(args)) return;
+          original.apply(console, args);
+        };
+      })(levels[li]);
+    }
   }
 
   // Intercept window.onerror for any synchronous errors
-  const originalOnError = window.onerror;
-  window.onerror = (message, source, lineno, colno, error) => {
+  var originalOnError = window.onerror;
+  window.onerror = function (message, source, lineno, colno, error) {
     if (shouldSuppress([String(message)])) return true;
+    // LEGACY MODE ONLY (window.__xyzoLegacy, set by the ES2020 probe in
+    // index.html's <head>): an engine that cannot parse ES2020 prints
+    // one uncaught SyntaxError per file that failed to compile —
+    // app.js, marked, every file carrying an optional chain — noise the
+    // reader can do nothing about on a page that is already showing
+    // them the text edition. Scoped to the flag AND to SyntaxError, so
+    // with the flag unset this line is dead code and every other error
+    // reports exactly as it always did.
+    if (window.__xyzoLegacy && /SyntaxError/i.test(String(message))) return true;
     if (originalOnError) return originalOnError(message, source, lineno, colno, error);
     return false;
   };
 
-  // Catch unhandled promise rejections
-  window.addEventListener("unhandledrejection", (event) => {
-    const reason = event.reason?.message || String(event.reason || "");
-    if (shouldSuppress([reason])) {
-      event.preventDefault();
-    }
-  });
-
-  // ── Silent logger for app code ──────────────────────────────────────
-  // All XYZO code uses XLog instead of console.warn/error/log.
-  // Output only appears when window.XYZO_DEBUG is truthy.
-  window.XLog = {
-    warn: (...a) => { if (window.XYZO_DEBUG) console["warn"](...a); },
-    error: (...a) => { if (window.XYZO_DEBUG) console["error"](...a); },
-    log: (...a) => { if (window.XYZO_DEBUG) console["log"](...a); },
-    debug: (...a) => { if (window.XYZO_DEBUG) console["debug"](...a); },
-  };
+  // Catch unhandled promise rejections. The addEventListener guard is
+  // for engines that predate the method (the file must still PARSE and
+  // define XLog there — see the header).
+  if (window.addEventListener) {
+    window.addEventListener("unhandledrejection", function (event) {
+      var reason = (event && event.reason && event.reason.message) || String((event && event.reason) || "");
+      if (shouldSuppress([reason])) {
+        if (event && typeof event.preventDefault === "function") event.preventDefault();
+      }
+    });
+  }
 })();

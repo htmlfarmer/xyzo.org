@@ -1,7 +1,29 @@
 # XYZO — code archive
 
-**Created:** 2026-12-02
+**Created:** 2026-12-02 · **Refreshed:** 2026-12-03
 **Source:** /var/www/vhosts/xyzo.org (working tree, branch `publish`)
+
+**This refresh (2026-12-03):** 3 365 files, 317 MB, `testzip` clean.
+Added since the first archive — T6.9 the placement explainer, T6.5 the
+spreading badge off `news_event_velocity`, `unit_score()` (the helper
+nine tests had imported for nineteen days without it existing), the load
+guard's io channel, `deploy/xyzo-nn-infer.{service,timer}` plus four
+other units that had no version-controlled copy, `worker/model_paths.py`
+and the `compute_pmi` staleness guard. Removed: the root-level
+`xyzo-nn-infer.service` / `.timer`, which had drifted from the repo and
+carried the database password in plaintext — `deploy/` is the copy now.
+
+Regenerate with the file list `git ls-files -co --exclude-standard` plus
+`data/nn_models/` and `data/weather_archive/` (gitignored but part of the
+artefact), `.git` excluded.
+
+**NOT in here, deliberately:** `worker/data/models/` — the two vendored
+encoding encoders from T3.1 (88 MB MiniLM + 254 MB distilbert). They are
+a *dependency*, not the artefact: `.gitignore` carries the one-line
+`cp -rL ~/.cache/huggingface/...` command that populates them, and
+`worker/model_paths.py` RAISES if they are absent rather than falling back
+to a hash encoder that changes every run. Shipping 342 MB of third-party
+weights inside a code archive would bury the code they exist to serve.
 
 ## What is in here
 

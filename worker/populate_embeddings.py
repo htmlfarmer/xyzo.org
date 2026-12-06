@@ -25,6 +25,15 @@ from .db import connect
 log = logging.getLogger("xyzo.populate_embeddings")
 
 MODEL_NAME = "all-MiniLM-L6-v2"
+def resolve_model():
+    """The vendored encoder path (T3.1) — local first, never a download.
+    
+    populate_embeddings is a BACKFILL: it must never depend on a
+    network that may be rate-limiting us mid-run, so the local copy
+    wins whenever it exists.
+    """,
+    from .model_paths import resolve
+    return resolve(f"sentence-transformers/{MODEL_NAME}")
 
 
 def _text_for_article(row: dict) -> str:
@@ -76,12 +85,12 @@ def run(
 
     log.info("Loading model %s...", MODEL_NAME)
     try:
-        model = SentenceTransformer(f"sentence-transformers/{MODEL_NAME}")
+        model = SentenceTransformer(resolve_model())
     except Exception as e:
         # The GPU on this host is shared and is often full. A model that
         # cannot even be LOADED onto the GPU used to abort the whole run.
         log.warning("Loading the model on the GPU failed (%s) — using CPU", e)
-        model = SentenceTransformer(f"sentence-transformers/{MODEL_NAME}", device="cpu")
+        model = SentenceTransformer(resolve_model(), device="cpu")
     log.info("Model loaded.")
 
     where_clause = "a.status = 'extracted'"

@@ -14,6 +14,7 @@ import argparse
 import logging
 import math
 import time
+from datetime import datetime, timezone
 from collections import defaultdict
 from itertools import combinations
 
@@ -172,9 +173,49 @@ def compute_pmi(term: str, term_count: int, co_term: str, co_count: int,
     }
 
 
+# STALENESS GUARD, ADDED 2026-12-03 - compute_tfidf has had one since the
+# session-budget work and compute_pmi never got one, so PMI was doing a full
+# pass every hour while its sibling did one every six.
+#
+# What made it worth fixing: xyzo-trending runs hourly, and this is the one
+# statement in it with no staleness check at all - a full co-occurrence walk
+# over the term table for a number (related-term association) that moves
+# slowly. Three hours is a compromise: fresh enough that a new story's
+# associations appear the same morning, six times cheaper than hourly.
+#
+# news_term_pairs.updated_at is written by the UPSERT at the end of this
+# function, so the guard reads the same column it writes.
+PMI_MAX_AGE_HOURS = 3.0
+
+
+def pmi_is_fresh(max_age_hours: float = PMI_MAX_AGE_HOURS) -> bool:
+    """True when news_term_pmi was rebuilt recently enough to skip this run."""
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            # news_term_pairs, NOT news_term_pmi — that relation does not
+            # exist, and the first version of this guard queried it, failed,
+            # and fell into the "run anyway" branch: a guard that can never
+            # fire is worse than no guard, because it reads as protection.
+            cur.execute("SELECT COALESCE(MAX(updated_at), 'epoch'::timestamptz) AS m "
+                        "FROM news_term_pairs")
+            row = cur.fetchone()
+        if not row or not row["m"]:
+            return False
+        age_h = (datetime.now(timezone.utc) - row["m"]).total_seconds() / 3600.0
+        return age_h < max_age_hours
+    except Exception as exc:  # a guard must never be the thing that breaks the run
+        log.warning("compute_pmi freshness check failed, running anyway: %s", exc)
+        return False
+
+
 def compute_all_pmi(limit: int | None = None) -> dict:
     """Compute PMI for term pairs."""
     start_time = time.time()
+
+    if pmi_is_fresh():
+        log.info("compute_pmi: fresh (< %gh), skipping", PMI_MAX_AGE_HOURS)
+        return {"terms_processed": 0, "pairs_found": 0, "pairs_stored": 0,
+                "elapsed_seconds": 0.0, "skipped": True}
     
     # Get top terms
     terms = get_top_terms(limit=5000)

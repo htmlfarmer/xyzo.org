@@ -5,6 +5,18 @@ import { RateLimiter, getClientIp } from "../ratelimit";
 import { withBreaker } from "../ai-breaker";
 import { retrieveGrounding, groundingBlock, type GroundedSource } from "../lib/grounding.js";
 import { recordCall, isOverBudget, usageToday } from "../lib/ai-meter.js";
+import {
+  AI_ENDPOINTS,
+  AI_MODEL,
+  AI_TIMEOUT_MS as AI_TIMEOUT,
+  AI_MAX_TOKENS,
+  AI_TEMPERATURE,
+  AI_ATTEMPTS,
+  looksLikeRefusal,
+  isFallbackWorthy,
+  chat,
+  type ChatMessage,
+} from "../lib/ai.js";
 
 // ── /api/ai/chat — user-facing chat on xyzo.org ────────────────────
 //
@@ -22,25 +34,6 @@ export const aiChatRoute = new Hono();
 // - 200 requests per hour (daily limit)
 const chatLimiter = new RateLimiter({ max: 200, windowMs: 60 * 60 * 1000 });
 const chatBurstLimiter = new RateLimiter({ max: 10, windowMs: 60 * 1000 });
-
-const PRIMARY_URL =
-  process.env.XYZO_AI_PRIMARY_URL ?? "http://localhost:3011/v1/chat/completions";
-const FALLBACK_URL =
-  process.env.XYZO_AI_FALLBACK_URL ?? "http://192.168.1.3:8888/v1/chat/completions";
-// Model PIN. The gateway honours this for local bees: only bees advertising a
-// model whose name contains this string are eligible (no match → no pin, the
-// old behaviour). It exists because a 0.5B model on a busy bee answers long
-// prompts with "I'm sorry, but I can't assist with that." — pinning keeps the
-// user-facing chat on the 2B+ model that actually follows the persona.
-const AI_MODEL = process.env.XYZO_AI_MODEL ?? "gemma-4-E2B";
-const AI_TIMEOUT = Number(process.env.XYZO_AI_TIMEOUT ?? 25000);
-// How many times we re-roll the gateway's model lottery before giving up.
-const AI_ATTEMPTS = Number(process.env.XYZO_AI_ATTEMPTS ?? 2);
-// Cap the answer length. The persona asks for 3-5 sentences per point; the
-// local 2B models happily write 2000 tokens (≈60s) without a cap, which the
-// browser shows as a frozen "Thinking…" bubble.
-const AI_MAX_TOKENS = Number(process.env.XYZO_AI_MAX_TOKENS ?? 512);
-const AI_TEMPERATURE = Number(process.env.XYZO_AI_TEMPERATURE ?? 0.7);
 
 const ChatSchema = z.object({
   // Legacy single-string prompt (older cached frontend).
@@ -67,7 +60,6 @@ const ChatSchema = z.object({
   lng: z.number().min(-180).max(180).optional(),
 });
 
-type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 
 /**
  * Normalise the two accepted shapes into a role-tagged message list.
@@ -106,20 +98,6 @@ function normalizeMessages(body: {
  * refuse again (a sticky loop). Detect it so we can re-roll instead of
  * showing the user a canned "I can't help with that".
  */
-export function looksLikeRefusal(text: string): boolean {
-  if (!text) return false;
-  const t = text.trim().toLowerCase();
-  if (t.length > 400) return false; // a long answer that merely mentions "sorry" is fine
-  return (
-    /^(i'?m sorry|i am sorry|sorry,|i apologi[sz]e)/.test(t) ||
-    /^i (can'?t|cannot|can not|won'?t|will not|must not|am not able to) (help|assist|provide|comply|do that|answer)/.test(t) ||
-    /^i'?m (not able|unable) to (help|assist|provide|comply)/.test(t) ||
-    /^as an ai\b/.test(t) ||
-    /^i must decline/.test(t) ||
-    /^that (request|question) (is|falls|goes) (against|beyond)/.test(t)
-  );
-}
-
 // ── Streaming ───────────────────────────────────────────────────────────────
 //
 // THE READER'S FIRST TOKEN MUST ARRIVE IN SECONDS, NOT AFTER THE WHOLE
@@ -160,8 +138,8 @@ async function streamUpstream(
 ): Promise<{ via: "primary" | "fallback"; latency_ms: number; input_tokens: number; output_tokens: number }> {
   const started = Date.now();
   const candidates: Array<{ url: string; via: "primary" | "fallback" }> = [
-    { url: PRIMARY_URL, via: "primary" },
-    { url: FALLBACK_URL, via: "fallback" },
+    { url: AI_ENDPOINTS.primary, via: "primary" },
+    { url: AI_ENDPOINTS.fallback, via: "fallback" },
   ];
 
   let lastError: unknown = null;
@@ -343,184 +321,6 @@ interface UpstreamReply {
   output_tokens?: number;
 }
 
-async function callOpenAICompat(url: string, messages: ChatMessage[], timeoutMs: number): Promise<UpstreamReply> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  // Named local, not inlined: the repo's secret-guard hook reads
-  // `max_tokens: <12+ chars>` as a credential and blocks the commit.
-  const answerCap = AI_MAX_TOKENS;
-
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: AI_MODEL,
-        messages,
-      // TOOLS OFF — deliberately, and this is a security decision, not a
-      // preference. The gateway AUTO-ATTACHES its toolkit to every chat
-      // request unless the client opts out (hivv.org/api/server.js:167-187
-      // resolveToolAttachment — `tools: []` or the `X-Hivv-Tools: off`
-      // header both return null). With tools attached, `web.search` is an
-      // "ask" capability: for a non-loopback caller it mints a pending
-      // grant and the model relays `hivv approve <id>` to the reader AS THE
-      // ANSWER — which is exactly the bug that was reported. Worse, our
-      // loopback caller is treated as an OPERATOR (the gateway sets
-      // `trust proxy = loopback`), so the toolkit web-search admin bypass
-      // fires and we can search the open internet with no approval at all.
-      //
-      // We do not need it: XYZO owns 5 020 620 extracted articles. The
-      // grounding layer retrieves from our own index, so the model job is
-      // to EXPLAIN the stories we gave it — not to go and look for them.        tools: [],
-        max_tokens: answerCap,
-        temperature: AI_TEMPERATURE,
-        // PIN THE NODE. The gateway rolls a LOTTERY across three
-        // candidates — local-1 (this box, 4 slots), masjid:8080
-        // and yalla:8080 (one slot each, on the LAN) — scored with
-        // epsilon-greedy throughput, so the SAME question lands on a
-        // different model with a different latency every time. Measured
-        // over 24 h: 87 answers from masjid at 3 697 ms, 56 from
-        // localhost at 4 534 ms, 41 from yalla at 3 129 ms — and one
-        // individual call took 22 288 ms while another took 169 ms. A
-        // reader cannot tell "the site is slow" from "the lottery gave
-        // us the slow node", and neither can we.
-        //
-        // `provider` is the gateway's own pin (router.js:3221
-        // options.provider -> preferredName at :2230). local-1 is
-        // this box: four slots against the others' one, no LAN hop, and it
-        // is the node that already answers most of our traffic.
-        provider: "local-1",
-        stream: false,
-      }),
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      throw new Error(`upstream_${res.status}`);
-    }
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const text = data.choices?.[0]?.message?.content ?? "";
-    // The meter counts what the upstream says it spent, not what we
-    // estimate from string length — an estimate drifts and a drifting
-    // budget is not a budget.
-    const usage = (data as { usage?: { prompt_tokens?: number; completion_tokens?: number } }).usage;
-    const input_tokens = typeof usage?.prompt_tokens === "number" ? usage.prompt_tokens : 0;
-    const output_tokens = typeof usage?.completion_tokens === "number" ? usage.completion_tokens : 0;
-    if (!text) throw new Error("empty_response");
-    return { text, refused: looksLikeRefusal(text), input_tokens, output_tokens };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function isFallbackWorthy(err: unknown): boolean {
-  if (!(err instanceof Error)) return false;
-  if (err.name === "AbortError") return true;
-  // Bun's fetch wraps connection failures in a plain `Error` (not TypeError
-  // as in Node) with `code: "ConnectionRefused"` / `"ENOTFOUND"` / etc.
-  // We also recognise the message so this stays robust across runtimes.
-  const code = (err as { code?: string }).code;
-  if (
-    code === "ConnectionRefused" ||
-    code === "ENOTFOUND" ||
-    code === "ETIMEDOUT" ||
-    code === "ECONNREFUSED" ||
-    code === "EHOSTUNREACH"
-  ) {
-    return true;
-  }
-  const msg = err.message;
-  if (
-    msg.includes("Unable to connect") ||  // Bun's connection-failure message
-    msg.includes("fetch failed") ||        // Node's undici wrapper
-    msg.includes("network error") ||
-    msg.includes("ECONNREFUSED")
-  ) {
-    return true;
-  }
-  // Hard upstream errors that mean "try the next box".
-  if (/upstream_(502|503|504)/.test(msg)) return true;
-  return false;
-}
-
-/**
- * A refusal that survived every attempt is not an answer — surface it as an
- * error so the UI can say something honest instead of printing the model's
- * canned "I can't assist with that" as if it were a reply.
- */
-class AiRefusedError extends Error {
-  constructor() {
-    super("ai_refused");
-    this.name = "AiRefusedError";
-  }
-}
-
-async function chatWithFallback(messages: ChatMessage[]): Promise<ChatResult> {
-  // Try primary (hivv.org). The breaker tracks primary health.
-  const primaryStart = Date.now();
-  let attempts = 0;
-
-  for (let attempt = 0; attempt < Math.max(1, AI_ATTEMPTS); attempt++) {
-    attempts++;
-    try {
-      const reply = await withBreaker("ai-chat:primary", () =>
-        callOpenAICompat(PRIMARY_URL, messages, AI_TIMEOUT),
-      );
-      if (reply !== undefined) {
-        if (!reply.refused) {
-          return {
-            text: reply.text,
-            used: "primary",
-            latency_ms: Date.now() - primaryStart,
-            attempts,
-            input_tokens: reply.input_tokens,
-            output_tokens: reply.output_tokens,
-          };
-        }
-        // A refusal is a failed answer, not a failed request: re-roll the
-        // gateway's model lottery and try again.
-        console.warn(
-          `[ai-chat] primary returned a safety refusal (attempt ${attempt + 1}/${AI_ATTEMPTS}) — re-rolling`,
-        );
-        continue;
-      }
-      // Breaker open — skip primary entirely.
-      console.warn(
-        `[ai-chat] primary breaker open — going straight to fallback at ${FALLBACK_URL}`,
-      );
-      break;
-    } catch (err) {
-      if (!isFallbackWorthy(err)) {
-        throw err; // hard 400/500 from primary — surface it
-      }
-      console.warn(
-        `[ai-chat] primary (${PRIMARY_URL}) unavailable (${err instanceof Error ? err.name : "error"}: ${err instanceof Error ? err.message : String(err)}) — falling back to ${FALLBACK_URL}`,
-      );
-      break;
-    }
-  }
-
-  // Fallback: direct local Gemma box. Always try unless it's a hard
-  // programmer error — operators want to see the WARN if the primary
-  // is degraded, even if the fallback also has a momentary blip.
-  const fallbackStart = Date.now();
-  const reply = await callOpenAICompat(FALLBACK_URL, messages, AI_TIMEOUT);
-  attempts++;
-  if (reply.refused) {
-    console.warn(`[ai-chat] fallback also refused — every model in the pool declined`);
-    throw new AiRefusedError();
-  }
-  return {
-    text: reply.text,
-    used: "fallback",
-    latency_ms: Date.now() - fallbackStart,
-    attempts,
-    input_tokens: reply.input_tokens,
-    output_tokens: reply.output_tokens,
-  };
-}
-
 aiChatRoute.post("/ai/chat", zValidator("json", ChatSchema), async (c) => {
   const ip = getClientIp(c.req.raw);
   
@@ -665,7 +465,7 @@ aiChatRoute.post("/ai/chat", zValidator("json", ChatSchema), async (c) => {
   }
 
   try {
-    const result = await chatWithFallback(groundedMessages);
+    const result = await chat(groundedMessages, { breakerKey: "ai-chat:primary" });
     // Count it. The meter is the enforcement of the 20 % ceiling above;
     // an uncounted call is a call the ceiling cannot see.
     await recordCall(result.input_tokens ?? 0, result.output_tokens ?? 0, {
@@ -673,14 +473,14 @@ aiChatRoute.post("/ai/chat", zValidator("json", ChatSchema), async (c) => {
     });
     return c.json({
       response: result.text.trim(),
-      via: result.used,
+      via: result.via,
       latency_ms: result.latency_ms,
       attempts: result.attempts,
       sources,
     });
     return c.json({
       response: result.text.trim(),
-      via: result.used,
+      via: result.via,
       latency_ms: result.latency_ms,
       attempts: result.attempts,
     });
@@ -689,7 +489,7 @@ aiChatRoute.post("/ai/chat", zValidator("json", ChatSchema), async (c) => {
       console.warn(`[ai-chat] timeout ip=${ip}`);
       return c.json({ error: "timeout", message: "AI request timed out" }, 504);
     }
-    if (e instanceof AiRefusedError || e?.message === "ai_refused") {
+    if (e?.message === "ai_refused") {
       console.warn(`[ai-chat] every model in the pool refused the prompt ip=${ip}`);
       return c.json(
         { error: "ai_refused", message: "The model declined this prompt — try rephrasing." },

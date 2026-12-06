@@ -413,7 +413,7 @@ function showQuickFlagDialog(prefill) {
     window.XyzoFlagQuality.showQuickFlagDialog(prefill);
     return;
   }
-  loadChunk('flag-quality.js?v=202612031036').then(() => {
+  loadChunk('flag-quality.js?v=202612060627').then(() => {
     if (window.XyzoFlagQuality && window.XyzoFlagQuality.showQuickFlagDialog) {
       window.XyzoFlagQuality.showQuickFlagDialog(prefill);
     }
@@ -425,7 +425,7 @@ function showReportDialog(pin) {
     window.XyzoFlagQuality.showReportDialog(pin);
     return;
   }
-  loadChunk('flag-quality.js?v=202612031036').then(() => {
+  loadChunk('flag-quality.js?v=202612060627').then(() => {
     if (window.XyzoFlagQuality && window.XyzoFlagQuality.showReportDialog) {
       window.XyzoFlagQuality.showReportDialog(pin);
     }
@@ -437,7 +437,7 @@ function openPinAiChat(pin) {
     window.XyzoAiStoryChat.open(pin);
     return;
   }
-  loadChunk('ai-story-chat.js?v=202612031036').then(() => {
+  loadChunk('ai-story-chat.js?v=202612060627').then(() => {
     if (window.XyzoAiStoryChat && window.XyzoAiStoryChat.open) {
       window.XyzoAiStoryChat.open(pin);
     }
@@ -1059,8 +1059,24 @@ const ApiHealth = {
   },
 
   async check(force) {
+    // AbortSignal.timeout is Chrome 116+/Firefox 100/Safari 16 — but a
+    // browser can pass the ES2020 parse gate and still predate it
+    // (Chrome 80–115, Safari 13.1–15, Firefox 79–99). Evaluating it
+    // there throws a TypeError INSIDE this try, which is caught below
+    // and COUNTED as a health-check failure — so a perfectly healthy
+    // site raised "Live data is unavailable" on every such browser.
+    // Build the timeout by hand when the shortcut is missing; a settled
+    // request ignores the late abort, so no clearTimeout is needed.
+    const opts = {};
+    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+      opts.signal = AbortSignal.timeout(12000);
+    } else if (typeof AbortController === "function") {
+      const ctrl = new AbortController();
+      opts.signal = ctrl.signal;
+      setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 12000);
+    }
     try {
-      const res = await fetch("/api/health", { signal: AbortSignal.timeout(12000) });
+      const res = await fetch("/api/health", opts);
       if (res.ok) {
         this._consecutiveFailures = 0;
         if (this._down) {
@@ -3491,6 +3507,30 @@ const OVERLAY_BACKSTOP_MS = 4000;
 // run) should ever reach this line.
 const OVERLAY_BACKSTOP_MAX_MS = 30000;
 
+/**
+ * Drop the staged overlays — the boot's "add these after the markers".
+ *
+ * The staging exists so the MARKERS paint before the tiles (see
+ * restoreMapView). It is a BOOT mechanism, and every later "apply a
+ * map state" — ↺ Clear, ⤢ Reset, a Cool-maps chip, a saved style —
+ * SUPERSEDES it. Without this, a reader who clicked Clear while the
+ * boot's pin query was still in flight watched the link's fifteen
+ * overlays ARRIVE a minute later: the map said "clear" and then was
+ * not.
+ *
+ * The queue is emptied in place (not reassigned) so every holder of it
+ * sees the same thing, and the pending backstop timer is cancelled —
+ * it exists only to release a queue that is now empty.
+ */
+function cancelStagedOverlayAdds() {
+  if (!_deferredOverlayAdds.length) return;
+  _deferredOverlayAdds.length = 0;
+  if (_overlayBackstop) { clearTimeout(_overlayBackstop); _overlayBackstop = null; }
+  _overlayStagedAt = 0;
+  // The scheduled flush (if any) finds an empty queue and returns —
+  // flushDeferredOverlays() is a no-op on an empty queue by design.
+}
+
 /** Add the overlays that were staged at the boot. */
 function flushDeferredOverlays() {
   _overlayFlushScheduled = false;
@@ -3903,7 +3943,13 @@ function captureStyle() {
   };
 }
 
-function applySavedStyle(style) {
+// opts.cancelStaged === false — do NOT drop the boot's staged
+// overlays. Only the boot plan passes it: the boot plan and the
+// "?base=&overlay=" query params are consulted in the same breath, and
+// the query params are staged before the plan is applied. Every other
+// caller is a reader who has asked for a DIFFERENT map, and the boot's
+// queue must not survive that.
+function applySavedStyle(style, opts) {
   if (!style || typeof map === "undefined") return;
   // 1. The view.
   if (Number.isFinite(style.lat) && Number.isFinite(style.lng) &&
@@ -3913,24 +3959,58 @@ function applySavedStyle(style) {
   // 2. Remove every active overlay the style does NOT contain — the
   //    hash-apply path below only ADDS, so the two halves together
   //    make the map match the snapshot exactly.
+  //
+  //    THE SET IS READ OFF THE MAP, NOT OFF `_activeOverlayNames`.
+  //    Nine layer modules restore themselves from their own
+  //    localStorage key inside init() — and init() runs BEFORE the
+  //    layers control exists, so `overlayadd` never fires for them
+  //    and the tracking Set never learns they exist. Reading the Set
+  //    left the wind-speed field, CAPE, the population wash and the
+  //    city names ON THE MAP after a "↺ Clear", while the URL said
+  //    the map had no overlays at all: the picture and the link
+  //    disagreed, and the reader was told the map was clear while
+  //    four layers were still drawing over it.
+  //
+  //    The boot-time enumeration gate already reads the MAP for this
+  //    same question (see _restoreMapView) — this is that same rule,
+  //    asked of the same thing.
   const keep = new Set();
   for (const ov of (style.overlays || [])) {
     const name = resolveLayerName(ov.slug);
     if (name) keep.add(name);
   }
-  for (const name of Array.from(_activeOverlayNames)) {
-    if (keep.has(name)) continue;
-    if (name === ISOBAR_LAYER_NAME) {
-      if (window.IsobarLayer && typeof window.IsobarLayer.setEnabled === "function") {
-        window.IsobarLayer.setEnabled(false);
-        if (typeof window.__syncIsobarToggle === "function") window.__syncIsobarToggle();
-      }
+  // The boot-time staging queue is part of "the map" this snapshot
+  // describes. An overlay still WAITING to be added would arrive
+  // AFTER this apply and undo it — the reader pressed a button that
+  // says "exactly this map", and the link's own overlays came back a
+  // minute later. (Measured 2026-12-05: the pin query can take 30–90 s
+  // to settle, so the staged queue can still be holding fifteen
+  // overlays when the reader clicks Clear.)
+  if (!opts || opts.cancelStaged !== false) cancelStagedOverlayAdds();
+  if (typeof WEATHER_OVERLAYS !== "undefined") {
+    for (const name of Object.keys(WEATHER_OVERLAYS)) {
+      if (keep.has(name)) continue;
+      const layer = WEATHER_OVERLAYS[name];
+      if (layer && map.hasLayer(layer)) map.removeLayer(layer);
       _activeOverlayNames.delete(name);
-      continue;
     }
-    const layer = (typeof WEATHER_OVERLAYS !== "undefined") ? WEATHER_OVERLAYS[name] : null;
-    if (layer && map.hasLayer(layer)) map.removeLayer(layer);
-    _activeOverlayNames.delete(name);
+  }
+  // The isobar layer is not a WEATHER_OVERLAYS entry — it is its own
+  // module with its own checkbox — so it is asked directly.
+  if (!keep.has(ISOBAR_LAYER_NAME)) {
+    if (window.IsobarLayer &&
+        typeof window.IsobarLayer.isEnabled === "function" &&
+        typeof window.IsobarLayer.setEnabled === "function" &&
+        window.IsobarLayer.isEnabled()) {
+      window.IsobarLayer.setEnabled(false);
+      if (typeof window.__syncIsobarToggle === "function") window.__syncIsobarToggle();
+    }
+    _activeOverlayNames.delete(ISOBAR_LAYER_NAME);
+  }
+  // And the tracking Set itself: the hash writer reads it, so a name it
+  // still holds would put the overlay back into the next shared link.
+  for (const name of Array.from(_activeOverlayNames)) {
+    if (!keep.has(name)) _activeOverlayNames.delete(name);
   }
   // 3. Base layer + adds + opacity — the SAME path a shared link uses,
   //    so a saved style and a pasted URL can never diverge.
@@ -3987,6 +4067,10 @@ function captureMapState() {
 
 // opts.keepView — apply the layers/base/density but leave the camera
 // alone (the "Clear" button must not fling the user back to the world).
+// opts.boot — this is the BOOT plan, not a reader's request: the boot's
+// staged overlays are left alone (the "?base=&overlay=" query params are
+// staged in the same breath, and they are an instruction too). Every
+// other caller cancels the queue — see cancelStagedOverlayAdds().
 function applyMapState(state, opts) {
   if (!state || typeof map === "undefined" || typeof map.setView !== "function") return false;
   const keepView = !!(opts && opts.keepView);
@@ -4016,7 +4100,7 @@ function applyMapState(state, opts) {
       basinLevel: state.basinLevel || undefined,
       basinScheme: state.basinScheme || undefined,
       basinWeight: state.basinWeight != null ? state.basinWeight : undefined,
-    });
+    }, { cancelStaged: !(opts && opts.boot) });
   } catch (_) { return false; }
   if (state.density && typeof PIN_DENSITY_MAP !== "undefined" && PIN_DENSITY_MAP[state.density]) {
     pinDensity = state.density;
@@ -5895,7 +5979,11 @@ function _restoreMapView() {
   try {
     if (window.MapPresets && typeof window.MapPresets.bootPlan === "function") {
       const plan = window.MapPresets.bootPlan(navigator);
-      if (plan && plan.state && applyMapState(plan.state)) return;
+      // boot: true — the boot plan is consulted AFTER the
+      // "?base=&overlay=" query params, which are staged in the same
+      // breath. Cancelling the staging queue here would take those with
+      // it, so the boot leaves the queue alone.
+      if (plan && plan.state && applyMapState(plan.state, { boot: true })) return;
     }
   } catch (_) {}
 
@@ -12063,6 +12151,61 @@ function pointActionButtons(p) {
   `;
 }
 
+// ── WHY THIS PIN IS WHERE IT IS ────────────────────────────────────────────
+//
+// T6.9, docs/XYZO_PLAN_2026-12-02.md. Every reader who has looked at a pin
+// on a world map has wondered why the story about a place they know is
+// sitting somewhere else — or why it is there at all. The answer is already
+// in the row: the place the extractor found, the country the publisher works
+// from, how confident the placement is, and which method produced it.
+//
+// NO MODEL CALLS. This is the extraction record read back in English. That
+// is the point: an explainer that cannot hallucinate, because every field it
+// prints is a field the pipeline actually stored. It is the cheapest feature
+// in the plan — zero tokens, zero network, zero queries.
+//
+// Returns "" when there is nothing to say, so a pin with no placement never
+// grows an empty line.
+function explainPlacement(p) {
+  const place = p.place_name || (p.location && p.location.place_name) || "";
+  if (!place) return "";
+  const srcCountry = p.source_country || (p.location && p.location.country) || "";
+  const precision = p.location_precision || "";
+  const method = p.auto_categorize_method || "";
+  const conf = p.confidence_score;
+
+  const HOW = {
+    source_fallback: "the publisher's own newsroom is there",
+    nn_word_freq: "the words in the article named this place",
+    ai_study: "the extractor read this place out of the story",
+    client_apply: "a reader placed it here",
+    geocode: "the place name was geocoded",
+    cluster: "it sits with the other stories in this cluster",
+  };
+
+  const parts = ["Placed in " + place];
+
+  // A foreign desk is the interesting case: a London bureau filing about
+  // Karachi is exactly what a reader wants told to them.
+  const placeCountry = (place.split(",").pop() || "").trim();
+  if (srcCountry && placeCountry && srcCountry.toUpperCase() === placeCountry.toUpperCase()) {
+    parts.push("the publisher works from here");
+  } else if (srcCountry) {
+    parts.push("the publisher is a " + srcCountry + " desk");
+  }
+
+  if (HOW[method]) parts.push(HOW[method]);
+  else if (precision) parts.push("matched at " + precision + " level");
+
+  if (conf != null) {
+    const pct = Math.round(conf * 100);
+    parts.push(pct >= 85 ? "high confidence" : pct >= 50 ? "medium confidence" : "low confidence");
+  }
+
+  return '<div class="popup-why-here" title="Why this story is pinned here">' +
+    "<span>🗺️</span><span>" + escapeHtml(parts.join(" · ")) + "</span></div>";
+}
+
 function buildPopup(p) {
   const icon = iconFor(p);
   const rawCat = p.category || p.event_type || icon.key || "other";
@@ -12084,9 +12227,24 @@ function buildPopup(p) {
   const topStoryBadge = isTop
     ? `<span class="popup-top-story-badge" style="background:#ef444425;color:#ef4444;border:1px solid #ef444466;font-weight:700;">🔴 Top Global Story${sc > 1 ? ` · ${sc} sources` : ''}</span>`
     : "";
+  // T6.5 — A STORY THAT IS SPREADING, RIGHT NOW.
+  //
+  // news_event_velocity already computes how many sources and how many
+  // countries carried each story in the last 24 hours, for 1 066 304 events,
+  // hourly. 315 147 of them have a non-zero emerging_score and not one had
+  // ever been shown to a reader — the number existed only in a table.
+  //
+  // The badge states the FACT rather than the score: the score scale runs
+  // to 533 169 and means nothing to a person, whereas "12 outlets · 5
+  // countries in 24 h" is exactly the thing that makes a story feel alive.
+  // Three sources is the floor — below that it is one outlet repeating
+  // itself, which is what syndication looks like, not spread.
+  const spreading = (p.sources_24h != null && Number(p.sources_24h) >= 3)
+    ? `<span class="popup-spreading-badge" title="Carried by ${Number(p.sources_24h)} outlets in ${Number(p.countries_24h || 1)} countries in the last 24 hours">🔥 spreading · ${Number(p.sources_24h)} outlets${Number(p.countries_24h) >= 2 ? " · " + Number(p.countries_24h) + " countries" : ""}</span>`
+    : "";
   const badge = `<span class="badge ${p.source_type}">${p.source_type}</span>`;
   const methodTag = (p.auto_categorize_method === 'nn_word_freq') ? ' · 🧠 NN' : (p.auto_categorize_method === 'ai_study') ? ' · 🤖 AI' : (p.auto_categorize_method === 'client_apply') ? ' · 👤 Human' : '';
-  const catBadge = `<button type="button" class="popup-cat-badge popup-cat-btn" data-id="${p.id}" title="Click to fix or change category" style="background:${catColor}25;color:${catColor};border:1px solid ${catColor}55;cursor:pointer;">${escapeHtml(displayCat)}${methodTag} ▾</button>${topStoryBadge}`;
+  const catBadge = `<button type="button" class="popup-cat-badge popup-cat-btn" data-id="${p.id}" title="Click to fix or change category" style="background:${catColor}25;color:${catColor};border:1px solid ${catColor}55;cursor:pointer;">${escapeHtml(displayCat)}${methodTag} ▾</button>${topStoryBadge}${spreading}`;
   const time = formatRelativeTime(p.published_at);
   // FIX_NOTES 3.1: href was RAW and onclick escaped only single quotes —
   // a feed URL containing a double-quote injected attributes into every
@@ -12152,6 +12310,9 @@ function buildPopup(p) {
     : '';
 
   const confidencePct = p.confidence_score != null ? Math.round(p.confidence_score * 100) : null;
+  // The bar says HOW SURE; this says WHY. See explainPlacement() above —
+  // zero model calls, it is the extraction record read back in English.
+  const whyHere = explainPlacement(p);
   const confidenceHtml = confidencePct !== null
     ? `<div class="popup-confidence" title="Location confidence">
         <div class="popup-confidence-bar"><div class="popup-confidence-fill" style="width:${confidencePct}%"></div></div>
@@ -12186,6 +12347,7 @@ function buildPopup(p) {
         </div>
         ${urlDisplay}
         ${confidenceHtml}
+        ${whyHere}
         <div class="popup-actions-row">
           ${readMore} ${askAi} ${wrong} ${report} ${feedback}
         </div>
@@ -12217,6 +12379,7 @@ function buildPopup(p) {
       <div class="popup-location-row">
         ${placeBadge}
         ${confidenceHtml}
+        ${whyHere}
         <span class="popup-time">${time}</span>
       </div>
       <div class="popup-location-row popup-point-row">
@@ -19707,7 +19870,8 @@ for (const tab of livePanelTabs) {
       renderLivePanel();
     }
     // When switching to "Near me", fly to the user's saved location.
-    // If home is not set yet, try to resolve it now (browser geolocation → geoip).
+    // If home is not set yet, try to resolve it now (cache → url → geoip
+    // — never a geolocation prompt; see resolveLiveHome's header).
     if (name === "near") {
       if (liveState.home && Number.isFinite(liveState.home.lat) && Number.isFinite(liveState.home.lng)) {
         map.flyTo([liveState.home.lat, liveState.home.lng], 8, { duration: 0.8 });
@@ -20874,10 +21038,21 @@ if (locResults) {
 // Resolves a home location for the "Near me" tab. Order:
 //   1. localStorage cache (from a previous session)
 //   2. explicit query string ?lat=&lng=
-//   3. browser geolocation (with explicit user gesture via the
-//      "Set my location" button — auto-prompt would be intrusive)
-//   4. geoip (via /api/geoip, server-side IP → city)
+//   3. geoip (via /api/geoip, server-side IP → city)
 // Returns the {lat, lng, ...} object (or null if nothing resolved).
+//
+// NO AUTO-GEOLOCATION, EVER. This function used to call
+// getCurrentPosition as its step 3 — one second after load, with no
+// gesture — which prompted the reader out of nowhere AND, on Chromium
+// ≥117 running on macOS ≤10.14 (an unofficial build; 116 was the last
+// official Chrome for 10.13/10.14), CRASHED the browser: accepting
+// that prompt reaches -[CLLocationManager requestWhenInUseAuthorization],
+// an API macOS only gained in 10.15. The comment that used to sit here
+// claimed the button was the only path while the code under it
+// prompted anyway — a comment is not a guard. Geolocation is the
+// "Set my location" button's job (requestBrowserLocation below): a
+// real user gesture, which is both what the crash needed and what the
+// reader deserves.
 async function resolveLiveHome() {
   // 1. Cached location from a previous session (trusted — from browser geolocation).
   // Return immediately; no network, no prompt needed.
@@ -20905,32 +21080,10 @@ async function resolveLiveHome() {
     }
   }
 
-  // 3. Browser geolocation — only if we have NO cached location yet.
-  // Runs asynchronously; the feed will already be live with geoip data.
-  if (navigator.geolocation) {
-    try {
-      const pos = await new Promise((resolve, reject) => {
-        navigator.geolocation.getCurrentPosition(resolve, reject, {
-          enableHighAccuracy: false,
-          timeout: 4000,
-          maximumAge: 10 * 60 * 1000,
-        });
-      });
-      const home = {
-        lat: pos.coords.latitude,
-        lng: pos.coords.longitude,
-        source: "browser",
-      };
-      liveState.home = home;
-      try { localStorage.setItem("newsium.home", JSON.stringify(home)); } catch (_) {}
-      subscribeLiveFeed();
-      return home;
-    } catch (_) {
-      // denied or unavailable — fall through to geoip
-    }
-  }
+  // (No browser-geolocation step here — see the function header. The
+  // "Set my location" button is the only thing that may prompt.)
 
-  // 4. GeoIP fallback (server-side IP geolocation) — last resort.
+  // 3. GeoIP fallback (server-side IP geolocation) — last resort.
   try {
     const res = await fetch("/api/geoip");
     if (res.ok) {

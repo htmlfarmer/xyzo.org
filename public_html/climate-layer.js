@@ -127,7 +127,26 @@
         const resp = await fetch(GRID_URL, { cache: "default" });
         if (!resp.ok) throw new Error("HTTP " + resp.status);
         const blob = await resp.blob();
-        const bmp = await createImageBitmap(blob);
+        // createImageBitmap is Safari 15.4+/Firefox 104+ — a browser can
+        // pass the ES2020 parse gate and still lack it (Safari 13.1–15.3,
+        // which is the last Safari High Sierra runs). It sits inside this
+        // try, so the throw was SILENT: the overlay simply never painted
+        // and nothing said why. Decode through an <img> instead — same
+        // pixels, one extra decode pass, only on the browsers that need
+        // it. drawImage accepts an HTMLImageElement exactly as it
+        // accepts a bitmap, and the bmp.close() below is already guarded.
+        let bmp;
+        if (typeof createImageBitmap === "function") {
+          bmp = await createImageBitmap(blob);
+        } else {
+          bmp = await new Promise((resolve, reject) => {
+            const url = URL.createObjectURL(blob);
+            const img = new Image();
+            img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+            img.onerror = (e) => { URL.revokeObjectURL(url); reject(e || new Error("image decode failed")); };
+            img.src = url;
+          });
+        }
         const canvas = document.createElement("canvas");
         canvas.width = w;
         canvas.height = h;

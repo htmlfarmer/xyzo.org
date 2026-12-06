@@ -4,10 +4,16 @@ import { z } from "zod";
 import { getDb } from "../db.js";
 import { getClientIp, RateLimiter } from "../ratelimit.js";
 import { adminAuth } from "../auth";
+import { chat } from "../lib/ai.js";
 
 export const aiFlagRoute = new Hono();
 
-const AI_URL = process.env.XYZO_AI_URL ?? "http://192.168.1.3:8888/chat/stream";
+// THE ENDPOINT LIVES IN ../lib/ai.ts NOW (T0.3). This path used to
+// point at http://192.168.1.3:8888/chat/stream - 192.168.1.3 IS this
+// host and nothing listens on 8888, so every quick-flag AI answer has
+// been the catch branch below. It also POSTed an OpenAI-shaped body to
+// a legacy endpoint and read SSE deltas off it, which could not have
+// worked against a live box either.
 const AI_TIMEOUT = 30000;
 
 const aiFlagLimiter = new RateLimiter({ max: 20, windowMs: 60 * 60 * 1000 });
@@ -28,46 +34,19 @@ const AiQuickFlagSchema = z.object({
 });
 
 async function queryAI(message: string): Promise<string> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), AI_TIMEOUT);
-
   try {
-    const res = await fetch(AI_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-MCP-Safe": "true" },
-      body: JSON.stringify({ message, stream: true }),
-      signal: controller.signal,
+    // One client, one set of endpoints (../lib/ai.ts): primary hivv, then
+    // the local llama.cpp box, with the breaker and the refusal re-roll
+    // that every other AI path in the codebase now shares.
+    const r = await chat([{ role: "user", content: message }], {
+      timeoutMs: AI_TIMEOUT,
+      breakerKey: "ai-flag:primary",
     });
-    clearTimeout(timer);
-
-    if (!res.ok) throw new Error(`AI returned ${res.status}`);
-
-    const reader = res.body?.getReader();
-    if (!reader) throw new Error("No response body");
-
-    let fullText = "";
-    const decoder = new TextDecoder();
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      const chunk = decoder.decode(value, { stream: true });
-      const lines = chunk.split("\n");
-      for (const line of lines) {
-        if (!line.startsWith("data:")) continue;
-        const payload = line.slice(5).trim();
-        if (payload === "[DONE]") break;
-        try {
-          const obj = JSON.parse(payload);
-          const delta = obj.choices?.[0]?.delta?.content || "";
-          fullText += delta;
-        } catch { /* skip */ }
-      }
-    }
-    return fullText.trim();
+    return r.text.trim();
   } catch (e: any) {
-    if (e.name === "AbortError") return "[AI timed out]";
-    return `[AI error: ${e.message?.slice(0, 100)}]`;
+    if (e?.name === "AbortError") return "[AI timed out]";
+    if (e?.message === "ai_refused") return "[AI declined this prompt]";
+    return "[AI error: " + String(e?.message ?? e).slice(0, 100) + "]";
   }
 }
 

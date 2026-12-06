@@ -54,7 +54,13 @@ function loadPerf(opts = {}) {
       sel === "canvas" ? [{ width: 720, height: 450 }, { width: 256, height: 256 }]
       : sel === ".leaflet-pane" ? new Array(36).fill({})
       : [],
-    createElement: () => ({ width: 0, height: 0, getContext: () => null }),
+    // The canvas stub is what the WebGL probe (gpuName) creates its
+    // context on, so a test can hand it a fake gl and watch what the
+    // probe asks the browser for.
+    createElement: (tag) =>
+      tag === "canvas" && opts.canvas
+        ? opts.canvas
+        : { width: 0, height: 0, getContext: () => null },
     visibilityState: "visible",
   };
   const navigatorStub = Object.assign(
@@ -146,6 +152,90 @@ describe("perf-report.js is wired into the page", () => {
     // console noise about OUR file, on every page load.
     expect(perfJs).toMatch(/PerformanceObserver\.supportedEntryTypes/);
     expect(perfJs).toMatch(/indexOf\("longtask"\) === -1/);
+  });
+});
+
+// ── 1b. the WebGL probe asks the browser for nothing it deprecated ────
+describe("the WebGL renderer probe", () => {
+  // A fake gl that RECORDS what it was asked for. The two console
+  // lines this probe used to print are both Firefox's:
+  //
+  //   "WEBGL_debug_renderer_info is deprecated in Firefox and will be
+  //    removed. Please use RENDERER." — printed the moment the
+  //    extension is REQUESTED.
+  //   "WebGL context was lost." — printed by
+  //    WEBGL_lose_context.loseContext().
+  //
+  // Both are OUR file's lines in the READER's console, on every page
+  // load, so neither may be printed.
+  function fakeGl(opts = {}) {
+    const calls = { extensions: [], parameters: [], lost: 0 };
+    const gl = {
+      RENDERER: 0x1f01,
+      UNMASKED_RENDERER_WEBGL: 0x9246,
+      getExtension(name) {
+        calls.extensions.push(name);
+        if (name === "WEBGL_debug_renderer_info") {
+          return { UNMASKED_RENDERER_WEBGL: 0x9246 };
+        }
+        if (name === "WEBGL_lose_context") {
+          return { loseContext: () => { calls.lost++; } };
+        }
+        return null;
+      },
+      getParameter(p) {
+        calls.parameters.push(p);
+        if (p === 0x1f01) return opts.renderer !== undefined ? opts.renderer : "WebKit WebGL";
+        if (p === 0x9246) return opts.unmasked !== undefined ? opts.unmasked : "ANGLE (Intel, UHD 620, D3D11)";
+        return null;
+      },
+    };
+    const canvas = { width: 300, height: 150, getContext: () => (opts.noGl ? null : gl) };
+    return { gl, calls, canvas };
+  }
+
+  const FIREFOX_UA = "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Gecko/20100101 Firefox/153.0";
+  const CHROME_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+
+  test("Firefox is never asked for the deprecated renderer extension", () => {
+    const { gl, calls, canvas } = fakeGl({ renderer: "Mozilla" });
+    const { P } = loadPerf({ ua: FIREFOX_UA, canvas });
+    const name = P.gpuName();
+    expect(calls.extensions).not.toContain("WEBGL_debug_renderer_info");
+    // gl.RENDERER is the replacement the warning itself names.
+    expect(calls.parameters).toContain(gl.RENDERER);
+    expect(name).toBe("Mozilla");
+  });
+
+  test("the context is never force-lost (Firefox prints 'WebGL context was lost.')", () => {
+    for (const ua of [FIREFOX_UA, CHROME_UA]) {
+      const { calls, canvas } = fakeGl();
+      const { P } = loadPerf({ ua, canvas });
+      P.gpuName();
+      expect(calls.extensions).not.toContain("WEBGL_lose_context");
+      expect(calls.lost).toBe(0);
+    }
+  });
+
+  test("a browser that still unmasks its renderer is asked once — and only when masked", () => {
+    const { calls, canvas } = fakeGl({ renderer: "WebKit WebGL" });
+    const { P } = loadPerf({ ua: CHROME_UA, canvas });
+    const name = P.gpuName();
+    expect(name).toContain("ANGLE");
+    expect(calls.extensions.filter((e) => e === "WEBGL_debug_renderer_info").length).toBe(1);
+  });
+
+  test("an unmasked gl.RENDERER is used as it is — no extension call at all", () => {
+    const { calls, canvas } = fakeGl({ renderer: "Apple GPU", unmasked: "nope" });
+    const { P } = loadPerf({ ua: CHROME_UA, canvas });
+    expect(P.gpuName()).toBe("Apple GPU");
+    expect(calls.extensions).not.toContain("WEBGL_debug_renderer_info");
+  });
+
+  test("a page with no WebGL at all reports nothing and does not throw", () => {
+    const { canvas } = fakeGl({ noGl: true });
+    const { P } = loadPerf({ canvas });
+    expect(P.gpuName()).toBeNull();
   });
 });
 

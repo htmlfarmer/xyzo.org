@@ -35,6 +35,22 @@ PAUSE_FILE = Path(__file__).resolve().parents[1] / "data" / "load_pause"
 # only the io file rises and we keep working.
 CPU_PRESSURE_HIGH = 25.0   # % of time some task stalled on CPU -> pause
 CPU_PRESSURE_LOW = 10.0    # resume below this
+
+# THE IO CHANNEL, ADDED 2026-12-03 - because the CPU channel never fires
+# on this box.
+#
+# Measured on the live host: PSI cpu some avg10 = 0.35 % (fifteen cores
+# idle) while PSI io some avg10 = 76.6 % and top(1) showed 66.7 % iowait,
+# with 17.2 of 21 GiB of swap in use. The guard watched CPU stall and
+# MemAvailable; CPU stall is ~0 and MemAvailable was 15-21 GB, so neither
+# threshold could ever be crossed and the pause flag was never set - the
+# guard was green precisely when the box was at its worst.
+#
+# Load average is not the fix either: it is inflated by D-state tasks, so
+# it reads as a busy CPU when the CPU is idle and the DISK is the
+# constraint. PSI io is the measurement that matches the failure.
+IO_PRESSURE_HIGH = 30.0    # % of time some task stalled on IO -> pause
+IO_PRESSURE_LOW = 15.0     # resume below this
 MEM_AVAIL_LOW_MB = 2048     # pause if available RAM drops below this
 MAX_PAUSE_S = 3600          # never pause longer than 1 h without re-evaluation
 
@@ -69,6 +85,11 @@ def _psi(resource: str) -> float:
 def cpu_pressure_pct() -> float:
     """% of wall time at least one task was stalled waiting for CPU."""
     return _psi("cpu")
+
+
+def io_pressure_pct() -> float:
+    """% of wall time at least one task was stalled waiting on IO."""
+    return _psi("io")
 
 
 def mem_available_mb() -> float:
@@ -119,32 +140,45 @@ def evaluate(verbose: bool = False) -> dict:
     frac = load_frac()
     cores = cpu_count()
     cpu_pct = cpu_pressure_pct()
+    io_pct = io_pressure_pct()
     mem_mb = mem_available_mb()
     was_paused = should_pause()
     state = {"load_frac": round(frac, 2), "cores": cores,
              "cpu_pressure_pct": round(cpu_pct, 2),
+             "io_pressure_pct": round(io_pct, 2),
              "mem_available_mb": round(mem_mb),
              "paused": was_paused, "changed": False}
 
     # Two independent reasons to hold off: the CPU is genuinely saturated
     # (tasks stalled waiting for a core), or RAM is nearly exhausted (the
     # next cycle would thrash the machine).
+    # Three independent reasons to hold off, and the second is the one that
+    # matters on this box: IO stall (the disk is the constraint — 66.7 %
+    # iowait and 17 GiB of swap when this was written) rather than CPU stall,
+    # which never exceeds ~0.35 % here because the cores are idle.
     cpu_hot = cpu_pct > CPU_PRESSURE_HIGH
+    io_hot = io_pct > IO_PRESSURE_HIGH
     mem_low = mem_mb < MEM_AVAIL_LOW_MB
-    cpu_ok = cpu_pct < CPU_PRESSURE_LOW and mem_mb >= MEM_AVAIL_LOW_MB * 2
+    cpu_ok = (
+        cpu_pct < CPU_PRESSURE_LOW
+        and io_pct < IO_PRESSURE_LOW
+        and mem_mb >= MEM_AVAIL_LOW_MB * 2
+    )
 
-    if not was_paused and (cpu_hot or mem_low):
+    if not was_paused and (cpu_hot or io_hot or mem_low):
         PAUSE_FILE.parent.mkdir(parents=True, exist_ok=True)
         why = []
         if cpu_hot:
             why.append(f"cpu stall {cpu_pct:.1f}% > {CPU_PRESSURE_HIGH:.0f}%")
+        if io_hot:
+            why.append(f"io stall {io_pct:.1f}% > {IO_PRESSURE_HIGH:.0f}%")
         if mem_low:
             why.append(f"available RAM {mem_mb:.0f}MB < {MEM_AVAIL_LOW_MB}MB")
         PAUSE_FILE.write_text(
             f"paused at {time.strftime('%Y-%m-%d %H:%M:%S %Z')} "
             f"— {', '.join(why)}. Cycles skip until cpu stall "
-            f"< {CPU_PRESSURE_LOW:.0f}% and RAM recovers, or after "
-            f"{MAX_PAUSE_S // 60} min.")
+            f"< {CPU_PRESSURE_LOW:.0f}%, io stall < {IO_PRESSURE_LOW:.0f}% "
+            f"and RAM recovers, or after {MAX_PAUSE_S // 60} min.")
         state["paused"] = True
         state["changed"] = True
     elif was_paused and cpu_ok:
@@ -157,7 +191,8 @@ def evaluate(verbose: bool = False) -> dict:
     if verbose or state["changed"]:
         import logging
         log = logging.getLogger("xyzo.load_guard")
-        msg = (f"cpu stall {cpu_pct:.1f}% | avail RAM {mem_mb:.0f}MB "
+        msg = (f"cpu stall {cpu_pct:.1f}% | io stall {io_pct:.1f}% "
+               f"| avail RAM {mem_mb:.0f}MB "
                f"| load {frac:.0%} of {cores} cores — "
                + ("PAUSED" if state["paused"] else "running"))
         (log.warning if state["changed"] else log.info)(msg)

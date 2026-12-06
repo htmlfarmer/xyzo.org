@@ -55,6 +55,33 @@ if n:
 print(f"  {asset} in {path.split('/')[-1]}: {n} reference(s) -> v={stamp}")
 PY
   done
+  # Lazy chunks (flag-quality, ai-story-chat, help-me-chat) are
+  # referenced from index.html (prefetch / script tags) AND from app.js
+  # itself (loadChunk URLs). Their tokens must equal app.js's —
+  # frontend-hygiene.bun.test.js enforces it — so naming app.js moves
+  # them too, exactly as bump_frontend.sh's chunk loop does. Without
+  # this, a partial bump of app.js leaves every chunk reference on the
+  # old stamp (the same staleness bump_frontend.sh's own comment
+  # records: "these went stale at 2026090428 because nothing stamped
+  # app.js for them").
+  if [[ " ${assets[*]} " == *" app.js "* ]]; then
+    for chunk in flag-quality.js ai-story-chat.js help-me-chat.js; do
+      for target in "$HTML" "$ROOT/public_html/app.js"; do
+        python3 - "$target" "$chunk" "$stamp" <<'PY'
+import re, sys
+path, chunk, stamp = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(path) as fh:
+    src = fh.read()
+pattern = re.compile(r'(' + re.escape(chunk) + r'\?v=)(\d+)')
+new, n = pattern.subn(lambda m: m.group(1) + stamp, src)
+if n:
+    with open(path, "w") as fh:
+        fh.write(new)
+    print(f"  chunk {chunk} in {path.split('/')[-1]}: {n} reference(s) -> v={stamp}")
+PY
+      done
+    done
+  fi
   # globe.js carries its OWN token in a constant, which drives its
   # /data/*.json fetches — a per-asset bump that skipped it would
   # leave the globe serving yesterday's overlay metadata.

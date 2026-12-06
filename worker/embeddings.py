@@ -48,7 +48,10 @@ def get_model():
     global _MODEL
     if _MODEL is None:
         from sentence_transformers import SentenceTransformer
-        _MODEL = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+        # Vendored first (T3.1): no network, no Hub rate limit, and no
+        # silent degradation if the Hub is unreachable.
+        from .model_paths import resolve
+        _MODEL = SentenceTransformer(resolve("sentence-transformers/all-MiniLM-L6-v2"))
     return _MODEL
 
 

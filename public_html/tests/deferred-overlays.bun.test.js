@@ -176,8 +176,13 @@ describe("a boot where NO pin fetch runs still releases the overlays", () => {
     // it — if it did, overlays would decode AHEAD of the markers, which
     // is exactly the ordering staging exists to prevent, reintroduced by
     // the safety net meant to guarantee the release instead.
+    // Extracted from fetchPinsBody(), NOT the whole file: app.js has
+    // more than one timer with this exact shape (ApiHealth arms one for
+    // its health check), and a global first-match silently measured
+    // whichever one happened to come first — 12000 instead of 25000
+    // once ApiHealth gained its AbortSignal.timeout fallback (12-05).
     const abort = Number(
-      (appJs.match(/setTimeout\(\(\) => \{ try \{ ctrl\.abort\(\); \} catch \(_\) \{\} \}, (\d+)\)/) || [])[1],
+      (fetchPinsBody().match(/setTimeout\(\(\) => \{ try \{ ctrl\.abort\(\); \} catch \(_\) \{\} \}, (\d+)\)/) || [])[1],
     );
     const max = Number(
       (appJs.match(/const OVERLAY_BACKSTOP_MAX_MS = (\d+)/) || [])[1],

@@ -89,7 +89,16 @@ from .db import connect
 
 log = logging.getLogger("xyzo.nn_train")
 
-DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+# ONE device policy for the whole repo (worker/model_paths.pick_device).
+# This used to be its own "cuda if available" line, and nn_infer.py had
+# meanwhile been changed to prefer CPU — so RankingModel.forward (which
+# lives here) moved batch tensors to CUDA while nn_infer had loaded the
+# weights onto CPU, and inference died with "two devices, cpu and cuda:0".
+# The training unit forces CPU anyway via CUDA_VISIBLE_DEVICES=; this makes
+# the default match for every other caller too.
+from .model_paths import pick_device as _pick_device
+
+DEVICE = _pick_device(torch)
 EMBEDDING_DIM = 16
 MODEL_DIR = Path(os.environ.get("XYZO_MODEL_DIR", "/var/www/vhosts/xyzo.org/data/nn_models"))
 BATCH_SIZE = 32
@@ -137,20 +146,26 @@ class TextEncoder(nn.Module):
 
     def __init__(self, dim: int = EMBEDDING_DIM):
         super().__init__()
-        try:
-            from sentence_transformers import SentenceTransformer
-            self.backend = SentenceTransformer("distilbert-base-nli-stsb-mean-tokens", device=DEVICE)
-            self._fixed = nn.Linear(768, dim, bias=False)
-            self._active = True
-            log.info("TextEncoder: using sentence-transformers distilbert")
-        except Exception:
-            # Fallback: hash-based encoder. Not great, not terrible.
-            # When GPU is busy with Gemma, this is what keeps us running.
-            log.warning("sentence-transformers not available — using simple hash encoder")
-            self.backend = None
-            self._active = False
-            self.vocab = {}
-            self._embed = nn.Embedding(8192, dim)
+        # NO SILENT FALLBACK (T3.1). This used to catch every exception
+        # and train on abs(hash(text)) % 8192 — a hash of the WHOLE STRING,
+        # over the Python built-in hash(), which is seeded per process
+        # (PYTHONHASHSEED). The vocabulary therefore changed on every run:
+        # training completed, the registry recorded a version, and the
+        # artifact was noise. A silent fallback on a training path is worse
+        # than a crash, because a crash is noticed — and the permutation
+        # control that would have caught it (T1.3a) costs a whole run to
+        # discover.
+        #
+        # The model is vendored (worker/data/models/), so this needs no
+        # network; if the copy is missing, require() raises and the run
+        # stops with a reason a human can act on.
+        from .model_paths import require
+        from sentence_transformers import SentenceTransformer
+        path = require("distilbert-base-nli-stsb-mean-tokens")
+        self.backend = SentenceTransformer(path, device=DEVICE)
+        self._fixed = nn.Linear(768, dim, bias=False)
+        self._active = True
+        log.info("TextEncoder: using vendored sentence-transformers %s", path)
 
     def forward(self, texts: list[str]) -> torch.Tensor:
         if self._active:

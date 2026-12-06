@@ -1,3 +1,4 @@
+import { chat } from "../lib/ai.js";
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
@@ -201,34 +202,36 @@ function detectIntent(query: string): string | null {
 }
 
 // ── AI query ─────────────────────────────────────────────────────────
+// THE ENDPOINT LIVES IN ../lib/ai.ts NOW (T0.3).
+//
+// This used to POST {messages, stream:false} to XYZO_AI_CHAT_URL, whose
+// default was http://192.168.1.3:8888/chat/stream - a box that does not
+// exist (192.168.1.3 IS this host) - and then read data.response, a
+// LEGACY response field, off an OpenAI-shaped request. Two mismatches
+// and a dead host: the command bar has always fallen through to its
+// own AI-is-unavailable string.
 async function queryAI(query: string, mapContext: string): Promise<string> {
-  const AI_ENDPOINT = process.env.XYZO_AI_CHAT_URL || "http://192.168.1.3:8888/chat/stream";
-
-  const systemPrompt = `You are Xyzo's AI assistant for a global news map. You help users understand news coverage, discover sources, and explore areas.
-
-Current map context:
-${mapContext}
-
-Be concise (2-3 sentences max). If the area has no coverage, suggest exploring. If it has good coverage, highlight interesting stories. Always be helpful and actionable.`;
+  const systemPrompt = [
+    "You are Xyzo's AI assistant for a global news map. You help users",
+    "understand news coverage, discover sources, and explore areas.",
+    "",
+    "Current map context:",
+    mapContext,
+    "",
+    "Be concise (2-3 sentences max). If the area has no coverage, suggest",
+    "exploring. If it has good coverage, highlight interesting stories.",
+    "Always be helpful and actionable.",
+  ].join("\n");
 
   try {
-    const resp = await fetch(AI_ENDPOINT, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-MCP-Safe": "true" },
-      body: JSON.stringify({
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: query },
-        ],
-        stream: false,
-      }),
-      signal: AbortSignal.timeout(15000),
-    });
-
-    if (!resp.ok) return "I'm having trouble thinking right now. Try again?";
-
-    const data = await resp.json() as { response?: string };
-    return data.response || "I couldn't find an answer for that.";
+    const r = await chat(
+      [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: query },
+      ],
+      { timeoutMs: 15000, breakerKey: "command:primary" },
+    );
+    return r.text || "I couldn't find an answer for that.";
   } catch {
     return "AI is unavailable right now. Try exploring or studying the map directly.";
   }

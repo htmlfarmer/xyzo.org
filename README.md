@@ -52,8 +52,34 @@ A close-out is **"the docs match the code and the tests are green"** —
 not "I remember what I did". The README is written *during* the change,
 not reconstructed afterwards.
 
-**Latest run (2026-11-30, THE THICKNESS IN THE URL + the 1 px bug —
-the close-out):** frontend **2034 pass / 0 fail** (118 files),
+**Latest run (2026-12-05, OLDER BROWSERS — the crash, the gate, the
+text edition — the close-out):** frontend **2058 pass / 0 fail** (119
+files), including the new **legacy-browser.bun.test.js (21)** — the
+probe's payload and its own ES5-ness, the inline stylesheet's exact
+rules, the notice as `#text-fallback`'s first child, `resolveLiveHome`
+free of geolocation with the ONE remaining `getCurrentPosition` inside
+the button, the three runtime-API guards, console-guard's XLog-first
+order (RUN against a stub window, including the flag-scoped onerror),
+and watchBoot's legacy guard as its first statement. **Two existing
+gates changed in the same edit they had to change in:**
+`deferred-overlays` extracted the pin fetch's 25 s abort by a GLOBAL
+first-match of its literal shape — ApiHealth's new AbortSignal fallback
+has the SAME shape and matched first, so the gate read 12000; the
+extraction is scoped to `fetchPinsBody()` now (it claimed to measure
+that timer all along). And `frontend-hygiene`'s chunk-token equality
+went red for a REAL reason: a **partial** bump of app.js does not move
+the lazy chunks referenced inside it — `bump_asset_token.sh` now runs
+the same chunk loop `bump_frontend.sh` does when app.js is named (the
+failure was the tool's bug, not the test's). Tokens **202612051551**
+for app.js, console-guard.js, offline.js, analytics.js,
+climate-layer.js plus the three chunk references in index.html and
+app.js. **Playwright:** `python3 scripts/legacy_browser_check.py` →
+**PASS**, all three runs, screenshots at
+`/tmp/opencode/legacy_gate_run{2,3}.png`. The `new Function(` probe is
+legal here: `scripts/security_check.py`'s eval rule does not match it,
+and Caddy sets no `script-src` (only `frame-ancestors`).
+
+**2026-11-30 (THE THICKNESS IN THE URL + the 1 px bug):** frontend **2034 pass / 0 fail** (118 files),
 including the new **river-weight-url.bun.test.js (11)** — the preset
 grammar is RUN (parse → read back → junk dropped → old links intact)
 and the four app.js hops plus the globe mirror are pinned by source.
@@ -760,10 +786,30 @@ Full-codebase review was completed 2026-09-26. See:
 - **`docs/FIX_NOTES_2026-09-26.md`** — master actionable checklist + **fix-session status log**
 - **`docs/SESSION_NOTES_2026-10-22-BAMAKO_PILEUP.md`** — the placement-pileup incident and its repair
 
-### What changed (2026-10-21 → 2026-12-02)
+### What changed (2026-10-21 → 2026-12-05)
 
 | Area | Status | What it was |
 |---|---|---|
+  | 💥 **A READER'S BROWSER CRASHED ON THE FIRST VISIT — and anyone with an older browser got a dead screen** | ✅ fixed (12-05) | Owner: *"my friend has an old mac … chromium crashes when it asks for location"*. Two defects: `resolveLiveHome()` called `getCurrentPosition` **one second after load, with no gesture**, and accepting that prompt on **Chromium ≥117 running macOS ≤10.14** (an unofficial build — Chrome 116 was the last official one for 10.13/10.14) reaches `-[CLLocationManager requestWhenInUseAuthorization]`, an API macOS only gained in **10.15** (Apple docs) → SIGILL; and app.js is **ES2020** (350 `?.` + 128 `??`), so a browser that predates it cannot even parse the map. **The passive prompt is gone** (geolocation is the "Set my location" BUTTON's job — a real gesture, which is what both the crash and the reader needed), and an **ES5 probe in `<head>`** compiles one ES2020 expression: on SyntaxError it sets `window.__xyzoLegacy` + the `xyzo-legacy` class, an **inline** stylesheet (styles.css is async — only an inline sheet dresses the first paint) keeps `#text-fallback` visible, hides every piece of map chrome and shows an honest `#legacy-notice`. Three runtime-API guards for the cohort that PASSES the probe and still predates the API: `AbortSignal.timeout` (Chrome 80–115 — the throw sat inside ApiHealth's `try`, so the catch COUNTED it as a health-check failure: a false *"Live data is unavailable"* banner on a healthy site), `crypto.randomUUID` (Safari 13.1–15.3 — the bare call at module load killed ALL analytics, not one event), `createImageBitmap` (Safari <15.4 — the Köppen overlay blanked silently inside its try). `console-guard.js` rewritten **ES5 with XLog defined FIRST**; `offline.js`'s boot probe stands down in legacy mode, or it would announce *"The map didn't load"* over a page that deliberately shows its text edition. **Measured live** by the new `scripts/legacy_browser_check.py` (3 runs): control → map boots, **0 geolocation calls**; legacy sim → text edition + notice, chrome hidden, **no** false boot notice; app.js blocked WITHOUT the flag → the boot notice **appears** (so run 2's pass cannot be a broken notice). Pinned by `legacy-browser.bun.test.js` (21). |
+  | 🧠 **A MODEL COULD BE TRAINED ON A HASH THAT CHANGES EVERY RUN — and nothing would say so** | ✅ fixed (12-03) | `worker/nn_train.py:149` caught every load failure and fell back to `abs(hash(text)) % 8192` — a hash of the WHOLE STRING over Python's built-in `hash()`, which is **seeded per process**. So the vocabulary changed every run: training completed, the registry recorded a version, and the artifact was noise. A silent fallback on a training path is worse than a crash, because a crash is noticed. **Both encoders are now vendored** (`worker/data/models/`, 88 MB MiniLM + 254 MB distilbert, gitignored) behind `worker/model_paths.py`, and `require()` **raises** with a readable reason instead of falling back. Verified: the vendored MiniLM loads in **0.8 s from local disk** and yields real 384-dim vectors (381 non-zero). |
+  | 🧠 **THE INFERENCE PIPELINE WAS BROKEN FOUR WAYS — and each fix exposed the next** | ✅ fixed (12-03) | `nn_infer` reported `ranking` as failing while `article_understanding` succeeded, four times over: **(1) CUDA out of memory** — `torch.cuda.is_available()` is True and ~950 MiB is free (Xorg + Kokoro hold the rest), so the one-liner picked a card with no room; **(2) statement timeout** — the ranking query is a GROUP BY over every article fetched in 24 hours against the pool's 60 s default; **(3) train/serve skew** — `infer_ranking` still joined `nn_event_velocity` (**0 rows**) while `snapshot_ranking` had been repointed at `news_event_velocity` (**1 067 656 rows**), so the model was trained on one feature distribution and served on another; **(4) a device mismatch** — `nn_train.py` had its own `DEVICE` (CUDA) while `nn_infer` had been changed to CPU, so `RankingModel.forward` moved tensors to CUDA while the weights sat on CPU. **The device policy now lives in ONE place** (`model_paths.pick_device`, the same rule as the one-AI-client fix), inference defaults to CPU with `XYZO_NN_DEVICE=cuda` to opt in, and the query carries the session budget. **Verified: `ranking` scores 50 and `article_understanding` encodes 50 in one run, with the three retired models reporting `no_active_model`.** |
+  | 🧠 **THE REGISTRY SAID THREE MODELS WERE ACTIVE WITH NO MEASUREMENT AT ALL** | ✅ fixed (12-03) | `coverage`, `event_matching` and `relationship` were `is_active=true` with `metrics = {note: …architecture…}` — a description of the shape, not a number. A reader of `nn_model_registry` could not tell an evaluated model from one that had never seen a held-out example. All three are now `is_active=false` with `status: retired_unmeasured` and a `what_would_make_it_trainable` field: **coverage** is retired *permanently* — `news_coverage_gaps` already holds the answer directly, and a learned surrogate for a table that already exists is a second source of truth; **event_matching** and **relationship** are retired *until labelled* from the curated `news_story_links` link types, then re-run under the permutation control. `nn_infer` reports them as `no_active_model` and the run continues. |
+| 🗺️ **A PIN NEVER SAID WHY IT WAS THERE** | ✅ shipped (12-03) | Every popup carried a confidence *bar* and no explanation: a reader who has looked at a pin on a world map has wondered why the story about a place they know is sitting somewhere else, and the answer was already in the row. **`explainPlacement()`** reads the extraction record back in English — the place, whether the publisher works from it or is a foreign desk, which method produced the placement (`source_fallback` / `nn_word_freq` / `ai_study` / `client_apply` / `geocode` / `cluster`) and the confidence band. **ZERO MODEL CALLS**, zero queries, zero tokens: every field it prints is a field the pipeline actually stored, so it cannot hallucinate. Returns `""` when there is nothing to say. Sits under the confidence bar — the bar says HOW SURE, this says WHY. |
+
+| 🔥 **315 147 EVENTS HAD A NON-ZERO EMERGING SCORE AND NOT ONE WAS EVER SHOWN TO A READER** | ✅ shipped (12-03) | `news_event_velocity` has carried `sources_24h`, `countries_24h`, `geographic_spread_km` and `emerging_score` for **1 081 350 events**, upserted hourly by `xyzo-trending` — and `/api/pins/map` never selected them, so the number existed only in a table. The map query now joins it in the **non-light branch only** (the canvas's world-view query had to drop expensive joins to get from ~20 s to ~3-5 s, and that is untouched; the join is by primary key, one index hit per pin). The popup badge states **the fact, not the score** — the score's scale runs to 533 169 and means nothing to a person, whereas *"12 outlets · 5 countries in 24 h"* is exactly what makes a story feel alive. Floor is **3 outlets**: below that it is one outlet repeating itself, which is what syndication looks like, not spread. **Measured at the world view: 137 of 500 pins carry it** — *"North Korea's Kim heads to Beijing · 33 outlets · 22 countries"*. **THE TRAP, ON THE RECORD:** the first version added the columns to only one leg of the UNION and `/api/pins/map` died outright with *"each UNION query must have the same number of columns"* — an error that appears on the first request after deploy and nowhere else. Then the outer projection did not carry them, so every value came back NULL with the query succeeding. Both are why this shipped after two restarts rather than one. |
+| 🚨 **T6.5 TOOK OUT THE CANVAS PIN PATH — AND THE FEATURE'S OWN VERIFICATION NEVER SAW IT** | ✅ fixed (12-03) | The emerging columns were added to the map query's SELECT **unconditionally**, but `light=1` sets `lateralJoins = ""` — so in light mode the `ev` alias does not exist and the statement failed at **PARSE** time: `missing FROM-clause entry for table "ev"`. **`light=1` is the canvas renderer's own path** (`app.js:9763`, every world-view pin fetch) and the endpoint `api_watchdog` probes **every two minutes**. The non-light path — the one every verification step used — kept working perfectly, so the feature measured 137 spreading pins and looked finished. **The watchdog logged it 31 times before anyone read the journal.** Fixed by gating the three columns exactly like `sourceCountExpr`/`isTopStoryExpr` already were (they had it right; the new line did not copy the pattern). **`api/tests/pins.test.ts` now asserts `light=1` returns 200 with `sources_24h` present-but-null** — the gate is the STATUS, because a parse error is a 500, not an empty list. **The general rule: a column added to a query with a conditional FROM must be conditional too, and the cheap path is the one most likely to be skipped while you test the expensive one.** |
+
+| 🧪 **A TEST FILE IMPORTED A FUNCTION THAT HAD NEVER EXISTED — 9 errors, for nineteen days** | ✅ fixed (12-03) | `tests/test_nn_unit_score.py` was added 2026-11-14 (commit `0348347`) against `from worker.nn_infer import _unit_score`. `git log -S'def _unit_score'` across **all refs** returns nothing: the helper was never written in any commit of this repository, and every run since has errored at import. **The test file was right and the function is what was missing** — it documents two real failure modes: a cosine overshooting to `1.0000001192092896` (rejected by `nn_event_pair_predictions_score_check`, so the event-matching INSERT failed for *every pair of identical headlines* — exactly the pairs the matcher cares most about) and a **NaN**, which PostgreSQL accepts happily into a `double precision` and which `COALESCE` does not replace, so it poisons every reader silently. `unit_score()` now exists (clamps to [0,1], non-finite → 0.5, matching the `COALESCE(nn_r.score, 0.5)` fallback so the two halves of one number agree) with `_unit_score = unit_score` for the import. **9/9 pass.** A test that has always errored is not a weak gate — it is no gate, and it reads as coverage. |
+
+| 🛡️ **THE LOAD GUARD WATCHED THE ONE CHANNEL THAT NEVER MOVES ON THIS BOX** | ✅ fixed (12-03) | `worker/load_guard.py` paused cycles on **PSI cpu** stall and `MemAvailable`. Measured live: **cpu some avg10 = 0.22–0.35 %** (fifteen cores idle) while **io some avg10 = 76.6 %**, `top` showed **66.7 % iowait** and **17.2 of 21 GiB of swap** was in use — so neither threshold could ever be crossed and the pause flag was never set. **The guard was green precisely when the box was at its worst.** Load average is not the fix either: it is inflated by D-state tasks, so it reads as a busy CPU when the CPU is idle and the **disk** is the constraint. Added an **io channel** (`IO_PRESSURE_HIGH = 30 %`, resume below `15 %`) alongside the CPU one, all three now in the pause decision and in the status line. **The thresholds are set from a measurement, not from an observed pause/resume cycle** — see Q-N81. |
+
+| ⚙️ **THE LIVE SYSTEMD UNIT HAD DRIFTED FROM THE REPO — AND CARRIED THE DATABASE PASSWORD** | ✅ fixed (12-03) | `/etc/systemd/system/xyzo-nn-infer.service` had `XYZO_DB_DSN=…:REDACTED@…` in plaintext, `--limit 2000` (4× the reviewed value) and a `limits.conf` drop-in, while the repo's copy said `CHANGE_ME` and `--limit 500` — **the two had never been reconciled**, and the repo copy was the one under version control, i.e. the one that lied. `deploy/xyzo-nn-infer.{service,timer}` is now the source of truth (installed, password gone, limit 500, `EnvironmentFile=-/etc/xyzo/xyzo.env` supplies the real DSN, plus `CPUQuota=400%` / `MemoryHigh=4G` / `Slice=background.slice`); the stale root-level `xyzo-nn-infer.service` is removed. **Four more live units had no `deploy/` copy at all** (`xyzo-lock-dir`, `xyzo-nlp-extract`, `xyzo-nn-batch-links`, `xyzo-nova`) — copied in, so **every live `.service` is now in `deploy/`**. Same class of defect as the GFS timers that said `6h` on disk while the docs said `15min`: a unit file only drifts because nothing compares it to the copy in git. |
+
+| ⏰ **`backup.sh` RAN AT 03:00 — THE SAME MINUTE AS THE HEAVIEST CYCLE ON THE BOX** | ✅ fixed (12-03) | `xyzo-nightly.timer` fires at **03:00** and is the heaviest ingestion run here; `scripts/backup.sh` also ran at **03:00** and dumps a **158 GB** database — so the two competed for exactly the I/O the nightly needed. Moved to **05:30** (after the nightly, off every other timer's offset). The same edit removed a **hard-coded database password from the plaintext crontab** (`XYZO_DB_DSN='…:REDACTED@…'` on the health-monitor line): the DSN already lives in `/etc/xyzo/xyzo.env`, so the line now sources it. **A credential in a crontab is readable by anyone who can read the crontab**, which is a wider group than anyone who can read `/etc/xyzo/`. Crontab backed up to `/tmp/opencode/crontab.bak` before the change. |
+
+| 📈 **`compute_pmi` RAN EVERY HOUR WITH NO STALENESS GUARD — ITS SIBLING HAS HAD ONE FOR A MONTH** | ✅ fixed (12-03) | `compute_tfidf` gained a 6-hour staleness guard in the session-budget work; `compute_pmi` (invoked by `xyzo-trending`, hourly, `--limit 3000`) had none, so a full co-occurrence walk ran every hour for a number that moves slowly. Added `PMI_MAX_AGE_HOURS = 3.0` reading `news_term_pairs.updated_at` — **and the first version queried `news_term_pmi`, a relation that does not exist**, so it failed, fell into the *"run anyway"* branch, and would have run every hour forever while reading as protection. Caught only because the end-to-end run printed the failure. **A guard whose failure mode is "do the expensive thing" must be tested by watching it actually skip** — measured: `fresh? True`, `0 terms, 0.0 s` instead of a full pass. The `except` around the check is deliberate (a guard must never be what breaks the run) and is exactly what hid the bad table name. |
+
+| 🤖 **T4.3 IN THE PLAN SAID `nn_feedback` WAS NEVER CALLED — IT IS** | ✅ corrected (12-03) | The plan's premise was wrong. `public_html/app.js:19670` (`submitCategoryFeedback`, the Live Feed's category-correction menu) already POSTs to `/api/nn/feedback` with `model_name: "category_classifier"`, `correction_type: "category"`. Recorded rather than quietly dropped: **a plan is a set of claims about the code, and claims get stale the moment they are written** — this one was six hours old. The row at Q-N74 that says `nn_feedback` = **0 rows** still stands (the endpoint is wired; nothing has *written* through it), so the honest statement is "wired, unexercised", not "orphaned". |
 | 🧮 **THE AI BUDGET WAS A LITERAL IN TWO PLACES — 129 239 tokens/day, i.e. 20 % of ONE measured day, while nodes were being added** | ✅ shipped (12-03) | Owner: *really we can run a lot more hivv.org requests now we are adding new nodes.. so really we want a dynamic budget that doesn't use more then say 30% of the hivv.org total capacity?* **SUPERSEDES THE FIXED 20 % ROW DIRECTLY BELOW IT.** **THE CAPACITY SIGNAL DOES NOT EXIST**: `hivv_node_stats.tokens_per_sec` is **0.0 for all 26 rows** (and most rows are test probes — `xss-probe-9x7`, `test-token-123`, `propose-test-bee`), so measured throughput is the only workable proxy for capacity — and it grows with the nodes, which is what the ask needs. **THE RULE IS NOW `budget = SHARE × trailing-7-day-mean daily total`, clamped to [50 000, 500 000]** (`api/src/lib/hivv-usage.ts`), read from hivv.org's own `usage_logs`. **MEASURED**: trailing means 3 d **612 076** / 7 d **749 949** / 14 d **464 975** → 30 % = 183 623 / **224 985** / 139 493 — the **7-day** window was chosen because 14 d drags in older low-traffic days and buys almost no headroom over the old number. **THE TOTAL INCLUDES XYZO's OWN SPEND, deliberately**: it is self-limiting — with the rest at O the ceiling solves to `X = SHARE/(1-SHARE) × O` (0.4286 × O at 30 %), so xyzo cannot inflate its own ceiling without bound. **THREE TIERS, IN ORDER**: an explicit `AI_TOKEN_BUDGET` pins a fixed ceiling (operator escape hatch), then the dynamic rule, then the old **129 239** as fallback when the gateway DB cannot be read — never zero (a broken counter would take the chat offline, the exact failure `isOverBudget` documents) and never unlimited. **CACHED 15 min (60 s after a failure) with 3 s connect + statement timeouts**, so a dead gateway costs one attempt a minute rather than one per message. **LIVE AND CROSS-CHECKED**: SQL `round(avg(daily)*0.30)` = **224 985** and `/api/ai-status` reports `budget: 224985, budget_source: dynamic` — the same figure from two independent paths; `budget_source` (`env`/`dynamic`/`fallback`) is new because a ceiling with no provenance is the very thing this file exists to prevent. Chat went from `via:budget` degraded to **`via:primary` in 1.4 s**. **THE TEST HAD TO RESET ITS OWN CONNECTION POOL**: `_resetCache()` first dropped only the cached mean, so the dead-port case poisoned the memoised client and the dynamic path then reported `fallback` — **the suite passed while asserting nothing about the real rule**; the hook drops the pool too now. Tests: `api/tests/ai-budget.test.ts` (**11**, the policy as a pure function: clamps, floor, ceiling, bad share, env pin, dead-gateway fallback, live dynamic). Suites: api **25 pass / 0 fail**, frontend **2037 pass / 0 fail**, `validate-api` ✅, secrets ✓. |
 | 🤖 **THREE OF THE FOUR AI PATHS POINTED AT A BOX THAT DOES NOT EXIST — and two of them also spoke the wrong protocol** | ✅ fixed (12-03) | There were four implementations of "call a model": `ai-chat.ts` (alive), **`ai-flag.ts`**, **`command.ts`** and `worker/ai_client.py` — the last three defaulting to `http://192.168.1.3:8888/...`, and **192.168.1.3 IS this host with nothing on 8888**. So the quick-flag moderation answer and the command bar's AI reply have always fallen through to their own error strings. The protocol was mismatched too: `ai-flag.ts` POSTed an OpenAI-shaped `{message, stream:true}` to the legacy `/chat/stream` and read SSE deltas; `command.ts` POSTed `{messages, stream:false}` there and then read the **legacy** `data.response` field — neither could have worked against a live box either. **New `api/src/lib/ai.ts` is the one client**: endpoints, model, timeout, the breaker, the refusal re-roll, the node pin, `tools: []`. `ai-chat.ts` now imports its config from it (its grounding and metering stay — those are route concerns) and its local `callOpenAICompat` / `chatWithFallback` / `looksLikeRefusal` / `isFallbackWorthy` / `AiRefusedError` are deleted; `ai-flag.ts` and `command.ts` call `chat()`. **Verified live: the command bar answers in 4.1 s** (it never did before). |
 | 💰 **THE 20 % HIVV CEILING IS NOW ENFORCED IN CODE — not hoped for in a plan** | ✅ shipped (12-02) | New `ai_token_meter` (one row per day) + `api/src/lib/ai-meter.ts`; `/api/ai/chat` records every call against it and **checks it before calling the model**. Over the ceiling the reader still gets a real answer — the retrieved sources, from our own index — with `via: "budget"` and `degraded: true`, and the model is never called. Verified by forcing `AI_TOKEN_BUDGET=1`: the next call returned 22 sources, zero tokens spent, and `degraded_calls` incremented. **Two bugs found on the way:** postgres.js returns **BigInt** for `bigint`, and `BigInt / number` throws — so `usageToday` silently returned the empty fallback and **the ceiling was never enforced while looking healthy on `/api/ai-status`** (pct 0, over false). And the status panel read the wrong env var and multiplied the timeout by 1000. Both fixed; `/api/ai-status` now reports `budget: {input_tokens, budget, pct_used, calls, degraded_calls, over_budget}`. |
@@ -9652,9 +9698,242 @@ bash scripts/ci.sh --only security           # the CI stage
 
 **WHAT IT DOES NOT COVER** is in **Q-N50**.
 
-## Known Issues & Next Steps (updated 2026-12-03)
+## Older Browsers — a text edition that cannot lie (2026-12-05)
+
+Owner: *"my friend has an old mac … chromium crashes when it asks for
+location"*. Two defects, one gate, and a rule that outlives both.
+
+### The crash, and why it is precise
+
+`resolveLiveHome()` — the "Near me" resolver — used to call
+`navigator.geolocation.getCurrentPosition` as its step 3, **one second
+after load with no user gesture**. Accepting that prompt is what
+crashed. The chain, verified:
+
+- `-[CLLocationManager requestWhenInUseAuthorization]` was introduced
+  in **macOS 10.15** (Apple's own documentation);
+- **Chrome 116 was the last official build for macOS 10.13/10.14** —
+  so a Chromium ≥117 on High Sierra/Mojave is an unofficial build, and
+  it calls that selector;
+- SIGILL in the browser, on the reader's first visit, for pressing
+  "Allow".
+
+The comment ABOVE the code already claimed *"with explicit user gesture
+via the 'Set my location' button — auto-prompt would be intrusive"* —
+**the code under it prompted anyway. A comment is not a guard.** The
+step is deleted; the function header now records why, and the ONE
+remaining `getCurrentPosition` in app.js lives inside
+`requestBrowserLocation`, which only the 📍 button reaches. Pinned
+both ways: `resolveLiveHome`'s body must contain no
+`navigator.geolocation` at all, and every occurrence in the file must
+lie inside the button handler.
+
+### The gate: one ES2020 expression, compiled by an ES5 script
+
+app.js carries **350 `?.` and 128 `??`** (`marked.umd.min.js` carries
+four more) — an engine that predates ES2020 throws a SyntaxError at
+COMPILE time, so the map cannot start and the reader would get a dead
+screen with a live page around it. No runtime API proxies for syntax
+support, so the probe compiles one:
+
+```html
+<script>try{new Function("return ({a:1})?.a ?? 0");}catch(e){if(e&&(e instanceof SyntaxError||e.name==="SyntaxError")){window.__xyzoLegacy=1;document.documentElement.className+=(document.documentElement.className?" ":"")+"xyzo-legacy";}}</script>
+```
+
+- **ES5 on purpose** — it has to run on the engines it is testing;
+- **only `SyntaxError` counts**: a blocked `new Function` (CSP) throws
+  an EvalError, and misclassifying a modern browser would hide the map
+  from a reader who could have used it. (Caddy sets no `script-src`
+  here — only `frame-ancestors` — and `security_check.py`'s eval rule
+  does not match `new Function(`, both verified);
+- **both halves in one expression**: an engine with `?.` but not `??`
+  (or the reverse) still fails;
+- the class append is space-guarded, so it coexists with the textSize
+  `ts-*` class — the only other writer of `documentElement.className`.
+
+**The stylesheet is INLINE in `<head>`, not in `styles.css`.**
+`styles.css` loads async (`media="print"` … `onload`), so only an
+inline sheet can dress the very first paint — a gate that flashes the
+broken map for a beat has not gated anything. The rules, each
+load-bearing:
+
+- `html.xyzo-legacy body > *:not(main)` — everything but the document;
+- `html.xyzo-legacy main > *:not(#text-fallback)` — and only the text
+  edition inside it (`#map` dies here);
+- `html.xyzo-legacy #text-fallback { display: block !important }` —
+  belt and braces against anything else that might hide it;
+- `#legacy-notice { display: none }` /
+  `html.xyzo-legacy #legacy-notice { display: block }` — the same
+  document for everyone, visible only where it is true;
+- **the offline banner is NOT exempted.** Its wording promises *"the
+  map and the data already downloaded"* — neither exists on this page.
+
+The hide-script at the end of `<body>` gained the same flag:
+`if (!window.__xyzoLegacy && …) … display='none'` — in legacy mode the
+text edition is the product, and app.js (which would hide it too)
+cannot even be parsed.
+
+`#legacy-notice` is the FIRST child of `#text-fallback`:
+
+> ⚠️ **Your browser is too old for the interactive map.** This browser
+> cannot run the JavaScript the live map is written in, so the map, its
+> layers and its popups are turned off rather than shown broken. **The
+> text edition below works in full** — search the news, read the
+> headlines, open the links. For the interactive map, update this
+> browser or try another one.
+
+### Three runtime APIs ABOVE the gate's floor
+
+The probe answers *"can this engine PARSE ES2020"* — and the cohort
+that answers **yes** (Safari 13.1–15, Chrome 80–115, Firefox 79–99;
+High Sierra's last Safari sits in here) still predates three APIs the
+code used bare:
+
+| API | who lacks it | what the bare call did |
+|---|---|---|
+| `AbortSignal.timeout` | Chrome 80–115, Safari 13.1–15, FF 79–99 | the `TypeError` was thrown INSIDE `ApiHealth.check`'s `try`, and the catch **counted it as a health-check failure** → after three ticks, a false *"Live data is unavailable"* banner on a perfectly healthy site. Now: the `typeof` branch, else an `AbortController` + `setTimeout` (a settled request ignores the late abort, so no `clearTimeout` needed). |
+| `crypto.randomUUID` | Safari 13.1–15.3, Chrome 80–91, FF 79–94 | `getSessionId()` runs at MODULE LOAD — the unguarded call threw and **killed the whole analytics module**, every later event with it. The other three call sites in analytics.js already guarded; this one does too now (UUID-shaped `Math.random` fallback). |
+| `createImageBitmap` | Safari <15.4, Firefox <104 | inside climate-layer's `try`, so the throw was **silent**: the Köppen overlay simply never painted and nothing said why. Now a `typeof` branch with `URL.createObjectURL` + `Image` fallback — same pixels, one extra decode pass, only where needed. |
+
+### console-guard is ES5, and XLog is defined FIRST
+
+It is the FIRST script on the page; an engine that cannot parse it
+leaves `XLog` undefined and every module that logs through it dead. The
+rewrite drops arrows/`const`/template literals/spread, guards the
+console interception with `typeof console` (IE without devtools open
+has no console at all), guards the `unhandledrejection` listener with
+`window.addEventListener` — and moves `window.XLog = …` to the TOP of
+the IIFE, before anything that can throw, because **a guard that dies
+halfway has not guarded anything**. It also gained the flag-scoped
+onerror line: in legacy mode an uncaught `SyntaxError` — one per ES2020
+file the engine failed to compile — is suppressed, and ONLY that: with
+the flag unset the line is dead code, and a `TypeError` reports even in
+legacy mode. The behavioural suite (`console-guard.bun.test.js`) still
+runs the real file against a stub window; the new test does the same
+and invokes the onerror it installs.
+
+### The boot probe stands down
+
+`offline.js`'s `watchBoot()` gained `if (window.__xyzoLegacy) return;`
+as its first line. Without it, a legacy engine that CAN parse
+offline.js (it is ES5-style) arms the probe, sees no `_xyzoMap` —
+app.js never compiled — and after 2 s announces **"The map didn't
+load"** over a page that is deliberately showing its text edition: a
+lie about a design decision. The map-element guard and every other
+structure in `watchBoot` are untouched (`map-failed-notice` stays
+green).
+
+### Measured — `python3 scripts/legacy_browser_check.py`
+
+Three runs on the live site. A modern engine cannot be made to FAIL
+the probe (its parser accepts ES2020), so run 2 injects the flag —
+what is tested downstream of it is exactly what a real legacy engine
+would exercise:
+
+1. **control** — the map boots, nothing legacy shows, and
+   **`geoCalls = 0`** after resolveLiveHome's one-second timer (the
+   counter patches `Geolocation.prototype` from an init script);
+2. **legacy sim** (flag injected, `app.js` blocked — a parse failure
+   and a blocked fetch are the same thing to the page) — text edition
+   `display: block`, notice `display: block` with the honest wording,
+   `#map`/`#top-bar`/`#bottom-bar`/`#live-panel`/`#help-me-btn` all
+   `none`, **no boot notice after 7 s**, and `mapUp = false` (proving
+   the sim simulates);
+3. **the control for run 2** — `app.js` blocked WITHOUT the flag → the
+   boot notice **appears** with *"The map didn't load"*. Without this
+   run, run 2 passing would also pass if the notice were broken
+   everywhere.
+
+Screenshots: `/tmp/opencode/legacy_gate_run2.png`,
+`legacy_gate_run3.png`.
+
+### Counting legacy visits
+
+`perf-report.js` carries no `?.`/`??` (arrows only), so it parses on
+every pre-ES2020 engine and reports in — legacy visits can be counted
+from `GET /api/analytics/perf` grouped by browser family/version. The
+bun test pins that floor: if someone adds an optional chain to it, the
+telemetry stops reaching us exactly where we would notice it.
+
+### Traps learned here
+
+- **A partial token bump must move the chunks WITH app.js.**
+  `bump_asset_token.sh app.js …` turned `frontend-hygiene`'s
+  chunk-token equality red: the three lazy chunks are referenced from
+  index.html AND from app.js's own `loadChunk()` URLs, and neither
+  moved. The tool now runs the same chunk loop `bump_frontend.sh` has
+  (whose own comment records this exact staleness: *"these went stale
+  at 2026090428 because nothing stamped app.js for them"*). The test
+  was right; the tool was incomplete.
+- **A source-shape extraction that scans the WHOLE file measures
+  whichever match comes first.** `deferred-overlays` pulled the pin
+  fetch's 25 s abort by its literal shape — ApiHealth's new fallback
+  has the same shape, earlier in the file, so the gate read 12000.
+  Now scoped to `fetchPinsBody()`, the function the test is about.
+- **An ES5 gate must strip comments and strings before it scans.**
+  console-guard's comments quote code, and the probe's payload is a
+  STRING containing the very tokens the gate looks for — a raw count
+  flags its own documentation. `legacy-browser.bun.test.js` runs a
+  small lexer (comments, strings and regex literals consumed; a
+  surviving backtick IS the failure) and token-scans what is left.
+
+Commands: `bun test public_html/tests/legacy-browser.bun.test.js` ·
+`python3 scripts/legacy_browser_check.py`.
+
+## Known Issues & Next Steps (updated 2026-12-05)
+
+Q-N82. **LEGACY READERS STILL DOWNLOAD THE PAYLOAD THEY CANNOT PARSE.**
+    (2026-12-05.) The gate hides the map; it does not stop the ~700 KB
+    gzipped defer payload from being fetched, and each ES2020 file
+    (app.js alone is ~245 KB gzipped) is then compiled, fails, and is
+    suppressed by the flag-scoped onerror. The text edition renders and
+    the reader pays for bytes that could only ever fail — the exact
+    cohort (old hardware, slow links) this change exists to help.
+    Fixing it needs the SERVER to know before it answers: UA /
+    client-hints negotiation or a split document; neither is built.
+    Related: engines older than 2015 (IE11) additionally lose the
+    ES2015+ externals (`i18n.js` has 32 `let`/`const`, analytics.js is
+    ES2015+) — the text edition is static English there, which is
+    honest but untranslated.
+
+Q-N83. **THE BUTTON CAN STILL CRASH THAT BROWSER — we removed the
+    passive trigger, not the platform bug.** (2026-12-05.) A reader on
+    Chromium ≥117 / macOS ≤10.14 who presses "Set my location" and
+    accepts the prompt gets the same SIGILL: the crash is in the
+    browser's own Core Location call, not in how we ask. The
+    workaround is the ADDRESS input beside it (manual geocode via
+    `/api/geocode` — no prompt at all), and geoip still places the
+    feed with no permission at all. Do NOT UA-sniff to hide the button:
+    the crashing builds are unofficial forks carrying ordinary version
+    strings, and `navigator.permissions.query` does not reveal the
+    crash. Q-N82's payload cost is the other half of "old browser"
+    pain.
+
+Q-N84. **globe.html HAS NO GATE.** (2026-12-05.) The ES2020 probe and
+    the legacy stylesheet live only in index.html; the 3D globe page is
+    its own document. `globe.js` carries one `??`, so a pre-ES2020
+    engine fails its parse there and the reader gets the globe page
+    with a dead script — no text edition, no notice. Impact: low (the
+    globe is a secondary view and old browsers rarely arrive at
+    /globe), but the honest fix is the same probe plus a text fallback,
+    and it is not built.
 
 Q-N80. **THE MIGRATION STILL DECLARES A FIXED BUDGET THAT NOTHING CALLS.** (2026-12-03.) `api/migrations/2026-12-02-ai-token-meter.sql` defines `ai_token_budget_daily()` returning the literal **129 239**, and that is no longer the ceiling — the live rule is `SHARE × trailing-7-day-mean daily total` in `api/src/lib/hivv-usage.ts` (System Health, 12-03). The function has **zero call sites** (verified: only its own `CREATE` mentions it), so nothing behaves wrongly today. The hazard is a reader who greps the schema, finds an authoritative-looking `RETURNS bigint` hard-coded at 129 239, concludes the dynamic rule is not in force, and "fixes" the code back to match it. Migrations are immutable history so it is deliberately not edited here; if it is ever wired up it must be made dynamic first, or it becomes a second source of truth that silently disagrees with the route. Read the live number from `/api/ai-status` → `budget`, which also carries `budget_source`.
+Q-N81. **THE LOAD GUARD'S IO THRESHOLDS ARE SET FROM A SNAPSHOT, NOT
+    FROM AN OBSERVED PAUSE/RESUME CYCLE.** (2026-12-03.) The io channel
+    shipped today with `IO_PRESSURE_HIGH = 30 %` / `IO_PRESSURE_LOW = 15 %`
+    against a measurement of **76.6 % io stall, 66.7 % iowait, 17.2 GiB of
+    swap in use** — so 30 % is comfortably below the worst state ever seen
+    here and 15 % sits between the quiet box (8.4 %) and the storm. That
+    is a reasoned placement, not a calibrated one: no pause has actually
+    fired and recovered on these numbers yet, so **the resume side is
+    untested by construction**. The risk is a threshold that is either too
+    twitchy (cycles pause on ordinary fetch I/O and the pipeline stops
+    ingesting) or too slack (it still never fires during a real storm).
+    **Next IO storm, check `logs/xyzo-load-guard.log` for a PAUSED line
+    and whether it cleared on its own**; adjust from that, and record the
+    observed pair here. Related: Q-N75 (the box is IO-bound, not
+    CPU-bound) and Q-N74 (NN writes into tables nothing reads).
 Q-N77. **THE READER-ENGAGEMENT LABEL DOES NOT EXIST YET — `news_interactions`
     RECORDED 61 029 INTERACTIONS AND LINKED ALMOST NONE OF THEM TO A STORY.**
     (2026-12-02.) This is the one thing that would make the neural network
@@ -9686,14 +9965,18 @@ Q-N77. **THE READER-ENGAGEMENT LABEL DOES NOT EXIST YET — `news_interactions`
     through to `news_articles` rather than nulling the column. See
     `docs/XYZO_PLAN_2026-12-02.md` T4.2.
 
-Q-N78. **A TEST IMPORTS A FUNCTION THAT DOES NOT EXIST — 9 errors,
-    pre-existing.** (2026-12-02.) `tests/test_nn_unit_score.py:33` does
-    `from worker.nn_infer import _unit_score`, and `_unit_score` does not
-    exist in that module (0 occurrences). All 9 tests in that file error
-    with ImportError. Verified pre-existing by stashing this session's
-    changes and re-running: the same 9 errors. Either the function was
-    removed without updating the test, or the test was written against a
-    design that never landed.
+Q-N78. ~~A TEST IMPORTS A FUNCTION THAT DOES NOT EXIST — 9 errors.~~
+    **RESOLVED 2026-12-03.** (Raised 2026-12-02.) `tests/test_nn_unit_score.py:33` did
+    `from worker.nn_infer import _unit_score`, and `_unit_score` did not
+    exist — `git log -S'def _unit_score'` across **all refs** returns
+    nothing, so it was never written in any commit of this repository
+    (commit `0348347` added the test 2026-11-14 and the helper was
+    skipped). It is written now (`unit_score()`, with `_unit_score =
+    unit_score` for the import): clamps to [0,1], non-finite → 0.5. **9/9
+    pass.** Kept as a record because the interesting part is the shape —
+    a test file that has always errored at import is not a weak gate, it
+    is no gate, and it reads as coverage to anyone scanning the summary
+    line.
 
 Q-N79. **THE SCHEDULED TRAIN RUNS WITHOUT A FROZEN EVAL SET.**
     (2026-12-02.) `xyzo-nn-train.timer` now trains daily at 04:20 and the

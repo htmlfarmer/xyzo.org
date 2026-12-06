@@ -22,10 +22,29 @@
     let id = localStorage.getItem(SESSION_KEY);
     if (!id) {
       // Quick wins: crypto.randomUUID is collision-free; Math.random isn't.
-      id = 'sess_' + crypto.randomUUID();
+      // But randomUUID is Chrome 92+/Firefox 92+/Safari 15.4+ — a browser
+      // can pass the ES2020 parse gate (Safari 13.1–15.3 does) and still
+      // NOT have it, and this line runs at MODULE LOAD: an unguarded
+      // TypeError here kills the whole analytics module, so every later
+      // event goes with it. The other randomUUID call sites in this file
+      // already guard; this one was the only bare one.
+      id = 'sess_' + (typeof crypto !== 'undefined' && crypto && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : uuidShaped());
       localStorage.setItem(SESSION_KEY, id);
     }
     return id;
+  }
+
+  // A UUID-shaped fallback from Math.random — not collision-free like
+  // randomUUID, but this is a per-browser session key that already
+  // lives in localStorage, so the weaker entropy is enough here.
+  function uuidShaped() {
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+      const r = Math.random() * 16 | 0;
+      const v = c === 'x' ? r : (r & 0x3 | 0x8);
+      return v.toString(16);
+    });
   }
 
   const sessionId = getSessionId();

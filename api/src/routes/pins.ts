@@ -1097,9 +1097,25 @@ pinsRoute.get("/pins/map", zValidator("query", MapPinsQuerySchema), async (c) =>
     // This cuts world-view cold queries from ~20s to ~3-5s.
     const lateralJoins = light ? "" : `
         LEFT JOIN LATERAL (
-          SELECT nes.event_id, ne.source_count
+          SELECT nes.event_id, ne.source_count,
+                 -- T6.5 — THE EMERGING SIGNAL. news_event_velocity holds one
+                 -- row per event (1 066 304 of them, upserted hourly by
+                 -- xyzo-trending) carrying how many SOURCES and how many
+                 -- COUNTRIES carried the story in the last 24 hours, plus its
+                 -- geographic spread in km. 315 147 events have a non-zero
+                 -- emerging_score and NOT ONE of them was ever shown to a
+                 -- reader.
+                 --
+                 -- An event's velocity row is looked up by its primary key, so
+                 -- this costs one index hit per pin, not a scan — and it is in
+                 -- the non-light branch only, so the canvas's world-view query
+                 -- (which had to drop expensive joins to get from ~20 s to
+                 -- ~3-5 s) is untouched.
+                 vex.sources_24h, vex.countries_24h,
+                 vex.geographic_spread_km, vex.emerging_score
           FROM news_event_sources nes
           JOIN news_events ne ON ne.id = nes.event_id
+          LEFT JOIN news_event_velocity vex ON vex.event_id = ne.id
           WHERE nes.article_id = a.id
           ORDER BY ne.source_count DESC
           LIMIT 1
@@ -1117,6 +1133,16 @@ pinsRoute.get("/pins/map", zValidator("query", MapPinsQuerySchema), async (c) =>
     const wordFreqCol = light ? "NULL::jsonb AS word_freq" : "a.word_freq";
     const sourceCountExpr = light ? "1" : "COALESCE(ev.source_count, 1)";
     const isTopStoryExpr = light ? "FALSE" : "(COALESCE(ev.source_count, 1) >= 20)";
+    // T6.5's emerging columns must be gated the SAME way as the two above:
+    // in light mode `lateralJoins` is the empty string, so the `ev` alias
+    // does not exist and an unconditional `ev.sources_24h` fails at PARSE
+    // time with "missing FROM-clause entry for table ev" — taking the whole
+    // light query down, which is the canvas renderer's own path
+    // (app.js:9763) and the api_watchdog probe that hits it every 2 min.
+    // Shipped once, caught by the watchdog's own 2-minute cadence.
+    const emergingExpr = light
+      ? "NULL::int AS sources_24h, NULL::int AS countries_24h, NULL::numeric AS geographic_spread_km"
+      : "ev.sources_24h, ev.countries_24h, ev.geographic_spread_km";
 
     const query = `
       WITH ranked_articles AS (
@@ -1153,7 +1179,7 @@ pinsRoute.get("/pins/map", zValidator("query", MapPinsQuerySchema), async (c) =>
          deterministic and materially cheaper (10.5-15.8 s -> 7.2-9.8 s).
          maxPerLocation never had any effect: the outer filter subsumed it,
          so the map has always shown exactly ONE article per event/location. */
-      SELECT id, article_id, source_type, title, lat, lng, location_precision, confidence_score, status, category, published_at, created_at, updated_at, canonical_url, image_url, word_freq, source_count, event_id, is_top_story, auto_categorize_method, place_name, source_country
+      SELECT id, article_id, source_type, title, lat, lng, location_precision, confidence_score, status, category, published_at, created_at, updated_at, canonical_url, image_url, word_freq, source_count, sources_24h, countries_24h, geographic_spread_km, event_id, is_top_story, auto_categorize_method, place_name, source_country
       FROM (
         SELECT p.id, NULL::bigint AS article_id, p.source_type, p.title,
                ST_Y(p.location::geometry) AS lat, ST_X(p.location::geometry) AS lng,
@@ -1163,6 +1189,15 @@ pinsRoute.get("/pins/map", zValidator("query", MapPinsQuerySchema), async (c) =>
                ed.image_url AS image_url,
                NULL::jsonb AS word_freq,
                1 AS source_count,
+               -- T6.5: the pins leg has no event join, so the emerging columns
+               -- are NULL here. A UNION needs the SAME NUMBER of columns in
+               -- both legs — omitting them from this one broke /api/pins/map
+               -- outright with "each UNION query must have the same number of
+               -- columns", which is the kind of error that only appears on the
+               -- first request after deploy.
+               NULL::int AS sources_24h,
+               NULL::int AS countries_24h,
+               NULL::numeric AS geographic_spread_km,
                NULL::bigint AS event_id,
                FALSE AS is_top_story,
                NULL::text AS auto_categorize_method,
@@ -1185,6 +1220,7 @@ pinsRoute.get("/pins/map", zValidator("query", MapPinsQuerySchema), async (c) =>
                a.image_url,
                ${wordFreqCol},
                ${sourceCountExpr} AS source_count,
+               ${emergingExpr},
                a.article_event_id AS event_id,
                ${isTopStoryExpr} AS is_top_story,
                a.auto_categorize_method,
@@ -1305,6 +1341,12 @@ pinsRoute.get("/pins/map", zValidator("query", MapPinsQuerySchema), async (c) =>
         image_url: r.image_url,
         word_freq: r.word_freq || null,
         source_count: Number(r.source_count) || 1,
+        // T6.5 — how far this story has spread in the last 24 hours. NULL in
+        // light (canvas) mode, where the expensive joins are skipped by design.
+        sources_24h: r.sources_24h != null ? Number(r.sources_24h) : null,
+        countries_24h: r.countries_24h != null ? Number(r.countries_24h) : null,
+        geographic_spread_km:
+          r.geographic_spread_km != null ? Number(r.geographic_spread_km) : null,
         auto_categorize_method: r.auto_categorize_method || null,
         published_at: new Date(r.published_at).toISOString(),
         created_at: new Date(r.created_at).toISOString(),

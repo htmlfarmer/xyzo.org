@@ -20723,6 +20723,33 @@
       "region": "unknown",
       "enabled": true,
       "homepage_url": "https://hushread.com/"
+    },
+    {
+      "name": "The Guardian",
+      "feed_url": "https://www.theguardian.com/rss",
+      "country": "TR",
+      "language": "en",
+      "region": "unknown",
+      "enabled": true,
+      "homepage_url": "https://www.theguardian.com/uk"
+    },
+    {
+      "name": "Guarantee News",
+      "feed_url": "https://www.guaranteenews.com/feed",
+      "country": "TR",
+      "language": "en",
+      "region": "unknown",
+      "enabled": true,
+      "homepage_url": "https://www.guaranteenews.com"
+    },
+    {
+      "name": "BEL-ABBES INFO",
+      "feed_url": "https://bel-abbes.info/feed",
+      "country": "DZ",
+      "language": "en",
+      "region": "unknown",
+      "enabled": true,
+      "homepage_url": "https://bel-abbes.info"
     }
   ]
 }

@@ -1,0 +1,9 @@
+[Unit]
+Description=Create the xyzo runtime lock directory
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/usr/bin/mkdir -p /run/xyzo
+ExecStart=/bin/true
+[Install]
+WantedBy=multi-user.target

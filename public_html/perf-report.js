@@ -134,17 +134,48 @@
   // every pixel of every layer is being painted by the CPU, which is
   // exactly the regime where an animated layer over fifteen overlays
   // costs ~17 ms a frame (measured 2026-11-14).
+  //
+  // TWO CONSOLE LINES THIS USED TO PRINT, and both are gone:
+  //
+  //  1. "WEBGL_debug_renderer_info is deprecated in Firefox and will be
+  //     removed. Please use RENDERER." — Firefox prints that the moment
+  //     the extension is REQUESTED, so the extension is never requested
+  //     there. gl.RENDERER is the replacement the warning itself names,
+  //     and it is read first everywhere.
+  //  2. "WebGL context was lost." — Firefox prints that for
+  //     WEBGL_lose_context.loseContext(), which this used to call to
+  //     hand the GPU context back. A reader's console must not carry
+  //     our housekeeping, so the context is released by DROPPING it:
+  //     the drawing buffer is cleared at once (the canvas is resized to
+  //     0×0) and the context itself is small and the browser collects
+  //     it.
+  //
+  // The unmasked name is still worth having where the browser gives it
+  // away without a warning: Chrome masks gl.RENDERER to "WebKit WebGL"
+  // but still answers the extension, so there — and ONLY there — one
+  // extension call is made, and only when gl.RENDERER came back masked.
+  // Firefox masks gl.RENDERER to a constant and has deprecated the
+  // extension, so on Firefox the column says what the browser says and
+  // nothing is asked for.
+  const MASKED_RENDERERS = /^(mozilla|webkit webgl|google inc\.?)$/i;
   function gpuName() {
     try {
       const c = document.createElement("canvas");
       const gl = c.getContext("webgl") || c.getContext("experimental-webgl");
       if (!gl) return null;
-      const dbg = gl.getExtension("WEBGL_debug_renderer_info");
-      const name = dbg
-        ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)
-        : gl.getParameter(gl.RENDERER);
-      const lose = gl.getExtension("WEBGL_lose_context");
-      if (lose) lose.loseContext();
+      let name = null;
+      try { name = gl.getParameter(gl.RENDERER); } catch (_) {}
+      // Firefox deprecated the extension, so it is asked ONLY in the
+      // browsers that still answer it without a warning.
+      const firefox = /Firefox|FxiOS/.test(navigator.userAgent || "");
+      if (!firefox && (!name || MASKED_RENDERERS.test(String(name).trim()))) {
+        try {
+          const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+          if (dbg) name = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+        } catch (_) {}
+      }
+      // Release the drawing buffer without the noisy forced loss.
+      try { c.width = 0; c.height = 0; } catch (_) {}
       return name ? String(name).slice(0, 160) : null;
     } catch (_) {
       return null;

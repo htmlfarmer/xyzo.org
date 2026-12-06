@@ -39,6 +39,19 @@ Run
 from __future__ import annotations
 
 import argparse
+import os
+
+
+def _distilbert():
+    """The vendored encoder path (T3.1) — local first, never a download.
+    
+    Resolve() falls back to the Hub id, which is right for INFERENCE
+    (a missing copy is a deploy problem, not a reason to stop
+    predicting) but never downloads silently: if the Hub is also
+    unreachable the caller sees a normal load error.
+    """,
+    from .model_paths import resolve
+    return resolve("distilbert-base-nli-stsb-mean-tokens")
 import hashlib
 import json
 import logging
@@ -59,7 +72,53 @@ from .db import connect
 
 log = logging.getLogger("xyzo.nn_infer")
 
-DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+# ONE device policy for the whole repo — see worker/model_paths.pick_device,
+# which records why it is CPU by default and why there must not be two of it.
+from .model_paths import pick_device as _pick_device
+
+DEVICE = _pick_device(torch)
+
+
+def unit_score(value, default: float = 0.5) -> float:
+    """Clamp a model score into [0, 1] - and make it a NUMBER.
+
+    WRITTEN BECAUSE THE TESTS EXISTED AND THE FUNCTION DID NOT.
+    tests/test_nn_unit_score.py was added 2026-11-14 (commit 0348347) against
+    a helper that has never existed in any commit of this repository - nine
+    tests, all erroring with ImportError, for a month. The test file is right
+    and the function is what was missing; the two failure modes it documents
+    are real:
+
+      (1) A COSINE THAT OVERSHOOTS 1.0 - 1.0000001192092896 - which the
+          nn_event_pair_predictions_score_check constraint rejects, so the
+          event-matching INSERT failed for every pair of identical headlines:
+          exactly the pairs the matcher cares most about.
+
+      (2) A SCORE THAT IS NOT FINITE - NaN - which PostgreSQL accepts happily
+          into a double precision column. It never errors; it just poisons
+          every reader, because COALESCE does not replace NaN.
+
+    The default is 0.5 because that is what COALESCE(nn_r.score, 0.5) in the
+    leaderboard falls back to: a missing score and a non-finite score must
+    read the same, or the two halves of one number disagree.
+    """
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return float(default)
+    if v != v:  # NaN - the only value that is not equal to itself
+        return float(default)
+    if v == float("inf") or v == float("-inf"):
+        return float(default)
+    if v < 0.0:
+        return 0.0
+    if v > 1.0:
+        return 1.0
+    return v
+
+
+# The tests import this name from the module.
+_unit_score = unit_score
 MODEL_DIR = Path(os.environ.get("XYZO_MODEL_DIR", "/var/www/vhosts/xyzo.org/data/nn_models"))
 EMBEDDING_DIM = 16
 INFER_BATCH = 200
@@ -256,7 +315,7 @@ def _encode_texts(texts: list[str]) -> list[torch.Tensor]:
     # Try GPU sentence-transformers first
     try:
         from sentence_transformers import SentenceTransformer
-        st_model = SentenceTransformer("distilbert-base-nli-stsb-mean-tokens", device=DEVICE)
+        st_model = SentenceTransformer(_distilbert(), device=DEVICE)
         with torch.no_grad():
             embs = st_model.encode(texts, convert_to_numpy=True, show_progress_bar=False)
             embs = torch.from_numpy(embs).float()
@@ -269,7 +328,7 @@ def _encode_texts(texts: list[str]) -> list[torch.Tensor]:
     # Fallback: use sentence-transformers on CPU (smaller, ~80MB)
     try:
         from sentence_transformers import SentenceTransformer
-        cpu_model = SentenceTransformer("distilbert-base-nli-stsb-mean-tokens", device="cpu")
+        cpu_model = SentenceTransformer(_distilbert(), device="cpu")
         with torch.no_grad():
             embs = cpu_model.encode(texts, convert_to_numpy=True, show_progress_bar=False)
             embs = torch.from_numpy(embs).float()
@@ -513,6 +572,19 @@ def infer_ranking(limit: int = INFER_BATCH, dry_run: bool = False) -> dict:
 
     with connect() as conn:
         cur = conn.cursor()
+        # SESSION BUDGET (same shape as nn_features.snapshot).
+        # The pool default is a 60 s statement_timeout and this query - a
+        # GROUP BY over every article fetched in the last 24 hours, joined
+        # to five left-joins - exceeds it, so infer_ranking reported
+        # QueryCanceled while article_understanding in the same run had
+        # already succeeded. One worker, a bounded work_mem, no JIT, and
+        # ten minutes of headroom; RESET before the pooled connection is
+        # released so the next borrower does not inherit them.
+        conn.execute("SET statement_timeout = '600s'")
+        conn.execute("SET max_parallel_workers_per_gather = 1")
+        conn.execute("SET work_mem = '96MB'")
+        conn.execute("SET jit = off")
+
         cur.execute("""
             WITH event_stats AS (
                 SELECT
@@ -528,7 +600,9 @@ def infer_ranking(limit: int = INFER_BATCH, dry_run: bool = False) -> dict:
             SELECT a.id AS article_id, a.title, a.event_type, a.published_at,
                    s.reliability_score AS source_quality,
                    l.lat AS event_lat, l.lng AS event_lng, l.country AS event_country,
-                   ev.velocity_clicks, ev.velocity_views, ev.accel_clicks,
+                   ev.sources_1h, ev.articles_1h, ev.sources_24h,
+                   ev.countries_1h, ev.countries_24h,
+                   ev.geographic_spread_km, ev.emerging_score, ev.velocity_score,
                    COALESCE(est.event_source_count, 0) AS event_source_count,
                    COALESCE(est.geographic_spread, 0) AS geographic_spread,
                    sess.topic_interest, sess.country_interest,
@@ -537,8 +611,8 @@ def infer_ranking(limit: int = INFER_BATCH, dry_run: bool = False) -> dict:
                    sess.last_seen_lat AS user_lat, sess.last_seen_lng AS user_lng,
                    sess.high_zoom_views, sess.avg_zoom_depth,
                    sess.zoom_view_duration_ms, sess.unique_cities_viewed,
-                   zi.zoom_weighted_score AS city_zoom_score,
-                   zi.view_count AS city_view_count,
+                   -- city_zoom_score / city_view_count removed with the join:
+                   -- nn_zoom_city_interest holds 0 rows (see nn_features).
                    COALESCE(lg.gap_score, 0) AS coverage_gap_score,
                    COALESCE(lg.source_count, 0) AS country_source_count
             FROM news_articles a
@@ -547,13 +621,14 @@ def infer_ranking(limit: int = INFER_BATCH, dry_run: bool = False) -> dict:
             LEFT JOIN news_events e ON e.id = aes.event_id
             LEFT JOIN event_stats est ON est.event_id = e.id
             LEFT JOIN news_locations l ON l.id = e.primary_location_id
-            LEFT JOIN nn_event_velocity ev ON ev.event_id = e.id
-                AND ev.snapshot_at > now() - interval '6 hours'
+                        LEFT JOIN news_event_velocity ev ON ev.event_id = e.id
+            -- Same table as nn_features.snapshot_ranking: nn_event_velocity
+            -- holds 0 rows, so every velocity feature would be NULL here
+            -- while the model was TRAINED on news_event_velocity values.
+            -- news_event_velocity has one row per event (upserted hourly),
+            -- so no snapshot window is needed.
             LEFT JOIN nn_v_session_features_latest sess ON TRUE
-            LEFT JOIN nn_zoom_city_interest zi
-                ON zi.session_id = sess.session_id
-                AND zi.city_name = l.country
-                AND zi.snapshot_at > now() - interval '6 hours'
+            -- nn_zoom_city_interest holds 0 rows; see nn_features.snapshot_ranking.
             LEFT JOIN LATERAL (
                 SELECT DISTINCT ON (country_code)
                     country_code, gap_score, source_count
@@ -565,19 +640,26 @@ def infer_ranking(limit: int = INFER_BATCH, dry_run: bool = False) -> dict:
             WHERE a.status = 'extracted'
               AND a.fetched_at > now() - interval '24 hours'
             GROUP BY a.id, s.id, l.lat, l.lng, l.country,
-                     ev.velocity_clicks, ev.velocity_views, ev.accel_clicks,
+                     ev.sources_1h, ev.articles_1h, ev.sources_24h,
+                     ev.countries_1h, ev.countries_24h,
+                     ev.geographic_spread_km, ev.emerging_score, ev.velocity_score,
                      est.event_source_count, est.geographic_spread,
                      sess.topic_interest, sess.country_interest,
                      sess.total_interactions, sess.unique_sources,
                      sess.last_seen_lat, sess.last_seen_lng,
                      sess.high_zoom_views, sess.avg_zoom_depth,
                      sess.zoom_view_duration_ms, sess.unique_cities_viewed,
-                     zi.zoom_weighted_score, zi.view_count,
                      lg.gap_score, lg.source_count
             ORDER BY a.fetched_at DESC
             LIMIT %s
         """, (limit,))
         rows = list(cur.fetchall())
+        for _setting in ('statement_timeout', 'max_parallel_workers_per_gather', 'work_mem', 'jit'):
+            try:
+                conn.execute('RESET ' + _setting)
+            except Exception:
+                pass
+
 
     if not rows:
         return {"scored": 0}

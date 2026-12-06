@@ -209,3 +209,47 @@ describe("GET /api/pins/stats", () => {
     expect(body.latest_timestamp).toBeTruthy();
   });
 });
+// ── THE LIGHT QUERY MUST PARSE (2026-12-03) ─────────────────────────────────
+//
+// `light=1` is the CANVAS RENDERER'S OWN PATH — app.js:9763 uses it for
+// every world-view pin fetch — and it is also what api_watchdog probes every
+// two minutes. In light mode `lateralJoins` is the empty string, so the `ev`
+// alias does not exist; adding `ev.sources_24h` to the SELECT unconditionally
+// (T6.5's emerging columns) failed at PARSE time with
+//
+//     missing FROM-clause entry for table "ev"
+//
+// and took the whole light query down. The non-light path kept working, so
+// nothing in the feature's own verification noticed — the watchdog's
+// 2-minute cadence was what surfaced it, 31 times before anyone looked.
+//
+// The gate is the STATUS: a parse error is a 500, not an empty list.
+describe("GET /api/pins/map light mode", () => {
+  beforeEach(async () => { await truncateAll(); pinsCache.clear(); });
+
+  test("parses with the light branch (no ev alias in scope)", async () => {
+    const app = new Hono();
+    app.route("/api", pinsRoute);
+    const res = await app.request("/api/pins/map?bbox=-180,-85,180,85&limit=5&light=1");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.error).toBeUndefined();
+    expect(Array.isArray(body.pins)).toBe(true);
+    // Light skips the expensive joins BY DESIGN, so the emerging columns
+    // must be present-but-null rather than absent or exploding.
+    for (const p of body.pins) {
+      expect("sources_24h" in p).toBe(true);
+    }
+  });
+
+  test("the full query still parses and can carry the emerging columns", async () => {
+    const app = new Hono();
+    app.route("/api", pinsRoute);
+    const res = await app.request("/api/pins/map?bbox=-180,-85,180,85&limit=5");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.error).toBeUndefined();
+    expect(Array.isArray(body.pins)).toBe(true);
+  });
+});
+

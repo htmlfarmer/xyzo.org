@@ -1,0 +1,11 @@
+[Unit]
+Description=Run NN Batch Link Generator every 15 minutes
+After=xyzo-nn-infer.timer
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

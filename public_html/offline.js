@@ -503,6 +503,14 @@
   }
 
   function watchBoot() {
+    // LEGACY MODE (the ES2020 gate in index.html's <head>): the map is
+    // never going to start here — app.js cannot even be parsed by this
+    // engine — so the probe could only ever answer "the map didn't
+    // load", which is a LIE about a page that is deliberately showing
+    // its text edition. The flag is set in <head>, before any defer
+    // script runs, so it is already known by the time init() arms this.
+    if (window.__xyzoLegacy) return;
+
     // Only on a page that HAS a map element. Any other page loaded
     // offline.js (there is none today) would otherwise be told, forever,
     // that its map failed to load.
