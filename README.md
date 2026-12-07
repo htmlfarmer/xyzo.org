@@ -12883,7 +12883,7 @@ Q-N87. **THE API TEST SUITE IS LOAD-SENSITIVE, AND THE FIX IS NOT IN
     `ai-grounding`'s *"the answer is grounded in real, citable stories"*,
     is Q-N74 and is data-dependent by design.
 
-Q-N88. **ONE FILE ON THIS BOX STILL HOLDS THE OLD CREDENTIAL — BY
+Q-N89. **ONE FILE ON THIS BOX STILL HOLDS THE OLD CREDENTIAL — BY
     DECISION.** (2026-12-07.) `~/backups/xyzo-pre-history-rewrite-20261206-1019.bundle`
     (2.3 GB) is the pre-rewrite snapshot and the **only** remaining copy
     of the old history, so it still contains the value that
