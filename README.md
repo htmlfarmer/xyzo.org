@@ -52,6 +52,26 @@ A close-out is **"the docs match the code and the tests are green"** —
 not "I remember what I did". The README is written *during* the change,
 not reconstructed afterwards.
 
+**Latest run (2026-12-07, THE NEON-GREEN AGONIC LINE + THE 2D <-> 3D
+ROUND TRIP — the close-out):** frontend **2093 pass / 0 fail** (121 files),
+including the new **view-round-trip.bun.test.js (20)** — the shared
+`#39ff14` ink read from `ramp-styles.js` by BOTH views (and asserted to
+exist in NEITHER of them), the flat map's `special === "agonic"` test and
+the globe's `["==", ["get","special"], "agonic"]`, the
+`markers=on|off` grammar (parse strictly, write ALWAYS, apply BEFORE the
+first pin fetch, `persist: false` so a link cannot rewrite the reader's
+own choice), the `magfield=<component>:<mode>` grammar (parse, write
+only when the overlay is ON, apply BEFORE the overlay is enabled, one
+store shared by both views), and the globe's story-popup link going
+through the same `XYZO_HANDOFF.flatHref` bridge as the back button.
+**One existing gate changed in the same edit it had to change in:**
+`view-handoff.bun.test.js`'s exact-literal `GLOBE_OWNED_PREFIXES`
+assertion (`magfield=` joined the list — AGENTS asks for that one
+explicitly). The worker's green-free ramp gate
+(`test_no_stop_on_the_ramp_is_green`) is **asserted to still exist** —
+the neon green is a LINE INK, never a ramp stop. Tokens **202612071851**
+for every frontend asset (`bump_frontend.sh`).
+
 **Latest run (2026-12-05, OLDER BROWSERS — the crash, the gate, the
 text edition — the close-out):** frontend **2058 pass / 0 fail** (119
 files), including the new **legacy-browser.bun.test.js (21)** — the
@@ -790,6 +810,7 @@ Full-codebase review was completed 2026-09-26. See:
 
 | Area | Status | What it was |
 |---|---|---|
+| 🧭 **THE ZERO-DECLINATION LINE WAS NOT NEON GREEN, AND A 2D ↔ 3D ROUND TRIP LOST THE SETTINGS** | ✅ fixed (12-07) | Two owner asks. **(1) THE AGONIC LINE.** "make the zero magnetic-declination line bright neon green like NOAA's historical-declination chart" — https://www.ncei.noaa.gov/maps/historical-declination/ (NOAA uses green for agonic/zero, red for positive/east, blue for negative/west). The line is now **`#39ff14` in BOTH views**. **THE INK IS A LINE INK, NOT A RAMP STOP** — the wash ramp must stay green-free, because a neon-green PLATEAU in a diverging ramp reads as "green on both sides of zero" and the ΔD plateau covers 52 % of the globe (the map looked like a green ball); the worker's `test_no_stop_on_the_ramp_is_green` gate still owns that rule and is untouched. **ONE hex, in the module both pages load** (`ramp-styles.js` → `RampStyles.MAG_AGONIC_INK`): two copies would be two answers to "what colour is the agonic line?" and they would drift. **ONLY the agonic line** — the aclinic line (inclination zero) and the no-change line (ΔD zero) are landmarks of DIFFERENT fields, so they keep their cyan zero-glow. The 2D paints it on `special === "agonic"`; the 3D globe keys on the GeoJSON's own `special` property (it used to key on `level === 0`, which is not the same thing) and falls back to the old expression if the shared module is absent. **(2) THE ROUND TRIP.** "when we click 'back to the map' (meaning 2d view) it should keep the same settings as the 3d or if we click 2d to 3d it should keep the same settings". **THREE SETTINGS WERE LOST, each for a different reason.** **`markers=on|off`** — the globe had ALWAYS written this segment and the flat map did not know it AT ALL: it parsed nothing, so a link saying `markers=off` opened a map with every pin on, and then `getMapHash()` rewrote the URL without the segment, so the setting was gone within milliseconds of the page loading. The flat map now parses it **strictly** (`/^markers=(on|off)$/`), **always writes it**, and applies it **BEFORE the first pin fetch** — `fetchPinsForViewport()` no-ops when every marker-ish mode is off, so a `markers=off` link must be honoured before the fetch or it pays for 2,000 pins it will throw away. The reader's OWN toggle is persisted under `xyzo.markers` so a bare revisit restores it, and a link is applied with `persist: false` (a LINK IS A VIEW, not a settings change). **`magfield=<component>:<mode>`** (D/F/H/I × main field | change per year) — the two views draw DIFFERENT CHARTS: the flat map persisted its choice in `xyzo.magComponent`/`xyzo.magMode`, the globe kept its own copy inside `xyzo.globe.settings`, so the two stores could never see each other and a reader who set "Total force" in 2D opened the globe on DECLINATION. The field now travels in the link (like the isobar step and the basin level), is applied **BEFORE the overlay is enabled** (it decides WHICH FILE is fetched), and both views share the flat map's own store keys — the same pattern the soil property follows — with the globe writing them back so a 3D choice becomes the 2D choice. The globe reads the link's field **at module scope**: read after the `meta.json` fetch, the hash writer could win the race and stamp `d:main` into a link that had asked for `f:sv`. **THE GLOBE'S STORY POPUP DROPPED EVERY OVERLAY** — its "Open on the flat map" link was a hard-coded `https://xyzo.org/#lat,lng,8/pin=id`, so a reader who set up a magnetic chart in 3D and clicked a story arrived at a bare flat map. It now goes through the SAME bridge the back button uses (`XYZO_HANDOFF.flatHref`), with the pin's position and id on top, and flushes the globe's hash first (the writer is debounced 250 ms). Pinned by **`view-round-trip.bun.test.js` (20, new)** — the agonic ink in both views, the shared store, the segment grammar, the ordering — and `view-handoff.bun.test.js`'s exact-literal `GLOBE_OWNED_PREFIXES` assertion updated for `magfield=`. Frontend **2093 pass / 0 fail**. |
 | 🗑️ **"↺ CLEAR" LEFT THE WIND-SPEED FIELD, CAPE, THE POPULATION WASH AND THE CITY NAMES ON THE MAP — while the URL said the map had no overlays at all** | ✅ fixed (12-05) | Owner, on their own fifteen-overlay link: *"when i have this map … and click clear.. for some reason 'wind speed' is still kept as an option even though i wanted to clear it to the base map??? or sometimes it keeps the others"*. **TWO defects, both reproduced with Playwright against the live page.** **(1) THE REMOVAL HALF READ THE WRONG SET.** `applySavedStyle()`'s removal half asked `_activeOverlayNames` — the tracking Set the layers control's `overlayadd` event fills. But **nine layer modules restore THEMSELVES** from their own `localStorage` key inside `init()` (the field-layer family — wind-speed, CAPE, IVT, wave, relief, population, HWSD — plus city-labels), and `init()` runs **BEFORE the layers control exists**, so `overlayadd` never fires for them and the Set never learns they exist. **MEASURED** with `xyzo.windSpeedLayer=1`, `xyzo.capeLayer=1`, `xyzo.populationLayer=1` and `xyzo.cityLabels=1`: a Clear left **all four** on the map while the hash read `#14.6048,10.8984,3/density=max` — **the picture and the link disagreed**, and the reader was told the map was clear while four layers were still drawing over it. The fix reads **THE MAP** (`map.hasLayer`) — the rule the boot-time enumeration gate in `_restoreMapView()` already followed. **(2) THE BOOT'S STAGED OVERLAYS OUTLIVED THE CLEAR.** The boot stages a link's overlays so the MARKERS paint first (the pin query can take 30–90 s to settle); a Clear while that queue still held the fifteen removed nothing — they were not on the map yet — and the queue then **released them a minute later**: the map said "clear" and then was not. **MEASURED: Clear 3 s into the load → every overlay came back**, in Chromium and in Firefox. Every state apply now cancels the queue (`cancelStagedOverlayAdds()`); the boot plan is the ONE caller that leaves it alone, because the `?base=&overlay=` query params are staged in the same breath. Pinned by `clear-overlays.bun.test.js` (**9**, mutation-checked: the pre-fix code fails 3 of them). |
 | 🔇 **THE PERFORMANCE PROBE PRINTED TWO FIREFOX WARNINGS IN EVERY READER'S CONSOLE** | ✅ fixed (12-05) | Owner: *"WEBGL_debug_renderer_info is deprecated in Firefox and will be removed. Please use RENDERER. perf-report.js:142:22 / WebGL context was lost. perf-report.js:147:22"*. Both are Firefox's, and both are **our** file's lines in the reader's console on **every page load**: Firefox prints the first the moment the deprecated extension is **REQUESTED**, and the second for `WEBGL_lose_context.loseContext()`. The probe now reads **`gl.getParameter(gl.RENDERER)`** — the replacement the warning itself names — and asks for the unmasked extension **only where the browser still answers it without a warning** (Chrome masks `gl.RENDERER` to "WebKit WebGL" but still answers the extension), **never in Firefox**, which has deprecated it. The context is released by **dropping it** (the canvas is resized to 0×0) instead of being force-lost — a reader's console must not carry our housekeeping — and it is created **ONCE per page load** (the renderer does not change), so a machine with no WebGL at all prints one line instead of four. Pinned by `perf-report.bun.test.js` (**22**, mutation-checked: the pre-fix code fails 3 of them). |
   | 💥 **A READER'S BROWSER CRASHED ON THE FIRST VISIT — and anyone with an older browser got a dead screen** | ✅ fixed (12-05) | Owner: *"my friend has an old mac … chromium crashes when it asks for location"*. Two defects: `resolveLiveHome()` called `getCurrentPosition` **one second after load, with no gesture**, and accepting that prompt on **Chromium ≥117 running macOS ≤10.14** (an unofficial build — Chrome 116 was the last official one for 10.13/10.14) reaches `-[CLLocationManager requestWhenInUseAuthorization]`, an API macOS only gained in **10.15** (Apple docs) → SIGILL; and app.js is **ES2020** (350 `?.` + 128 `??`), so a browser that predates it cannot even parse the map. **The passive prompt is gone** (geolocation is the "Set my location" BUTTON's job — a real gesture, which is what both the crash and the reader needed), and an **ES5 probe in `<head>`** compiles one ES2020 expression: on SyntaxError it sets `window.__xyzoLegacy` + the `xyzo-legacy` class, an **inline** stylesheet (styles.css is async — only an inline sheet dresses the first paint) keeps `#text-fallback` visible, hides every piece of map chrome and shows an honest `#legacy-notice`. Three runtime-API guards for the cohort that PASSES the probe and still predates the API: `AbortSignal.timeout` (Chrome 80–115 — the throw sat inside ApiHealth's `try`, so the catch COUNTED it as a health-check failure: a false *"Live data is unavailable"* banner on a healthy site), `crypto.randomUUID` (Safari 13.1–15.3 — the bare call at module load killed ALL analytics, not one event), `createImageBitmap` (Safari <15.4 — the Köppen overlay blanked silently inside its try). `console-guard.js` rewritten **ES5 with XLog defined FIRST**; `offline.js`'s boot probe stands down in legacy mode, or it would announce *"The map didn't load"* over a page that deliberately shows its text edition. **Measured live** by the new `scripts/legacy_browser_check.py` (3 runs): control → map boots, **0 geolocation calls**; legacy sim → text edition + notice, chrome hidden, **no** false boot notice; app.js blocked WITHOUT the flag → the boot notice **appears** (so run 2's pass cannot be a broken notice). Pinned by `legacy-browser.bun.test.js` (21). |
@@ -1460,7 +1481,7 @@ same licence, same gate, whose tolerances are **0.4 / 0.25 / 0.6** again
 | 🟫 Soil type (HWSD v2.2) | FAO & IIASA Harmonized World Soil Database v2.2 (~1 km, 30 arc-second, 34 WRB groups) | CC BY 4.0 | Hotlinked WMTS (no local copy to gate) — but the 34-class table is pinned against the service's own `GetLegendGraphic` by `hwsd-layer.bun.test.js`, and the probe reports "unknown colour" instead of guessing when a pixel matches no published swatch |
 | 🌾 Cropland (ESA) | ESA WorldCover 10 m | CC BY 4.0 | `scripts/cropland_build.py::verify()` — North China Plain, US corn belt |
 | 🪨 Geology | Macrostrat carto tiles | CC BY 4.0 | Hotlinked polygons, probe reads unit/age/lithology |
-| 🧭 Magnetic field | NOAA/BGS WMM2025 | Public domain | `worker/magmap.py::verify()` — NOAA's own ~100 published test points across **D, I, X/Y/Z, F, H and all four annual rates** (D/I to 0.005°, F/H to 0.0007 nT), plus the relationship gates: F ≥ H ≥ 0, F ≥ \|Z\|, the ramp brackets every cell the wash paints, and no plane overflows Int16. **Line files re-cut 11-29** with the grid-aware merge tolerance (one cell, not a 0.25° floor on a 1° grid) — same source, same licence, same gate; see *The merge tolerance follows the grid* below. |
+| 🧭 Magnetic field | NOAA/BGS WMM2025 | Public domain | `worker/magmap.py::verify()` — NOAA's own ~100 published test points across **D, I, X/Y/Z, F, H and all four annual rates** (D/I to 0.005°, F/H to 0.0007 nT), plus the relationship gates: F ≥ H ≥ 0, F ≥ \|Z\|, the ramp brackets every cell the wash paints, and no plane overflows Int16. **Line files re-cut 11-29** with the grid-aware merge tolerance (one cell, not a 0.25° floor on a 1° grid) — same source, same licence, same gate; see *The merge tolerance follows the grid* below. **THE AGONIC (ZERO-DECLINATION) LINE IS NOW NEON GREEN (`#39ff14`), in BOTH the 2D map and the 3D globe** — the ink NOAA's own historical-declination chart uses for it. **NO DATA, NO LICENCE AND NO ATTRIBUTION MOVED**: the change is a LINE INK in `ramp-styles.js` (`RampStyles.MAG_AGONIC_INK`), and the WASH ramp is deliberately untouched — a neon-green PLATEAU reads as "green on both sides of zero" and the ΔD plateau covers 52 % of the globe, so `worker/tests/test_magmap.py::test_no_stop_on_the_ramp_is_green` still fails any ramp stop with `g > r and g > b`. See *The agonic line is NEON GREEN* below. |
 | 🌊 Hydrological basins | **FAO (HydroSHEDS / Hydro1K) — two sources:** the 2012 "Major hydrological basins of the world" (235 named basins) and the 2022 "Hydrological basins of the world" (**281 internally drained sub-basins**, `TO_BAS = -888` — a column only the 2022 file has) | CC BY-SA 4.0 (both) | `scripts/basin_build.py::verify()` — **per level**: major/detailed get **15** place probes and a 40–200 M km² total; internal/internal-detailed get **14** (Sahara, Aral, Balkhash, Dasht-e Kavir, Qinghai, Turpan, Lop Nur, Gobi, Great Salt Lake, Lake Frome, Borkou, Kyzylkum, Omuramba Ovambo, Egyptian desert) and — **since the internal levels became `MAJOR ∪ INTERNAL` (516 features, 140–180 M km²)** — a **500–540** feature count. The old **every-feature-is-`interior`** check could not survive a deliberately mixed level, so it is **`min_kind=("interior", 270)`**: the same teeth (a `TO_BAS` filter that selected nothing leaves 8 interior features, one that selected everything leaves 8,076 — both fail the count range, and `min_kind` independently fails "the 281 are not present"). The **place probes now accept a point contained by ANY basin**, because the union overlaps — a Sahara point sits inside both a coarse major basin and a fine endorheic one, and first-hit-wins would reject a correct build on file order alone (for the major levels nothing overlaps, so behaviour there is unchanged). **No source, no licence and no attribution moved**: still FAO/HydroSHEDS, still CC BY-SA 4.0, still two source zips — only what is published *from* them changed |
 | 🌊 **Rivers (FAO 2026)** | **FAO AQUASTAT — "Rivers (Global, edition 2026)", from HydroRIVERS (HydroSHEDS)** — every river reach on Earth with a catchment of 10 km² or an average flow of 0.1 m³/s. **The lines are rendered from our OWN copy of the network below z4** (the whole edition — 8,477,883 reaches — was paged out of the publisher's WFS and rendered into a static PNG pyramid **at each offered line thickness — `tiles/` (1×), `w2/`, `w3/`, `w5/`, 1,364 tiles and ~115 MB each, 5,456 in all**; see `scripts/river_network_fetch.py` and `scripts/river_tiles_build.py --scale`), and above z4 they come from the publisher's own WMS (`data.apps.fao.org/map/gsrv/gsrv1/aquamaps/wms`, layer `river_network`) through our caching proxy — the network is more than a million reaches and cannot be shipped as data | **CC BY 4.0** (attribution required — it is printed in the map's attribution bar) | `scripts/river_network_build.py::verify()` — the **six great rivers are probed against the SOURCE geometry** (the Amazon within 0.08°, the Nile 0.03°, the Congo 0.03°, the Yangtze 0.10°, the Danube 0.11°, the Mississippi 0.04°), the **four detail levels must draw four DIFFERENT pictures** (measured 38 KB / 73 KB / 144 KB / 226 KB over the lower Amazon), and the **published style's gap is confirmed every build**: a GetMap for the reaches of order 7 and finer comes back with **zero opaque pixels** under the publisher's own style, while our SLD draws them. **All four thickness pyramids are gated by `river_tiles_build.py --verify-only --scale 1,2,3,5`** (every tile present) and by `tests/test_river_tiles_scale.py` (the drawn stroke really is N× as thick) |
 | 🤝 Facebook friendships | NOAA SOS Explorer | Public domain | `scripts/facebook_build.py::verify()` — source + tile gates, 13 probes |
@@ -3585,6 +3606,52 @@ the high end is bright enough to read as "strong". Stops are given as
 *fractions* of the range and converted to absolute values in the worker,
 so the browser interpolates in the field's own units without arithmetic of
 its own — same reason the diverging plateau is fixed in absolute units.
+
+### The agonic line is NEON GREEN — in both views (2026-12-07)
+
+The **zero-declination line** — the agonic line, where a compass points
+at true north — is now painted **`#39ff14`**, the bright neon green
+NOAA's own historical-declination chart uses for it
+(`ncei.noaa.gov/maps/historical-declination/`): green for agonic/zero,
+red for positive/east, blue for negative/west. It is the ONE line a
+reader hunting for "where does declination vanish?" is looking for, and
+it was previously a cyan landmark among cyan landmarks.
+
+**THE INK IS A LINE INK, NOT A RAMP STOP.** That distinction is the
+whole point, and the wash ramp above is why:
+
+- **The WASH ramp must stay green-free.** A neon-green PLATEAU in a
+  diverging ramp reads as "green on both sides of zero", and the ΔD
+  plateau covers **52 % of the globe** — the map looked like a green
+  ball. That is the defect the 2026-10-30 ramp redesign fixed, and
+  `worker/tests/test_magmap.py::test_no_stop_on_the_ramp_is_green`
+  (which fails any stop with `g > r and g > b`) still owns that rule.
+  **Nothing in the worker changed.**
+- **The ZERO LINE is a single stroke.** One stroke can be green without
+  the chart turning green, and it must be.
+
+**ONE hex, in the module both pages load.** `public_html/ramp-styles.js`
+holds `MAG_AGONIC_INK` and exports it as `RampStyles.MAG_AGONIC_INK` — that
+file is loaded by **both** `index.html` and `globe.html`, which is what
+makes the constant *shared* rather than merely copied. Two copies would
+be two answers to "what colour is the agonic line?", and they would
+drift.
+
+| View | How it keys on the line | Where the ink comes from |
+|---|---|---|
+| 2D flat map (`mag-layer.js`) | `properties.special === "agonic"` | `RampStyles.MAG_AGONIC_INK` |
+| 3D globe (`globe.js`) | `["==", ["get", "special"], "agonic"]` | `RampStyles.MAG_AGONIC_INK` |
+
+**THE GLOBE KEYS ON `special`, NOT ON `level === 0`** — the two are not
+the same thing: the ΔD "no change" line is a zero too, and it is a
+landmark of a DIFFERENT field. The 2D map made the same distinction
+(`special === "agonic" ? agonicInk() : null`), so **only the agonic
+line is green**: the aclinic line (inclination zero) and the no-change
+line (ΔD zero) keep their cyan zero-glow.
+
+Both views **fall back to the old behaviour** when the shared module is
+absent (null ink → the ramp's zero glow) — never a crash, and never a
+second copy of the hex. Pinned by `view-round-trip.bun.test.js` (20).
 
 ### Blackout zones
 
@@ -12475,7 +12542,10 @@ M4. **The image-proxy transient-TTL fix is committed but NOT live yet.**
    than invisible: `scripts/globe_audit.py` enumerates the toggles that
    DO exist and verifies each renders (21/21),
    `scripts/globe_handoff_check.py` round-trips a known view both ways
-   (6/6), and `scripts/shared_link_parity.py` round-trips a WHOLE link
+   (6/6), `scripts/roundtrip_check.py` round-trips the two SETTINGS the
+   handoff was still losing — the markers and the magnetic field — and
+   checks the shared agonic ink in both views (**11/11**), and
+   `scripts/shared_link_parity.py` round-trips a WHOLE link
    — every overlay and every setting — and buckets what was lost.
 
 **Wildlife network**
@@ -12724,6 +12794,44 @@ Q-N43. **Firefox warns about the `zoom` property the text-size control
    a blob loaded before app.js would both free and make future slug
    entries free.
 
+Q-N88. **THE 2D <-> 3D ROUND TRIP STILL DROPS FOUR SMALLER SETTINGS — the
+    overlays and the big ones now travel, these do not.** (2026-12-07.)
+    The owner's report was "the same settings in both views", and the
+    three that carry a *map* (the markers, the magnetic field and every
+    overlay with its opacity) now do. Four smaller ones do not, and each
+    was left deliberately rather than half-fixed:
+
+    - **The globe never writes `wind=` into its own hash.** It READS the
+      segment (`globe-wind.js::readStyle()` / `readDensity()`), so a
+      2D -> 3D trip shows the right wind, but the globe's own address bar
+      does not name it, so a link copied FROM the globe loses the wind
+      style. The globe has no wind-style control of its own, so the
+      segment is currently carried home by `flatOnlyParts()` rather
+      than written by the globe — which works for the back link and
+      fails for a copied globe link.
+    - **The globe ignores the wind COLOUR mode** (`wind=flow:colourful`
+      is a three-field segment; the globe reads the style and the
+      density but not the middle field).
+    - **The globe never reads `xyzo.basinLevel`** — the flat map's own
+      stored basin level. It reads the `basins=` segment from a link and
+      otherwise falls back to the published default, so a reader who
+      picked "Internal" in 2D and then opened `/globe` directly (rather
+      than through the globe button) got the major basins. The magnetic
+      field now follows the SOIL PROPERTY's pattern (the flat map's own
+      store key is the shared source of truth); the basin level should
+      too.
+    - **The globe INVENTS `isoSrc=auto`** when the link says nothing,
+      and it ACCEPTS `isoSrc=hrrr` although nothing publishes HRRR
+      contours. `auto` is a legitimate choice (the flat map's
+      `SOURCE_CHOICES` includes it), but a globe-only reader who has
+      never touched the control is told "auto" when the answer was
+      GFS.
+
+    Why not now: each is a small grammar extension in a file that
+    already carries seven of them, and the change that JUST landed moved
+    two segments and one ink. The `magfield=` grammar is now pinned by
+    `view-round-trip.bun.test.js`, so the next one has a place to land.
+
 Q-N86. **THE RANKING GATE IS RED BECAUSE THE LABELS ARE THIN, AND
     DELIBERATELY SO.** (2026-12-06.) `tests/test_eval_baseline.py` ships
     with **8 passed / 1 failed / 1 skipped**: the failure is
@@ -12774,6 +12882,25 @@ Q-N87. **THE API TEST SUITE IS LOAD-SENSITIVE, AND THE FIX IS NOT IN
     run alone is the signal that matters. The second recurring failure,
     `ai-grounding`'s *"the answer is grounded in real, citable stories"*,
     is Q-N74 and is data-dependent by design.
+
+Q-N88. **ONE FILE ON THIS BOX STILL HOLDS THE OLD CREDENTIAL — BY
+    DECISION.** (2026-12-07.) `~/backups/xyzo-pre-history-rewrite-20261206-1019.bundle`
+    (2.3 GB) is the pre-rewrite snapshot and the **only** remaining copy
+    of the old history, so it still contains the value that
+    `git filter-repo` removed from the repository. It is kept on purpose:
+    it is the rollback if the rewrite ever proves wrong, and the rewrite
+    is verified clean (a **fresh clone from GitHub** — 30 commits, pickaxe
+    **0**, no tracked file carrying it; the other 416 commits exist only
+    in local refs that were never pushed, since `701fe71 "Xyzo — initial
+    public release"` is a fresh root from 2026-11-14).
+
+    **DELETE IT once the rewrite has been trusted for a while** — that is
+    the whole of this entry. Until then, everything else is clear:
+    repository history (local and remote) **0**, `~/.bash_history` **38 →
+    0** (redacted in place so all 2 000 commands stay readable),
+    `logs/` and `~/backups/*.log` scrubbed, `/tmp` cleaned, live systemd
+    units **0**. The only other holder is `api/.env`, mode **600** — which
+    is where a database credential is supposed to live.
 
 ## Contributing
 
