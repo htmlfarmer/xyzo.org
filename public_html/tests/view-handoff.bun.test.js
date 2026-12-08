@@ -328,8 +328,13 @@ describe("what the globe cannot draw rides home in the back link", () => {
     // flat map has no segment for it — a carried copy would be a
     // segment neither view can honour, and must not shadow the live
     // one on the way through.
+    // "magfield=" joined the list on 2026-12-07: the globe reads the
+    // magnetic chart's component and mode from the link and then writes
+    // its OWN live value, so the carried copy must not shadow it — and
+    // without the exemption the globe's hash would carry the segment
+    // TWICE.
     expect(globeJs).toMatch(
-      /const GLOBE_OWNED_PREFIXES = \["overlay=", "proj=", "iso=", "isoSrc=", "basins=", "markers=", "riverwidth="\]/);
+      /const GLOBE_OWNED_PREFIXES = \["overlay=", "proj=", "iso=", "isoSrc=", "basins=", "markers=", "riverwidth=", "magfield="\]/);
     // and the carried parts must be the ones the globe does NOT write,
     // or a live value could be shadowed by a stale one.
     expect(globeJs).toMatch(/function flatOnlyParts\(raw\)/);

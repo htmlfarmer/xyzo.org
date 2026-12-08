@@ -114,19 +114,31 @@ describe("presets — the hashes are real app hashes", () => {
     // their last view."* The second half is bootPlan()'s precedence
     // (below); this test pins the FIRST-VISIT view itself.
     //
-    // Superseded 2026-11-08 by the map the owner pasted: FIFTEEN
-    // overlays, the isobars at 0.25 hPa off GFS and the wind on the
-    // published speed ramp. The geology and the (2014) ocean currents
-    // are gone; the soil TYPE, the relief and the tectonic faults came
-    // in, with the wind-speed field under the animation.
+    // REDUCED 2026-12-07 from FOURTEEN overlays to five, on the
+    // owner's word: *"i think we are adding too many overlays"* —
+    // with the evidence behind it: 57 % of sessions sat at exactly the
+    // shipped count without touching it, while 19 % of sessions had
+    // stripped the map to ONE or TWO layers. A showcase a fifth of
+    // readers immediately dismantle is a showcase with too much in it.
+    //
+    // What the five keep is what the NAME promises (the wind over the
+    // world, the pressure beneath it, the climate, the relief, the
+    // people); everything else is what tunePresets() adds back when
+    // readers reach for it, bounded by the MEASURED budget rather than
+    // by this list. The opacities came down with the count — they were
+    // tuned for a fourteen-layer stack, where a Köppen wash at 100 %
+    // sat under nine other things.
+    //
+    // The COORDINATES, the zoom, the density and all FOUR style
+    // segments are unchanged: those are the owner's view, not the
+    // overlay list, and a first-time reader still lands on their Gulf
+    // of Guinea at zoom 3 with the isobars at 0.25 hPa off GFS.
     const p = MP.presetById("portrait");
     expect(p).toBeTruthy();
     expect(p.hash).toBe(
-      "#2.1967,16.8750,3/density=max/overlay=wind-gfs@100,basins@100," +
-      "koppen@100,soil-soilgrids@65,rivers@100,cropland-esa@50," +
-      "population-density-worldpop-1-km@25,land-cover-esa@60,isobars@100," +
-      "soil-type-hwsd-v2-2@30,wind-speed-gfs@30,tectonic-faults-usgs@100," +
-      "nasa-rain@30,etopo@55/iso=0.25:pressure/isoSrc=gfs/wind=particles:speed");
+      "#2.1967,16.8750,3/density=max/overlay=wind-gfs@100,isobars@100," +
+      "koppen@55,etopo@45,population-density-worldpop-1-km@25" +
+      "/iso=0.25:pressure/isoSrc=gfs/wind=particles:speed");
     const s = MP.presetState(p);
     expect(s.lat).toBeCloseTo(2.1967, 3);
     expect(s.lng).toBeCloseTo(16.8750, 3);
@@ -137,10 +149,8 @@ describe("presets — the hashes are real app hashes", () => {
     expect(s.zoom).toBe(3);
     expect(s.density).toBe("max");
     expect(s.overlays.map((o) => o.slug)).toEqual([
-      "wind-gfs", "basins", "koppen", "soil-soilgrids", "rivers",
-      "cropland-esa", "population-density-worldpop-1-km", "land-cover-esa",
-      "isobars", "soil-type-hwsd-v2-2", "wind-speed-gfs",
-      "tectonic-faults-usgs", "nasa-rain", "etopo"]);
+      "wind-gfs", "isobars", "koppen", "etopo",
+      "population-density-worldpop-1-km"]);
     // And it carries the style settings the hash grammar now knows —
     // all FOUR of them, because this map names a fractional isobar
     // step, a ramp, an analysis and a wind rendering.
@@ -182,11 +192,19 @@ describe("presets — the hashes are real app hashes", () => {
   test("the owner's street-mode hash is preset 'street', verbatim", () => {
     // Shared by the owner 2026-11-01 as a favourite "street mode" view —
     // the only preset that carries a non-satellite BASE layer.
+    //
+    // REDUCED 2026-12-07 from five overlays to three. The street base
+    // IS this preset (it is the one feature that separates it from the
+    // other chips in the usage data, which is why the affinity endpoint
+    // matches on it), so only the layers that change how the streets
+    // READ stay: the relief under them and the land on them. The
+    // coordinates, the zoom, the density and — above all — the base
+    // layer are untouched.
     const p = MP.presetById("street");
     expect(p).toBeTruthy();
     expect(p.hash).toBe(
       "#30.2211,-22.3242,3/density=max/base=street/overlay=etopo@45," +
-      "soil-soilgrids@30,cropland-esa@45,land-cover-esa@20,koppen@5");
+      "cropland-esa@45,land-cover-esa@20");
     const s = MP.presetState(p);
     expect(s.lat).toBeCloseTo(30.2211, 3);
     expect(s.lng).toBeCloseTo(-22.3242, 3);
@@ -194,9 +212,9 @@ describe("presets — the hashes are real app hashes", () => {
     expect(s.density).toBe("max");
     expect(s.base).toBe("street");
     expect(s.overlays.map((o) => o.slug)).toEqual([
-      "etopo", "soil-soilgrids", "cropland-esa", "land-cover-esa", "koppen"]);
+      "etopo", "cropland-esa", "land-cover-esa"]);
     expect(s.overlays.find((o) => o.slug === "etopo").pct).toBe(45);
-    expect(s.overlays.find((o) => o.slug === "koppen").pct).toBe(5);
+    expect(s.overlays.find((o) => o.slug === "land-cover-esa").pct).toBe(20);
   });
 
   test("every preset slug resolves DETERMINISTICALLY, never by substring luck", () => {
@@ -263,6 +281,17 @@ describe("presets — the hashes are real app hashes", () => {
     expect(derived.has("soil-type-hwsd-v2-2")).toBe(true);
     expect(derived.has("tectonic-faults-usgs")).toBe(true);
 
+    // …and so must the THIRD spelling: `layerName: "…"`, the field-
+    // layer factory's argument, which is how CAPE and IVT declare
+    // themselves. This used to be asserted through the storm preset
+    // carrying those two slugs; the 2026-12-07 reduction dropped them
+    // from the preset (four sessions in thirty days carried either),
+    // which would have quietly taken the assertion's live subject away
+    // with it. Asserted against the MODULE SCAN directly now, so the
+    // coverage no longer depends on a preset happening to use them.
+    expect(derived.has("convective-instability-cape")).toBe(true);
+    expect(derived.has("moisture-transport-ivt")).toBe(true);
+
     const slugs = new Set();
     for (const p of MP.presets()) {
       for (const ov of (MP.presetState(p) || {}).overlays || []) slugs.add(ov.slug);
@@ -279,20 +308,34 @@ describe("presets — the hashes are real app hashes", () => {
     // Owner spec 2026-11-01, second draft: the first ran geology@75 at
     // zoom 3; "we might need to go slightly lighter" → geology@40 at
     // zoom 7. Third revision: "cool maps must not zoom in" → zoom 3.
-    // Kept byte-for-byte.
+    //
+    // REDUCED 2026-12-07 from six overlays to three, and DIVERGED from
+    // 🧭 Hidden forces. The two chips used to differ by ONE slug — both
+    // carried magnetic, relief, geology, basins and rivers, and
+    // "geology" and "geology-macrostrat" are the SAME layer, so the
+    // only real difference was soil. Two chips that are the same map
+    // are one chip with a typo in it. This one is now the rock and the
+    // water; 🧭 is the geophysics. The owner's own revised geology
+    // opacity (40) survives.
     const p = MP.presetById("geology");
     expect(p).toBeTruthy();
     expect(p.hash).toBe(
-      "#0.1923,15.5896,3/overlay=magnetic@100,etopo@55," +
-      "geology-macrostrat@40,basins@80,rivers@100,soil-soilgrids@100");
+      "#0.1923,15.5896,3/overlay=" +
+      "geology-macrostrat@40,basins@80,rivers@100");
     const s = MP.presetState(p);
     expect(s.zoom).toBe(3);
     // No density= segment: the preset must not touch pin density.
     expect(s.density).toBeUndefined();
-    expect(s.overlays.length).toBe(6);
+    expect(s.overlays.length).toBe(3);
     const geo = s.overlays.find((o) => o.slug === "geology-macrostrat");
     expect(geo.pct).toBe(40);          // the "lighter" the owner asked for
-    expect(p.tier).toBe("high");       // six overlays incl. soil + magnetic
+    expect(p.tier).toBe("high");
+    // …and it must no longer be a copy of 🧭 Hidden forces.
+    const forces = MP.presetState(MP.presetById("forces"));
+    const a = new Set(s.overlays.map((o) => o.slug));
+    const b = new Set(forces.overlays.map((o) => o.slug));
+    expect(a.has("magnetic")).toBe(false);
+    expect(b.has("geology-macrostrat")).toBe(false);
   });
 
   test("every Cool maps preset is a GLOBAL view — never zoomed in", () => {
@@ -316,44 +359,60 @@ describe("presets — the hashes are real app hashes", () => {
 
   test("the storm preset is the owner's pasted weather hash, verbatim", () => {
     // Owner spec 2026-11-01: the ⛈️ Storm watch chip upgraded to their
-    // fuller weather view — eleven overlays including the two whose
-    // LAYER_NAME reaches them through the field-layer factory.
+    // fuller weather view — eleven overlays.
+    //
+    // REDUCED 2026-12-07 from eleven to five. The moisture-transport
+    // (IVT) and instability (CAPE) fields are gone ON THE EVIDENCE:
+    // four sessions in thirty days carried either of them, against six
+    // for lightning and seven for temperature. Nobody was opening
+    // them, so they were weight on every storm watch — and they are
+    // the two heaviest field layers in the set. The NASA satellite,
+    // the Köppen wash and the terrain pair were context.
+    //
+    // The density, the zoom and the temperature/lightning/rain/wind
+    // core — the owner's own weather view — are unchanged.
     const p = MP.presetById("storm");
     expect(p).toBeTruthy();
     expect(p.hash).toBe(
       "#3.4257,15.9961,3/density=high/overlay=temperature@30,wind-gfs@100," +
-      "lightning@60,isobars@90,nasa-rain@100,nasa-sat@100,koppen@35," +
-      "moisture-transport-ivt@45,rivers@100,basins@100," +
-      "convective-instability-cape@45");
+      "lightning@60,nasa-rain@100,isobars@90");
     const s = MP.presetState(p);
     expect(s.density).toBe("high");
     expect(s.zoom).toBe(3);
-    expect(s.overlays.length).toBe(11);
-    // The two factory-built names must be in the derived set — the slug
-    // scan has to see `layerName:` as well as `LAYER_NAME:`.
-    expect(s.overlays.map((o) => o.slug)).toContain("moisture-transport-ivt");
-    expect(s.overlays.map((o) => o.slug)).toContain("convective-instability-cape");
+    expect(s.overlays.length).toBe(5);
+    // The four weather signals are all still here.
+    const slugs = s.overlays.map((o) => o.slug);
+    for (const want of ["temperature", "wind-gfs", "lightning", "nasa-rain", "isobars"]) {
+      expect(slugs).toContain(want);
+    }
     expect(p.tier).toBe("high");
   });
 
   test("the population preset is the owner's pasted hash, verbatim", () => {
     // Owner spec 2026-10-01: "population overlay default of something
-    // like this", pasted as a live URL. Kept byte-for-byte so the chip
-    // and the shared link stay the same map.
+    // like this", pasted as a live URL.
+    //
+    // REDUCED 2026-12-07 from nine overlays to three. Eight of those
+    // nine also appeared in 🌍 Earth portrait — the two chips were
+    // carrying the same context layers under different names, which is
+    // why they were indistinguishable in the usage data. What is left
+    // is what the chip's name says: where people are, what they grow,
+    // and what it grows in. The light base, the density and the zoom
+    // are the owner's own.
     const p = MP.presetById("population");
     expect(p).toBeTruthy();
     expect(p.hash).toBe(
-      "#14.0087,14.9414,3/density=max/base=light/overlay=soil-soilgrids@45," +
-      "population-density-worldpop-1-km@100,isobars@100,cropland-esa@45," +
-      "koppen@30,basins@100,rivers@100,land-cover-esa@10,etopo@30");
+      "#14.0087,14.9414,3/density=max/base=light/overlay=" +
+      "population-density-worldpop-1-km@100,cropland-esa@45,soil-soilgrids@45");
     const s = MP.presetState(p);
     expect(s.base).toBe("light");
     expect(s.density).toBe("max");
     expect(s.zoom).toBe(3);
-    expect(s.overlays.map((o) => o.slug)).toContain("population-density-worldpop-1-km");
-    // Nine overlays — the heaviest preset, hence tier "high" so a thin
-    // phone never auto-loads it.
-    expect(s.overlays.length).toBe(9);
+    expect(s.overlays.map((o) => o.slug)).toEqual([
+      "population-density-worldpop-1-km", "cropland-esa", "soil-soilgrids"]);
+    // Three overlays, so it carries no isobar step of its own — the
+    // pressure lines are not part of this map at all.
+    expect(s.isoStep).toBeUndefined();
     expect(p.tier).toBe("high");
   });
 
@@ -702,14 +761,12 @@ describe("the WIND MAP preset (owner, 2026-11-03)", () => {
     const s = MP.presetState(p);
     expect(s).toBeTruthy();
     const slugs = s.overlays.map((o) => o.slug);
-    // The wind animation over the wind SPEED field, the isobars at their
-    // finest, and the land for context.
-    expect(slugs).toContain("wind-gfs");
-    expect(slugs).toContain("wind-speed-gfs");
-    expect(slugs).toContain("isobars");
-    expect(slugs).toContain("basins");
-    expect(slugs).toContain("koppen");
-    expect(slugs).toContain("etopo");
+    // The wind animation over the wind SPEED field, and the isobars at
+    // their finest — the three layers that ARE this chip. Basins,
+    // climate and relief were context and went in the 2026-12-07
+    // reduction (six overlays → three): context is what the measured
+    // budget is for, not what a chip is named after.
+    expect(slugs).toEqual(["wind-gfs", "wind-speed-gfs", "isobars"]);
     expect(s.overlays.find((o) => o.slug === "wind-speed-gfs").pct).toBe(35);
   });
 

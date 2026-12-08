@@ -1,0 +1,830 @@
+{
+ "url": "https://xyzo.org/",
+ "results": [
+  {
+   "preset": "climate",
+   "name": "\ud83c\udf31 Climate skin",
+   "slugs": [
+    "koppen"
+   ],
+   "errors": [],
+   "error_count": 0,
+   "preset_error_count": 0,
+   "baseline_error_count": 0,
+   "delta_pct": 33.626,
+   "painted": true,
+   "lum": {
+    "mean": 79.31,
+    "std": 46.56
+   },
+   "not_flat": true,
+   "opacity": [
+    {
+     "slug": "koppen",
+     "want": 35,
+     "got": 35,
+     "checked": true,
+     "ok": true
+    }
+   ],
+   "opacity_ok": true
+  },
+  {
+   "preset": "forces",
+   "name": "\ud83e\udded Hidden forces",
+   "slugs": [
+    "magnetic",
+    "etopo",
+    "basins"
+   ],
+   "errors": [],
+   "error_count": 0,
+   "preset_error_count": 0,
+   "baseline_error_count": 0,
+   "delta_pct": 88.124,
+   "painted": true,
+   "lum": {
+    "mean": 97.79,
+    "std": 49.97
+   },
+   "not_flat": true,
+   "opacity": [
+    {
+     "slug": "magnetic",
+     "want": 100,
+     "got": 100,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "etopo",
+     "want": 55,
+     "got": 55,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "basins",
+     "want": 80,
+     "got": 80,
+     "checked": true,
+     "ok": true
+    }
+   ],
+   "opacity_ok": true
+  },
+  {
+   "preset": "geology",
+   "name": "\ud83e\udea8 Geological",
+   "slugs": [
+    "geology-macrostrat",
+    "basins",
+    "rivers"
+   ],
+   "errors": [],
+   "error_count": 0,
+   "preset_error_count": 0,
+   "baseline_error_count": 0,
+   "delta_pct": 40.378,
+   "painted": true,
+   "lum": {
+    "mean": 87.3,
+    "std": 50.61
+   },
+   "not_flat": true,
+   "opacity": [
+    {
+     "slug": "geology-macrostrat",
+     "want": 40,
+     "got": 40,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "basins",
+     "want": 80,
+     "got": 80,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "rivers",
+     "want": 100,
+     "got": 100,
+     "checked": true,
+     "ok": true
+    }
+   ],
+   "opacity_ok": true
+  },
+  {
+   "preset": "lights",
+   "name": "\ud83c\udf0c Night lights",
+   "slugs": [
+    "nasa-night",
+    "transport",
+    "facebook",
+    "city-names"
+   ],
+   "errors": [],
+   "error_count": 0,
+   "preset_error_count": 0,
+   "baseline_error_count": 0,
+   "delta_pct": 88.833,
+   "painted": true,
+   "lum": {
+    "mean": 34.6,
+    "std": 46.77
+   },
+   "not_flat": true,
+   "opacity": [
+    {
+     "slug": "nasa-night",
+     "want": 100,
+     "got": 100,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "transport",
+     "want": 45,
+     "got": 45,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "facebook",
+     "want": 70,
+     "got": 70,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "city-names",
+     "want": 100,
+     "got": 100,
+     "checked": true,
+     "ok": true
+    }
+   ],
+   "opacity_ok": true
+  },
+  {
+   "preset": "ocean",
+   "name": "\ud83e\udda0 Living ocean",
+   "slugs": [
+    "salinity",
+    "ocean",
+    "waves",
+    "phytoplankton"
+   ],
+   "errors": [],
+   "error_count": 0,
+   "preset_error_count": 0,
+   "baseline_error_count": 0,
+   "delta_pct": 76.29,
+   "painted": true,
+   "lum": {
+    "mean": 71.61,
+    "std": 35.84
+   },
+   "not_flat": true,
+   "opacity": [
+    {
+     "slug": "salinity",
+     "want": 70,
+     "got": 70,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "ocean",
+     "want": 85,
+     "got": 85,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "waves",
+     "want": 60,
+     "got": 60,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "phytoplankton",
+     "want": 85,
+     "got": 85,
+     "checked": true,
+     "ok": true
+    }
+   ],
+   "opacity_ok": true
+  },
+  {
+   "preset": "plain",
+   "name": "\ud83d\udef0\ufe0f Satellite",
+   "slugs": [],
+   "errors": [],
+   "error_count": 0,
+   "preset_error_count": 0,
+   "baseline_error_count": 0,
+   "delta_pct": 0.0,
+   "painted": true,
+   "lum": {
+    "mean": 85.35,
+    "std": 62.21
+   },
+   "not_flat": true,
+   "opacity": [],
+   "opacity_ok": true
+  },
+  {
+   "preset": "population",
+   "name": "\ud83d\udc65 Where people live",
+   "slugs": [
+    "population-density-worldpop-1-km",
+    "cropland-esa",
+    "soil-soilgrids"
+   ],
+   "errors": [],
+   "error_count": 0,
+   "preset_error_count": 0,
+   "baseline_error_count": 0,
+   "delta_pct": 10.594,
+   "painted": true,
+   "lum": {
+    "mean": 202.9,
+    "std": 44.78
+   },
+   "not_flat": true,
+   "opacity": [
+    {
+     "slug": "population-density-worldpop-1-km",
+     "want": 100,
+     "got": 100,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "cropland-esa",
+     "want": 45,
+     "got": 45,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "soil-soilgrids",
+     "want": 45,
+     "got": 45,
+     "checked": true,
+     "ok": true
+    }
+   ],
+   "opacity_ok": true
+  },
+  {
+   "preset": "portrait",
+   "name": "\ud83c\udf0d Earth portrait",
+   "slugs": [
+    "wind-gfs",
+    "isobars",
+    "koppen",
+    "etopo",
+    "population-density-worldpop-1-km"
+   ],
+   "errors": [],
+   "error_count": 0,
+   "preset_error_count": 0,
+   "baseline_error_count": 0,
+   "delta_pct": 87.381,
+   "painted": true,
+   "lum": {
+    "mean": 99.44,
+    "std": 46.51
+   },
+   "not_flat": true,
+   "opacity": [
+    {
+     "slug": "wind-gfs",
+     "want": 100,
+     "got": 100,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "isobars",
+     "want": 100,
+     "got": 100,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "koppen",
+     "want": 55,
+     "got": 55,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "etopo",
+     "want": 45,
+     "got": 45,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "population-density-worldpop-1-km",
+     "want": 25,
+     "got": 25,
+     "checked": true,
+     "ok": true
+    }
+   ],
+   "opacity_ok": true
+  },
+  {
+   "preset": "storm",
+   "name": "\u26c8\ufe0f Storm watch",
+   "slugs": [
+    "temperature",
+    "wind-gfs",
+    "lightning",
+    "nasa-rain",
+    "isobars"
+   ],
+   "errors": [],
+   "error_count": 0,
+   "preset_error_count": 0,
+   "baseline_error_count": 0,
+   "delta_pct": 88.571,
+   "painted": true,
+   "lum": {
+    "mean": 93.96,
+    "std": 43.18
+   },
+   "not_flat": true,
+   "opacity": [
+    {
+     "slug": "temperature",
+     "want": 30,
+     "got": 30,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "wind-gfs",
+     "want": 100,
+     "got": 100,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "lightning",
+     "want": 60,
+     "got": 60,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "nasa-rain",
+     "want": 100,
+     "got": 100,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "isobars",
+     "want": 90,
+     "got": 90,
+     "checked": true,
+     "ok": true
+    }
+   ],
+   "opacity_ok": true
+  },
+  {
+   "preset": "street",
+   "name": "\ud83d\udee3\ufe0f Street mode",
+   "slugs": [
+    "etopo",
+    "cropland-esa",
+    "land-cover-esa"
+   ],
+   "errors": [],
+   "error_count": 0,
+   "preset_error_count": 0,
+   "baseline_error_count": 0,
+   "delta_pct": 83.977,
+   "painted": true,
+   "lum": {
+    "mean": 155.02,
+    "std": 40.07
+   },
+   "not_flat": true,
+   "opacity": [
+    {
+     "slug": "etopo",
+     "want": 45,
+     "got": 45,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "cropland-esa",
+     "want": 45,
+     "got": 45,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "land-cover-esa",
+     "want": 20,
+     "got": 20,
+     "checked": true,
+     "ok": true
+    }
+   ],
+   "opacity_ok": true
+  },
+  {
+   "preset": "wind",
+   "name": "\ud83c\udf2c\ufe0f Wind map",
+   "slugs": [
+    "wind-gfs",
+    "wind-speed-gfs",
+    "isobars"
+   ],
+   "errors": [],
+   "error_count": 0,
+   "preset_error_count": 0,
+   "baseline_error_count": 0,
+   "delta_pct": 88.832,
+   "painted": true,
+   "lum": {
+    "mean": 96.29,
+    "std": 37.84
+   },
+   "not_flat": true,
+   "opacity": [
+    {
+     "slug": "wind-gfs",
+     "want": 100,
+     "got": 100,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "wind-speed-gfs",
+     "want": 35,
+     "got": 35,
+     "checked": true,
+     "ok": true
+    },
+    {
+     "slug": "isobars",
+     "want": 100,
+     "got": 100,
+     "checked": true,
+     "ok": true
+    }
+   ],
+   "opacity_ok": true
+  },
+  {
+   "pairs": [
+    {
+     "a": "climate",
+     "b": "forces",
+     "overlap": 0.1122,
+     "same": false
+    },
+    {
+     "a": "climate",
+     "b": "geology",
+     "overlap": 0.4988,
+     "same": false
+    },
+    {
+     "a": "climate",
+     "b": "lights",
+     "overlap": 0.0757,
+     "same": false
+    },
+    {
+     "a": "climate",
+     "b": "ocean",
+     "overlap": 0.1077,
+     "same": false
+    },
+    {
+     "a": "climate",
+     "b": "plain",
+     "overlap": 0.6594,
+     "same": false
+    },
+    {
+     "a": "climate",
+     "b": "population",
+     "overlap": 0.6146,
+     "same": false
+    },
+    {
+     "a": "climate",
+     "b": "portrait",
+     "overlap": 0.1315,
+     "same": false
+    },
+    {
+     "a": "climate",
+     "b": "storm",
+     "overlap": 0.0753,
+     "same": false
+    },
+    {
+     "a": "climate",
+     "b": "street",
+     "overlap": 0.1102,
+     "same": false
+    },
+    {
+     "a": "climate",
+     "b": "wind",
+     "overlap": 0.1058,
+     "same": false
+    },
+    {
+     "a": "forces",
+     "b": "geology",
+     "overlap": 0.1086,
+     "same": false
+    },
+    {
+     "a": "forces",
+     "b": "lights",
+     "overlap": 0.0538,
+     "same": false
+    },
+    {
+     "a": "forces",
+     "b": "ocean",
+     "overlap": 0.1047,
+     "same": false
+    },
+    {
+     "a": "forces",
+     "b": "plain",
+     "overlap": 0.1106,
+     "same": false
+    },
+    {
+     "a": "forces",
+     "b": "population",
+     "overlap": 0.0828,
+     "same": false
+    },
+    {
+     "a": "forces",
+     "b": "portrait",
+     "overlap": 0.4968,
+     "same": false
+    },
+    {
+     "a": "forces",
+     "b": "storm",
+     "overlap": 0.0767,
+     "same": false
+    },
+    {
+     "a": "forces",
+     "b": "street",
+     "overlap": 0.5908,
+     "same": false
+    },
+    {
+     "a": "forces",
+     "b": "wind",
+     "overlap": 0.0862,
+     "same": false
+    },
+    {
+     "a": "geology",
+     "b": "lights",
+     "overlap": 0.1072,
+     "same": false
+    },
+    {
+     "a": "geology",
+     "b": "ocean",
+     "overlap": 0.0775,
+     "same": false
+    },
+    {
+     "a": "geology",
+     "b": "plain",
+     "overlap": 0.4942,
+     "same": false
+    },
+    {
+     "a": "geology",
+     "b": "population",
+     "overlap": 0.5373,
+     "same": false
+    },
+    {
+     "a": "geology",
+     "b": "portrait",
+     "overlap": 0.0929,
+     "same": false
+    },
+    {
+     "a": "geology",
+     "b": "storm",
+     "overlap": 0.1218,
+     "same": false
+    },
+    {
+     "a": "geology",
+     "b": "street",
+     "overlap": 0.1502,
+     "same": false
+    },
+    {
+     "a": "geology",
+     "b": "wind",
+     "overlap": 0.1276,
+     "same": false
+    },
+    {
+     "a": "lights",
+     "b": "ocean",
+     "overlap": 0.058,
+     "same": false
+    },
+    {
+     "a": "lights",
+     "b": "plain",
+     "overlap": 0.0755,
+     "same": false
+    },
+    {
+     "a": "lights",
+     "b": "population",
+     "overlap": 0.1114,
+     "same": false
+    },
+    {
+     "a": "lights",
+     "b": "portrait",
+     "overlap": 0.0482,
+     "same": false
+    },
+    {
+     "a": "lights",
+     "b": "storm",
+     "overlap": 0.0899,
+     "same": false
+    },
+    {
+     "a": "lights",
+     "b": "street",
+     "overlap": 0.0943,
+     "same": false
+    },
+    {
+     "a": "lights",
+     "b": "wind",
+     "overlap": 0.0865,
+     "same": false
+    },
+    {
+     "a": "ocean",
+     "b": "plain",
+     "overlap": 0.4257,
+     "same": false
+    },
+    {
+     "a": "ocean",
+     "b": "population",
+     "overlap": 0.31,
+     "same": false
+    },
+    {
+     "a": "ocean",
+     "b": "portrait",
+     "overlap": 0.1175,
+     "same": false
+    },
+    {
+     "a": "ocean",
+     "b": "storm",
+     "overlap": 0.0867,
+     "same": false
+    },
+    {
+     "a": "ocean",
+     "b": "street",
+     "overlap": 0.0785,
+     "same": false
+    },
+    {
+     "a": "ocean",
+     "b": "wind",
+     "overlap": 0.0745,
+     "same": false
+    },
+    {
+     "a": "plain",
+     "b": "population",
+     "overlap": 0.8539,
+     "same": false
+    },
+    {
+     "a": "plain",
+     "b": "portrait",
+     "overlap": 0.1162,
+     "same": false
+    },
+    {
+     "a": "plain",
+     "b": "storm",
+     "overlap": 0.0729,
+     "same": false
+    },
+    {
+     "a": "plain",
+     "b": "street",
+     "overlap": 0.1066,
+     "same": false
+    },
+    {
+     "a": "plain",
+     "b": "wind",
+     "overlap": 0.0738,
+     "same": false
+    },
+    {
+     "a": "population",
+     "b": "portrait",
+     "overlap": 0.0953,
+     "same": false
+    },
+    {
+     "a": "population",
+     "b": "storm",
+     "overlap": 0.1179,
+     "same": false
+    },
+    {
+     "a": "population",
+     "b": "street",
+     "overlap": 0.1512,
+     "same": false
+    },
+    {
+     "a": "population",
+     "b": "wind",
+     "overlap": 0.1195,
+     "same": false
+    },
+    {
+     "a": "portrait",
+     "b": "storm",
+     "overlap": 0.0826,
+     "same": false
+    },
+    {
+     "a": "portrait",
+     "b": "street",
+     "overlap": 0.5278,
+     "same": false
+    },
+    {
+     "a": "portrait",
+     "b": "wind",
+     "overlap": 0.0782,
+     "same": false
+    },
+    {
+     "a": "storm",
+     "b": "street",
+     "overlap": 0.1218,
+     "same": false
+    },
+    {
+     "a": "storm",
+     "b": "wind",
+     "overlap": 0.1446,
+     "same": false
+    },
+    {
+     "a": "street",
+     "b": "wind",
+     "overlap": 0.1259,
+     "same": false
+    }
+   ]
+  }
+ ],
+ "failures": []
+}

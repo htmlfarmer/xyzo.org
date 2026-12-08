@@ -116,10 +116,22 @@ html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: 
 }
 
 /* ── Top bar: search only ──────────────────────────────────────────── */
+/* ANCHORED LEFT, BESIDE THE ZOOM BAR. The pill used to be centred
+   (left: 50%), and on a shrinking screen it painted straight over the
+   top of the layers panel: #map is a stacking context at z-index 0, so
+   Leaflet's z-index 1000 corner LOSES to this z-index 500 bar, and
+   between ~900 and ~1100px the centred pill's box crossed the
+   right-anchored panel's box. That is the "the layers dropdown is
+   hidden under the search" report.
+   The far-left corner already belongs to the zoom/globe bar (26–30px
+   buttons + 10px control margin = a right edge near 44px), so the pill
+   starts at 60px — a 16px gap even for .leaflet-touch's 34px bar.
+   Below 900px the zoom bar drops under the top band (--zoom-top), so
+   the pill can sit flush at 8px there (see the ≤900px block). */
 #top-bar {
-  position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 500;
-  display: flex; flex-direction: column; align-items: center; gap: 8px;
-  max-width: calc(100vw - 24px);
+  position: fixed; top: 12px; left: 60px; transform: none; z-index: 500;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+  max-width: calc(100vw - 72px);
 }
 #search-bar {
   display: flex; gap: 6px; background: rgba(11,15,20,0.85);
@@ -243,7 +255,8 @@ html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: 
 #map-controls { display: none; }
 
 .wiki-search-results {
-  position: fixed; top: 100px; left: 50%; transform: translateX(-50%); z-index: 499;
+  /* Aligned with the left-anchored search pill, not the screen centre. */
+  position: fixed; top: 100px; left: 60px; transform: none; z-index: 499;
   width: 420px; max-height: 360px; overflow-y: auto;
   background: rgba(11,15,20,0.95); border: 1px solid #1f2937;
   border-radius: 6px; backdrop-filter: blur(6px);
@@ -644,8 +657,17 @@ html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: 
    an enabled layer can be dialled without leaving the dropdown. The
    slider sits OUTSIDE the <label> so grabbing it cannot toggle the
    layer's checkbox. */
+/* WRAP, DO NOT COLLIDE. At the old shrink-to-fit width a row always
+   fit on one line; in the fixed 300px column a row whose label + slider
+   + palette select exceed the column gets its label shrunk BELOW its
+   min-width (min-width: 0 is what lets the name shrink at all), and the
+   text then overflows the label box straight through the slider —
+   measured on the Population density row: "density" printed UNDER the
+   slider knob. With wrap, a row that cannot fit puts the name on its
+   own full-width line and the controls beneath it. */
 .leaflet-overlay-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
@@ -684,8 +706,14 @@ html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: 
   gap: 4px;
   flex: 0 0 auto;
 }
+/* 46px, not 58: in the fixed 300px column the row's budget for the
+   NAME is what is left after the controls, and at 58 the opacity block
+   measured 102px — 144 (name) + 12 (leader) + 102 + gaps = 270 against
+   a 262px row, so a name that fits on one line wrapped anyway (measured
+   on the Köppen row). 46 puts the medium names back on one line; touch
+   devices keep the 68px target below. */
 .leaflet-overlay-opacity input[type="range"] {
-  width: 58px;
+  width: 46px;
   height: 14px;
   margin: 0;
   accent-color: #34d399;
@@ -2414,6 +2442,61 @@ body[data-dropdown-open] #help-me-btn {
                          never engages. */
                       flex: 1 1 auto; }
 .control-menu-inner { padding: 6px 0; }
+/* The control menu's own close affordance. It sits OUTSIDE
+   .control-menu-inner (a sibling, above it) so it is pinned while the
+   sections scroll — and it is a real button, not a glyph: the menu's
+   only exits used to be an outside click or the ⚙ again, neither of
+   which announces itself. It gets the zoom (it is a direct child of
+   .bar-dropdown) and the 44px touch floor on a coarse pointer. */
+.control-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  /* Never squeezed: the shell is a column flex container, so a header
+     with a shrinkable basis would be the first thing to lose height
+     when the viewport band gets tight. */
+  flex: 0 0 auto;
+  padding: 4px 8px 4px 14px;
+  border-bottom: 1px solid #1f2937;
+}
+.control-menu-head-label {
+  font-family: ui-monospace, monospace;
+  font-size: 10px; font-weight: 700;
+  color: rgba(255,255,255,0.35);
+  text-transform: uppercase; letter-spacing: 0.06em;
+}
+/* Id selector on purpose: .bar-dropdown button gives every button in
+   the menu display:block / width:100% / text-align:left / padding:8px 14px,
+   which would turn the ✕ into a full-width row. The id outranks it
+   without !important, so the toggle rows keep their own styling. */
+#control-menu-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  text-align: center;
+  background: transparent;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  color: rgba(255,255,255,0.75);
+  cursor: pointer;
+}
+#control-menu-close:hover {
+  background: rgba(255,255,255,0.08);
+  color: var(--fg);
+}
+#control-menu-close:focus-visible {
+  outline: 2px solid #5eead4;
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  #control-menu-close { height: 44px; }
+}
+
 .control-section { padding: 4px 0; }
 .control-section + .control-section { border-top: 1px solid #1f2937; }
 .control-section-label {
@@ -2793,9 +2876,57 @@ body[data-dropdown-open] #help-me-btn {
      ignores the checkbox". Rows are flex with a shrinkable label and
      leader, so capping makes the names wrap instead of pushing the panel
      off-screen. */
+  /* A FIXED 300px COLUMN (about 3 inches), not shrink-to-fit. The
+     widest row used to decide the width (335–418px measured), so the
+     panel grew with every row and legend added to it. Rows are flex
+     with a shrinkable label and leader, so at 300px the NAMES WRAP
+     instead of widening the panel; the viewport cap below still wins
+     on a screen narrower than the panel. */
+  width: 300px;
   max-width: calc(100vw - 20px);
 }
 .leaflet-touch .leaflet-layers-close { width: 30px; height: 30px; font-size: 17px; }
+
+/* ── The panel's collapsible sections ─────────────────────────────────
+   The panel used to be ONE flat scroll — base radios, Cool-maps chips,
+   four chip switches, ~40 overlay rows and twenty legends (914px of
+   list, ~5,000px of content). app.js's mountPanelSections() files all
+   of it into <details> sections; these rules make the headers read as
+   headers on the white panel. Two of the five start open (Base map,
+   Overlays); the rest start collapsed, which is where the
+   compactness comes from. */
+.leaflet-control-layers-group > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  font-size: 13px;
+  font-weight: 700;
+  color: #111827;
+  background: #f3f4f6;
+  border: 1px solid #e5e7eb;
+  border-radius: 4px;
+  padding: 5px 8px;
+  margin: 7px 0 4px;
+}
+.leaflet-control-layers-group > summary::-webkit-details-marker { display: none; }
+.leaflet-control-layers-group > summary::after {
+  content: "\25B8"; /* ▸ */
+  color: #6b7280;
+  font-size: 11px;
+}
+.leaflet-control-layers-group[open] > summary::after { content: "\25BE"; } /* ▾ */
+.leaflet-control-layers-group > summary:hover { background: #e5e7eb; }
+.leaflet-control-layers-group[open] > summary { margin-bottom: 6px; }
+/* Leaflet's own hairline between the base and overlay lists — the
+   section headers now do that job, and Leaflet toggles this element's
+   inline display on every layer change, so it needs !important. */
+.leaflet-control-layers-group .leaflet-control-layers-separator {
+  display: none !important;
+}
 
 /* ── THE ✕ MUST VANISH WHEN THE PANEL IS COLLAPSED ────────────────────
    mountLayersCloseButton() appends the ✕ to the control and never removes
@@ -6818,7 +6949,9 @@ button.explore-city-tag:active {
   }
 
   /* Top bar stacks vertically on narrow viewports */
-  #top-bar     { top: 8px; max-width: calc(100vw - 16px); }
+  /* Flush left: the zoom bar has dropped below the top band
+     (--zoom-top), so the corner above it is free. */
+  #top-bar     { top: 8px; left: 8px; max-width: calc(100vw - 16px); }
   #search-bar  { max-width: calc(100vw - 16px); }
   #search-input  { width: 130px; }
   #bottom-bar  { max-width: calc(100vw - 16px); }

@@ -139,6 +139,60 @@ describe("etopo data assets", () => {
   });
 });
 
+describe("etopo layer — the legend must not fetch the probe grid", () => {
+  // MEASURED 2026-12-08 on the live site: `grid.bin` is 12,960,000
+  // bytes raw and **10,974,135 bytes on the wire** after zstd (terrain
+  // does not compress — the soil layer's identically-sized grid goes
+  // out at 535 KB because classified values repeat). It is a 3600x1800
+  // Int16 PROBE grid and **nothing that paints the map reads it**.
+  //
+  // `ensureData()` was called from `onLayerToggled(true)` purely to
+  // mount the LEGEND, so switching relief on pulled all 11 MB — which
+  // made it the largest single item in 🌍 Earth portrait (11 of
+  // 19.6 MB) and in 🧭 Hidden forces (11 of 15.7 MB).
+  //
+  // These are source assertions about which function each path calls.
+  // They are not a substitute for the byte count: `scripts/
+  // preset_speed_check.py` is what proves the megabytes actually left,
+  // and it is the gate that fails if this split is ever undone.
+
+  test("enabling the layer asks for the META, never the grid", () => {
+    const at = eJs.indexOf("function onLayerToggled(");
+    expect(at).toBeGreaterThan(-1);
+    const body = eJs.slice(at, eJs.indexOf("function setEnabled(", at));
+    expect(body).toContain("ensureMeta().then(buildLegend)");
+    expect(body).not.toContain("ensureData()");
+    expect(body).not.toContain("ensureGrid()");
+  });
+
+  test("the legend path never names grid.bin", () => {
+    // The ramp and the ticks come out of meta.json alone.
+    const at = eJs.indexOf("function ensureMeta()");
+    const end = eJs.indexOf("function ensureGrid()", at);
+    expect(at).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(at);
+    expect(eJs.slice(at, end)).not.toContain("grid.bin");
+    expect(eJs.slice(at, end)).toContain("meta.json");
+  });
+
+  test("a missing grid is a MISSING READING, and it arms one fetch", () => {
+    // The sampler contract: return null rather than a wrong number.
+    // And `gridTried` keeps a failing endpoint to ONE request instead
+    // of one per mousemove.
+    const at = eJs.indexOf("function sampleM(");
+    const body = eJs.slice(at, eJs.indexOf("function ensurePane(", at));
+    expect(body).toMatch(/if \(!meta \|\| !grid\) \{/);
+    expect(body).toContain("return null;");
+    expect(body).toContain("if (state.enabled && !state.gridTried) ensureGrid()");
+  });
+
+  test("re-enabling the layer is the retry after a failed grid", () => {
+    // The promise is left SET on purpose (see ensureGrid's comment) —
+    // so the reader's own toggle is what clears it.
+    expect(eJs).toMatch(/state\.gridPromise = null;\s*\n\s*state\.gridTried = false;/);
+  });
+});
+
 describe("etopo layer — HUD sampling", () => {
   test("sampleAt reports metres and feet from the same grid as the probe", () => {
     expect(eJs).toMatch(/function sampleAt\(latlng\)/);

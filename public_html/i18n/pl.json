@@ -27,6 +27,9 @@
 
   "explore.button": "Odkryj",
   "explore.title": "Odkryj źródła wiadomości w tym obszarze",
+  "default_map.button": "Wyczyść",
+  "default_map.title": "Wyczyść mapę — widok satelitarny, bez nakładek",
+  "default_map.menu": "Mapa domyślna",
 
   "location.placeholder": "Miasto, adres, kraj…",
   "location.use_my": "Użyj lokalizacji przeglądarki",

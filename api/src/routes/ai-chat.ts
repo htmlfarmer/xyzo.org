@@ -423,9 +423,36 @@ aiChatRoute.post("/ai/chat", zValidator("json", ChatSchema), async (c) => {
           if (sources.length) {
             await write(sseData(JSON.stringify({ type: "sources", sources })));
           }
-          const result = await streamUpstream(c, groundedMessages, async (payload) => {
+          // AN EMPTY COMPLETION IS NOT AN ANSWER. The upstream can answer
+          // 200 with a stream that carries a role delta and nothing else,
+          // and because streamUpstream only FORWARDS payloads it would
+          // report success — leaving the browser with no text at all and
+          // the reader staring at "Empty stream from AI". Track whether
+          // any content actually arrived, retry once (the reader told us
+          // several requests are fine), and if it still has nothing, fail
+          // LOUDLY so the client shows a real message instead of a
+          // generic one.
+          let sawContent = false;
+          const emitTracked = async (payload: string) => {
+            try {
+              const parsed = JSON.parse(payload);
+              const delta = parsed?.choices?.[0]?.delta;
+              if (delta && typeof delta.content === "string" && delta.content) {
+                sawContent = true;
+              }
+            } catch { /* not every payload is JSON we need to inspect */ }
             await write(sseData(payload));
-          });
+          };
+          let result;
+          for (let attempt = 1; attempt <= 2; attempt++) {
+            sawContent = false;
+            result = await streamUpstream(c, groundedMessages, emitTracked);
+            if (sawContent) break;
+            console.warn(`[ai-chat] stream produced no content (attempt ${attempt}/2)`);
+          }
+          if (!sawContent) {
+            throw new Error("the model returned an empty answer - please try again");
+          }
           // Count it — the same rule as the non-streaming path.
           await recordCall(result.input_tokens ?? 0, result.output_tokens ?? 0, {
             grounded: body.ground,

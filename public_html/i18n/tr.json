@@ -27,6 +27,9 @@
 
   "explore.button": "Keşfet",
   "explore.title": "Bu bölgedeki haber kaynaklarını keşfedin",
+  "default_map.button": "Temizle",
+  "default_map.title": "Haritayı temizle — uydu görünümü, katmansız",
+  "default_map.menu": "Varsayılan harita",
 
   "location.placeholder": "Şehir, adres, ülke…",
   "location.use_my": "Tarayıcı konumunu kullan",

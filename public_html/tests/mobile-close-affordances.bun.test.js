@@ -218,6 +218,79 @@ describe("the popup ✕ must be on-screen on a phone", () => {
   });
 });
 
+describe("the control menu has a visible way to close it", () => {
+  // Owner, 2026-12-07: "there needs to be an x or something to close the
+  // popup… so people know how to close it." The menu opened from the ⚙
+  // and its only exits were an outside click and pressing the gear again
+  // — neither of which is discoverable by looking at the screen.
+
+  test("index.html gives the menu a ✕ in a header ABOVE the scroll region", () => {
+    expect(indexHtml).toMatch(/id="control-menu-close"/);
+    // The header must be a SIBLING of .control-menu-inner, not a child:
+    // the inner is what scrolls, so a ✕ inside it disappears exactly
+    // when the reader scrolls to the sections they want to close over.
+    const menuAt = indexHtml.indexOf('id="control-menu"');
+    const closeAt = indexHtml.indexOf('id="control-menu-close"');
+    const innerAt = indexHtml.indexOf('class="control-menu-inner"');
+    expect(menuAt).toBeGreaterThan(-1);
+    expect(closeAt).toBeGreaterThan(menuAt);
+    expect(innerAt).toBeGreaterThan(closeAt);
+    // …and it is a real <button>, focusable and announced.
+    const tag = indexHtml.slice(indexHtml.lastIndexOf("<", closeAt), closeAt);
+    expect(tag).toMatch(/<button\b/);
+    expect(indexHtml).toMatch(/id="control-menu-close"[^>]*aria-label="[^"]+"/);
+  });
+
+  test("app.js wires the ✕ to the menu's own close()", () => {
+    const fn = sliceFrom(appJs, "// ── Control menu (hierarchical", "(function wireTimeCustomPopover");
+    expect(fn).toMatch(/menu\.querySelector\("#control-menu-close"\)/);
+    expect(fn).toMatch(/closeBtn\.addEventListener\("click"/);
+    // It closes through close(), never by hand — a second copy of the
+    // hide logic is the thing that drifts.
+    const handler = sliceFrom(fn, 'closeBtn.addEventListener("click"', "\n    });");
+    expect(handler).toMatch(/\bclose\(\)/);
+    expect(handler).not.toMatch(/style\.display/);
+    // Focus returns to the ⚙, so Tab continues from where it came.
+    expect(handler).toMatch(/btn\.focus\(\)/);
+  });
+
+  test("Escape closes it — the tooltip promises Close (Esc)", () => {
+    expect(indexHtml).toMatch(/id="control-menu-close"[^>]*title="Close \(Esc\)"/);
+    const fn = sliceFrom(appJs, "// ── Control menu (hierarchical", "(function wireTimeCustomPopover");
+    expect(fn).toMatch(/addEventListener\("keydown"[\s\S]{0,160}e\.key === "Escape" && menuOpen\) close\(\)/);
+  });
+
+  test("close() clears the open flag the outside-click listener cannot reach", () => {
+    // The document listener that owns body[data-dropdown-open] skips any
+    // click INSIDE a dropdown — and the ✕ is inside this one — so the
+    // Help Me pill would stay hidden after closing. The gear toggle
+    // stopPropagation()s too, so close() is the one exit that agrees.
+    const fn = sliceFrom(appJs, "// ── Control menu (hierarchical", "(function wireTimeCustomPopover");
+    const closeFn = sliceFrom(fn, "function close()", "\n    }");
+    expect(closeFn).toMatch(/setDropdownOpen\(false\)/);
+    // …but not while a sibling dropdown is still open (closeOtherMenus()
+    // hides this menu by hand, leaving a stale menuOpen behind).
+    expect(closeFn).toMatch(/time-dropdown-menu/);
+    expect(closeFn).toMatch(/markers-dropdown-menu/);
+  });
+
+  test("the CSS gives it a real target that does not become a full-width row", () => {
+    // `.bar-dropdown button` sets width:100%/text-align:left — the id
+    // selector has to outrank it or the ✕ renders as a wide empty row.
+    const rule = sliceFrom(stylesCss, "#control-menu-close {", "}");
+    expect(rule).toMatch(/display:\s*inline-flex/);
+    expect(rule).toMatch(/width:\s*44px/);
+    // 44px touch floor on a coarse pointer (WCAG 2.5.5), like the
+    // notice dismiss buttons.
+    const from = stylesCss.indexOf("#control-menu-close:focus-visible");
+    const coarse = stylesCss.slice(stylesCss.indexOf("@media (pointer: coarse)", from));
+    expect(coarse).toMatch(/#control-menu-close\s*\{\s*height:\s*44px/);
+    // The header never gets squeezed: the shell is a column flex box.
+    const head = sliceFrom(stylesCss, ".control-menu-head {", "}");
+    expect(head).toMatch(/flex:\s*0 0 auto/);
+  });
+});
+
 describe("3D globe panel must be dismissible", () => {
   test("globe.html has a ✕ in the panel and a ☰ to bring it back", () => {
     expect(globeHtml).toMatch(/id="globe-panel-close"/);

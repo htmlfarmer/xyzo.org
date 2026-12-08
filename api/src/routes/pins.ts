@@ -7,6 +7,7 @@ import { understandQuery, KNOWN_COMPANIES } from "../lib/query_understanding";
 import { findCity, makeBbox, warmCityLookup } from "../lib/cityLookup";
 import { isShortTerm, wordBoundaryPattern } from "../lib/wordmatch";
 import { lookupPreindex, windowKeyFor, recordQueryUse } from "../lib/preindex";
+import { resolveScope, scopeConditions, ScopeError, type Scope } from "../lib/geoscope";
 import { RateLimiter, getClientIp } from "../ratelimit";
 import { normalizeEmail } from "../normalize";
 import { pinsCache, searchCache } from "../cache";
@@ -266,6 +267,23 @@ pinsRoute.get("/pins", zValidator("query", ListPinsQuerySchema), async (c) => {
   }
   const sql = getDb();
   const limit = q.limit ?? 500;
+
+  // ── COUNTRY / REGION SCOPE ────────────────────────────────────────
+  // Resolved BEFORE the pre-index gate below: a stored answer carries no
+  // country, so a scoped search must never read one. An unresolvable
+  // word is a 400 naming it — never a silently unfiltered answer, which
+  // would hand "country=Atlantis" the whole world and call it Pakistan.
+  let scope: Scope | null = null;
+  if (q.country || q.region) {
+    try {
+      scope = await resolveScope(sql, { country: q.country, region: q.region });
+    } catch (e) {
+      if (e instanceof ScopeError) {
+        return c.json({ error: "invalid_scope", message: e.message, unknown: e.unknown }, 400);
+      }
+      throw e;
+    }
+  }
   // THE PRE-INDEX: the answer to a popular query, computed in the
   // background (worker/search_preindex.py) and stored with the age it
   // was built at.
@@ -278,7 +296,9 @@ pinsRoute.get("/pins", zValidator("query", ListPinsQuerySchema), async (c) => {
   //
   // And every query is RECORDED, so the list of what to precompute is
   // the real demand rather than a guess.
-  if (isTextSearch && !fresh && !q.bbox && !q.before && !q.category && !q.tag && !q.source_type && !q.min_confidence) {
+  // country/region gate the same way: the pre-index stores an answer for
+  // the WHOLE world, so a scoped search must not read one.
+  if (isTextSearch && !fresh && !q.bbox && !q.before && !q.category && !q.tag && !q.source_type && !q.min_confidence && !q.country && !q.region) {
     const textQuery = q.q ?? "";
     void recordQueryUse(sql, textQuery);
     const pre = await lookupPreindex(sql, {
@@ -311,6 +331,11 @@ pinsRoute.get("/pins", zValidator("query", ListPinsQuerySchema), async (c) => {
     // indexable (idx_news_articles_native_coords) instead of a 1.1M-row seq scan
     // + post-join OR. Filter coords == rendered coords (spread-pin fix too).
     articlesWhere.push(sql`a.extracted_lat IS NOT NULL AND a.extracted_lat != 0 AND a.extracted_lng BETWEEN ${minLng} AND ${maxLng} AND a.extracted_lat BETWEEN ${minLat} AND ${maxLat}`);
+  }
+  if (scope) {
+    const { pinCond, articleCond } = scopeConditions(sql, scope);
+    pinsWhere.push(pinCond);
+    articlesWhere.push(articleCond);
   }
   if (q.source_type) {
     const types = Array.isArray(q.source_type) ? q.source_type : [q.source_type];
@@ -887,6 +912,22 @@ pinsRoute.get("/pins/map", zValidator("query", MapPinsQuerySchema), async (c) =>
   const sql = getDb();
   const limit = q.limit ?? 1500;
 
+  // COUNTRY / REGION SCOPE — same contract as GET /api/pins. Resolved
+  // before buildWhere so both the initial fetch and the auto-widen retry
+  // carry it; buildWhere closes over it rather than re-resolving, or the
+  // two calls could disagree if the cache expired between them.
+  let scope: Scope | null = null;
+  if (q.country || q.region) {
+    try {
+      scope = await resolveScope(sql, { country: q.country, region: q.region });
+    } catch (e) {
+      if (e instanceof ScopeError) {
+        return c.json({ error: "invalid_scope", message: e.message, unknown: e.unknown }, 400);
+      }
+      throw e;
+    }
+  }
+
   // Round bbox to 0.01° grid (~1km) so similar viewports share cache
   const roundBbox = (bbox: string | undefined): string | null => {
     if (!bbox) return null;
@@ -996,6 +1037,11 @@ pinsRoute.get("/pins/map", zValidator("query", MapPinsQuerySchema), async (c) =>
       pW.push(sql`location::geometry && ST_MakeEnvelope(${minLng}, ${minLat}, ${maxLng}, ${maxLat}, 4326)`);
       // FIX_NOTES 8.1 — single-table indexable predicate (see /pins above).
       aW.push(sql`a.extracted_lat IS NOT NULL AND a.extracted_lat != 0 AND a.extracted_lng BETWEEN ${minLng} AND ${maxLng} AND a.extracted_lat BETWEEN ${minLat} AND ${maxLat}`);
+    }
+    if (scope) {
+      const { pinCond, articleCond } = scopeConditions(sql, scope);
+      pW.push(pinCond);
+      aW.push(articleCond);
     }
     if (q.source_type) {
       const types = Array.isArray(q.source_type) ? q.source_type : [q.source_type];

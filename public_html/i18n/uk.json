@@ -27,6 +27,9 @@
 
   "explore.button": "Дослідити",
   "explore.title": "Знайдіть джерела новин у цій області",
+  "default_map.button": "Очистити",
+  "default_map.title": "Очистити карту — супутниковий вигляд, без шарів",
+  "default_map.menu": "Карта за замовчуванням",
 
   "location.placeholder": "Місто, адреса, країна…",
   "location.use_my": "Використати місцезнаходження браузера",

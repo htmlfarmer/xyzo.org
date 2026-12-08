@@ -613,6 +613,24 @@ IMPORTANT: When user asks about "this", "here", "this popup", "this story", or a
             if (obj && obj.type === "error") {
               throw new Error(obj.message || obj.error || "ai_unavailable");
             }
+            // THE SERVER ANSWERED FROM THE INDEX, NOT THE MODEL.
+            //
+            // When the daily AI budget is spent the API emits sources +
+            // this frame + [DONE] — a perfectly good reply, because the
+            // retrieved stories are real. This handler did not exist, so
+            // the frame fell through to the delta parser (which finds no
+            // choices), fullText stayed empty, and the reader was shown
+            // "Empty stream from AI" instead of the message the server had
+            // just written. A degraded answer is a degraded answer, not an
+            // error.
+            if (obj && obj.type === "degraded") {
+              ensureStructure();
+              fullText =
+                obj.message ||
+                "Today's AI budget is spent, so this answer comes from the news index alone.";
+              schedulePaint();
+              continue;
+            }
             const delta = (obj && obj.choices && obj.choices[0] && obj.choices[0].delta) || {};
             const contentPiece = delta.content;
             const reasoningPiece = delta.reasoning_content;
@@ -633,7 +651,18 @@ IMPORTANT: When user asks about "this", "here", "this popup", "this story", or a
           targetBubble.innerHTML = autoLink(fullText).replace(/\\n/g, "<br>");
           log.scrollTop = log.scrollHeight;
         }
-        if (!fullText) throw new Error("Empty stream from AI");
+        // The server now guarantees this: an empty completion is retried
+        // once and then reported as an "error" frame with its own message,
+        // which is thrown above. Reaching here means an upstream that
+        // succeeded without emitting anything at all — say so in terms the
+        // reader can act on rather than in terms of our internals.
+        if (!fullText && !reasoningText) {
+          throw new Error("The AI sent no text back. Please try again.");
+        }
+        if (!fullText) {
+          // Reasoning with no content: show it rather than nothing.
+          fullText = reasoningText;
+        }
         return fullText;
       } finally {
         try { reader.releaseLock(); } catch { /* already released */ }

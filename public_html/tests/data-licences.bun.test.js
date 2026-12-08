@@ -44,6 +44,15 @@ const META_OVERLAYS = [
   { name: "mag", meta: "mag/meta.json", layer: "mag-layer.js" },
   { name: "lightning", meta: "lightning/meta.json", layer: "lightning-layer.js" },
   { name: "phytoplankton", meta: "phytoplankton/meta.json", layer: "phytoplankton-layer.js" },
+  // 2026-12-07: transport and salinity published data with NO meta.json
+  // at all (their licence lived only inside the layer module), and the
+  // city gazetteer — GeoNames, CC BY 4.0, attribution REQUIRED — had no
+  // machine-readable licence next to its3.9 MB of files. The tree walk
+  // below only matches files literally named meta.json, so cities is
+  // listed here explicitly; it sits beside its data, not in a directory.
+  { name: "transport", meta: "transport/meta.json", layer: "transport-layer.js" },
+  { name: "salinity", meta: "salinity/meta.json", layer: "salinity-layer.js" },
+  { name: "cities", meta: "cities.meta.json", layer: "city-engine.js" },
 ];
 
 // The overlays whose layer module carries the attribution itself.

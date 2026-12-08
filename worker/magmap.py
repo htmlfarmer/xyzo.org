@@ -2156,9 +2156,20 @@ def encode_plane(values: np.ndarray, scale: int = SCALE) -> bytes:
 
 
 def isogonic_label(level: float) -> str:
-    """A short label for an isogonic line, e.g. '10°E', 'Agonic'."""
+    """A short label for an isogonic line, e.g. '10°E'.
+
+    THE ZERO LINE GETS NO LABEL. Owner, 2026-12-07: *"please dont
+    lable anything 'agonic' it just makes the map worse"* — the word was
+    printed on the map as a permanent tooltip and the neon-green stroke
+    already says what the reader is looking for. The LINE stays; only
+    the word goes.
+
+    An EMPTY STRING rather than a different word: the client treats a
+    falsy label as "no label" and skips the tooltip, so the file does
+    not have to carry a vocabulary the owner rejected.
+    """
     if abs(level) < 1e-9:
-        return "Agonic"
+        return ""
     direction = "E" if level > 0 else "W"
     return f"{abs(level):g}°{direction}"
 

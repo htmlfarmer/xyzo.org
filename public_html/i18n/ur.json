@@ -27,6 +27,9 @@
 
   "explore.button": "دریافت کریں",
   "explore.title": "اس علاقے میں خبروں کے ذرائع دریافت کریں",
+  "default_map.button": "صاف کریں",
+  "default_map.title": "نقشه صاف کریں — سیټائټ منظر، بغیر طبقات",
+  "default_map.menu": "طـ شده نقشه",
 
   "location.placeholder": "شہر، پتہ، ملک…",
   "location.use_my": "براؤزر کا مقام استعمال کریں",

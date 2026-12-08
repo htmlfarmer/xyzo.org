@@ -126,6 +126,14 @@ export const SourceTypeFilter = z.union([
     .pipe(z.array(SourceTypeEnum).min(1)),
 ]).optional();
 
+// Country / region scope — ISO-2 codes, English country names, or a
+// region word ("South Asia", "MENA", "Latin America"). Comma-separated
+// lists are accepted. Resolved by lib/geoscope.ts against ref_countries;
+// an unresolvable word is a 400 naming it, never a silently unfiltered
+// answer. Kept OUT of the pre-index gate below: a stored answer carries
+// no country, so a scoped search must not read one.
+const ScopeFilter = z.string().min(1).max(200).optional();
+
 export const ListPinsQuerySchema = z.object({
   bbox: z.string().regex(/^-?\d+(\.\d+)?,-?\d+(\.\d+)?,-?\d+(\.\d+)?,-?\d+(\.\d+)?$/).optional(),
   source_type: SourceTypeFilter,
@@ -134,6 +142,8 @@ export const ListPinsQuerySchema = z.object({
   until: isoDate.optional(),
   category: CategoryEnum.optional(),
   tag: TagFilter,
+  country: ScopeFilter,
+  region: ScopeFilter,
   min_confidence: z.coerce.number().min(0).max(1).optional(),
   limit: z.coerce.number().int().min(1).max(1000).optional().default(500),
   before: z.string().min(1).optional(),
@@ -152,6 +162,8 @@ export const MapPinsQuerySchema = z.object({
   until: isoDate.optional(),
   category: CategoryEnum.optional(),
   tag: TagFilter,
+  country: ScopeFilter,
+  region: ScopeFilter,
   limit: z.coerce.number().int().min(1).max(2000).optional().default(1500),
   q: z.string().min(2).max(200).transform((s) => s.replace(/[%_\\]/g, (c) => "\\" + c).replace(/[\x00-\x1f\x7f]/g, " ").trim()).optional(),
   light: z.enum(["0", "1"]).transform((s) => s === "1").optional(),

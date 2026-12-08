@@ -27,6 +27,9 @@
 
   "explore.button": "کاوش",
   "explore.title": "منابع خبری این منطقه را کشف کنید",
+  "default_map.button": "پاک کردن",
+  "default_map.title": "پاک کردن نقشه — نمای ماهواره‌ای، بدون لایه‌ها",
+  "default_map.menu": "نقشه پیش،رءف",
 
   "location.placeholder": "شهر، آدرس، کشور…",
   "location.use_my": "استفاده از موقعیت مرورگر",

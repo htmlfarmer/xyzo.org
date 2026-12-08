@@ -27,6 +27,9 @@
 
   "explore.button": "Explorar",
   "explore.title": "Descobrir fontes de notícias nesta área",
+  "default_map.button": "Limpar",
+  "default_map.title": "Limpar o mapa — vista de satélite, sem camadas",
+  "default_map.menu": "Mapa padrão",
 
   "location.placeholder": "Cidade, morada, país…",
   "location.use_my": "Usar localização do navegador",

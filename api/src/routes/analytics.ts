@@ -3,6 +3,7 @@ import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { getDb } from "../db";
 import { RateLimiter, getClientIp } from "../ratelimit";
+import { SimpleLRUCache } from "../cache";
 import { enqueueOrSpawn } from "../queue/enqueueOrSpawn";
 import { adminAuth } from "../auth";
 
@@ -2219,6 +2220,10 @@ const MapSettingsSchema = z.object({
 });
 
 const mapSettingsLimiter = new RateLimiter({ max: 30, windowMs: 60 * 1000 });
+// The affinity question is a READ, but its answer costs a table scan,
+// so it gets its own (gentler) budget: one per tuning pass, not one
+// per interaction.
+const presetAffinityLimiter = new RateLimiter({ max: 20, windowMs: 60 * 1000 });
 
 analyticsRoute.post(
   "/analytics/map-settings",
@@ -2407,6 +2412,313 @@ analyticsRoute.get(
     });
   },
 );
+
+// ── POST /api/analytics/preset-affinity ─────────────────────────────────
+// What readers actually DO with each Cool-maps preset: which overlays
+// the people who open one end up with, and which of them they changed.
+//
+// Owner spec 2026-12-07: *"we just need to keep track of what other
+// overlays people do when they look at each 'primary' preset"*, and —
+// on the size of a preset — *"it shouldn't be a fixed value.. but for
+// most users we need it to be minimal"*.
+//
+// WHY A POST FOR A READ. The payload IS the question: the shipped slug
+// list of every chip. Those lists live in `public_html/map-presets.js`
+// ON PURPOSE — a second copy here would be a second source of truth,
+// and the second source of truth is the one that drifts. Eleven presets
+// × ten slugs do not fit a query string, and the lists change whenever
+// an owner edits a hash. So the client sends its own definitions and
+// the server answers with statistics; the route has no side effects,
+// and it is rate-limited and cached like every other read here.
+//
+// THREE NUMBERS PER OVERLAY, and each answers a different question:
+//
+//   pct_of_openers   — of the sessions that opened this preset, how
+//                      many had this overlay on when they left. This is
+//                      the RETENTION number: a seed layer nobody turns
+//                      off sits near 100, a seed layer people strip
+//                      falls away.
+//   pct_of_changers  — the same, over only the sessions whose final map
+//                      DIFFERS from the shipped one. This is the number
+//                      that matters for ADDITIONS, and it is the whole
+//                      reason this endpoint exists: a preset is applied
+//                      wholesale on boot, so among all openers every
+//                      shipped layer reads ~100 % simply because it
+//                      arrived that way. Only the readers who actually
+//                      touched the map can say what is wanted.
+//   median_pct       — the opacity those readers settled at, so a tuned
+//                      preset inherits a choice somebody made rather
+//                      than a number somebody guessed.
+//
+// OPENERS ARE MATCHED BY SHAPE, NOT BY A CLICK. The chip rows are
+// inside the layers dropdown, which starts collapsed, so a click is a
+// rare event (measured: 4 sessions in 32 days) — while the first-visit
+// boot applies the showcase to 63 % of sessions without ever recording
+// it. A session is an opener of preset P when it carries at least
+// OPENER_RECALL (75 %) of P's shipped slugs and is a plausible map at
+// all (≤ 30 overlays — one session carries 166, and a session with
+// everything on matches every preset equally).
+//
+// THE BUDGET IS NOT A CONSTANT. `budget` is the 30th percentile of how
+// many overlays real sessions actually run, so "minimal for most
+// users" is a measurement that moves with usage rather than a number
+// somebody typed. It is clamped to [4, 10] only as a guard against a
+// pathological window (an empty table would give 0, and a window of
+// only showcase sessions would give 14) — the clamp is a rail, not the
+// design, and it has never bound at the time of writing (p30 = 9).
+//
+// IT IS ALSO PER DEVICE, with a stated fallback. A phone carries tile
+// pyramids and grid downloads that a desktop does not, and the owner's
+// word for the target was "minimal" — so a phone asks phone readers and
+// a desktop asks desktop readers. A segment with too little evidence
+// answers null rather than a noisy number, and the caller falls back to
+// the overall figure: **an unmeasured segment must not invent a budget.**
+const PresetAffinityPresetSchema = z.object({
+  id: z.string().min(1).max(60),
+  slugs: z.array(z.string().min(1).max(120)).max(40),
+  // The BASE layer the preset opens on, when it names one. This is what
+  // actually separates 🛣️ Street mode from 🌍 Earth portrait — the two
+  // share eight overlays — so a match that ignores it calls a street
+  // session a portrait session. Absent means "no opinion" (the many
+  // presets that open on the default satellite view).
+  base: z.string().max(120).optional(),
+});
+
+const PresetAffinitySchema = z.object({
+  days: z.coerce.number().int().min(1).max(365).default(30),
+  presets: z.array(PresetAffinityPresetSchema).min(1).max(24),
+});
+
+// The recall a session needs against a preset's shipped list before it
+// counts as having opened it.
+const OPENER_RECALL = 0.75;
+// …and the ceiling on what counts as a plausible map at all.
+const MAX_OPENER_OVERLAYS = 30;
+// The budget's guard rails. See the note above: these bound a
+// measurement, they do not replace one.
+const BUDGET_MIN = 4;
+const BUDGET_MAX = 10;
+const BUDGET_PCT = 0.3;
+// Below this many sessions a device segment's percentile is noise, so
+// it answers null and the caller uses the overall figure.
+const MIN_DEVICE_SESSIONS = 40;
+
+// One answer per (window, preset signature). The underlying table only
+// moves as readers do, so ten minutes is longer than any tuning session
+// needs and short enough that a change shows up promptly.
+const presetAffinityCache = new SimpleLRUCache<any>(40, 10 * 60_000);
+
+/** The p-th percentile of a list of counts (0..1), or 0 for none. */
+function percentile(values: number[], p: number): number {
+  if (!values.length) return 0;
+  const s = values.slice().sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.floor(p * (s.length - 1)))];
+}
+
+analyticsRoute.post(
+  "/analytics/preset-affinity",
+  zValidator("json", PresetAffinitySchema),
+  async (c) => {
+    const data = c.req.valid("json");
+    const ip = getClientIp(c.req.raw);
+    const rl = presetAffinityLimiter.check(ip);
+    if (!rl.allowed) {
+      return c.json({ error: "rate_limited", retry_after_ms: rl.retryAfterMs }, 429);
+    }
+
+    // The signature is the QUESTION, so two clients asking the same
+    // thing share one answer and a client that edits a hash asks again.
+    const signature = JSON.stringify(
+      data.presets.map((p) => [p.id, p.slugs.slice().sort()]),
+    );
+    const cacheKey = `${data.days}:${signature}`;
+    const cached = presetAffinityCache.get(cacheKey);
+    if (cached) return c.json(cached);
+
+    const sql = getDb();
+    const since = new Date(Date.now() - data.days * 86400000);
+
+    let rows: Array<{ session_id: string; key: string; name: string | null; pct: number | null }> = [];
+    let explicitRows: Array<{ session_id: string; key: string }> = [];
+    let deviceRows: Array<{ session_id: string; value: string | null }> = [];
+    let baseRows: Array<{ session_id: string; key: string }> = [];
+    try {
+      rows = await sql<any[]>`
+        SELECT session_id, key, name, pct
+        FROM map_settings_usage
+        WHERE day >= ${since} AND kind = 'overlay'`;
+      explicitRows = await sql<any[]>`
+        SELECT session_id, key
+        FROM map_settings_usage
+        WHERE day >= ${since} AND kind = 'preset'`;
+      // Which device each session reported, so the budget can be read
+      // off the population that will actually carry the map.
+      deviceRows = await sql<any[]>`
+        SELECT session_id, reason AS value
+        FROM map_settings_usage
+        WHERE day >= ${since} AND kind = 'setting' AND key = 'device'`;
+      baseRows = await sql<any[]>`
+        SELECT session_id, key
+        FROM map_settings_usage
+        WHERE day >= ${since} AND kind = 'base'`;
+    } catch (err) {
+      // Telemetry is a footnote on the map. A missing table means the
+      // caller falls back to its curated hashes — it must not be an
+      // error the reader can see.
+      console.error("[preset-affinity] read failed:", err);
+      // `budgets: null` is a real answer: no evidence, so no budget.
+      // A caller that read it as 0 would ship a preset with no layers.
+      return c.json({ window_days: data.days, sessions: 0, budgets: null, presets: [] });
+    }
+
+    // session → (slug → opacity). One pass, then everything else is
+    // in-memory set arithmetic — the table is a few tens of thousands
+    // of rows, and doing the matching in SQL would mean writing the
+    // recall rule twice.
+    const sessions = new Map<string, Map<string, number>>();
+    const names = new Map<string, string>();
+    for (const r of rows) {
+      let m = sessions.get(r.session_id);
+      if (!m) { m = new Map(); sessions.set(r.session_id, m); }
+      m.set(r.key, r.pct ?? 0);
+      if (r.name && !names.has(r.key)) names.set(r.key, r.name);
+    }
+
+    const deviceOf = new Map<string, string>();
+    for (const d of deviceRows) {
+      if (d.value === "phone" || d.value === "desktop") deviceOf.set(d.session_id, d.value);
+    }
+
+    // "Minimal for most users", measured: how many overlays a real
+    // session actually carries, at the 30th percentile.
+    const counts: number[] = [];
+    const byDevice: Record<string, number[]> = { phone: [], desktop: [] };
+    for (const [sid, m] of sessions) {
+      counts.push(m.size);
+      const dev = deviceOf.get(sid);
+      if (dev) byDevice[dev].push(m.size);
+    }
+    const budgetOf = (list: number[]): number | null =>
+      list.length < MIN_DEVICE_SESSIONS
+        ? null
+        : Math.max(BUDGET_MIN, Math.min(BUDGET_MAX, percentile(list, BUDGET_PCT)));
+    const budget = Math.max(BUDGET_MIN, Math.min(BUDGET_MAX, percentile(counts, BUDGET_PCT)));
+    const budgets = {
+      overall: budget,
+      phone: budgetOf(byDevice.phone),
+      desktop: budgetOf(byDevice.desktop),
+    };
+
+    // Which sessions explicitly clicked a chip — ground truth, kept
+    // beside the shape match so the two can be compared as the chip
+    // rows start being used.
+    const explicitByPreset = new Map<string, Set<string>>();
+    for (const r of explicitRows) {
+      let s = explicitByPreset.get(r.key);
+      if (!s) { s = new Set(); explicitByPreset.set(r.key, s); }
+      s.add(r.session_id);
+    }
+
+    const baseOf = new Map<string, string>();
+    for (const b of baseRows) baseOf.set(b.session_id, b.key);
+
+    const out = data.presets.map((p) => {
+      const seed = new Set(p.slugs);
+      // Nothing to match against: a preset with no overlays and no base
+      // is an empty question, and answering it would mean calling every
+      // session on the site an "opener" of it.
+      if (!seed.size && !p.base) {
+        return { id: p.id, openers: 0, changers: 0, explicit: 0, budget, overlays: [] };
+      }
+      // An opener and whether it is also a CHANGER, decided in ONE
+      // place. The two were computed in different loops once, with the
+      // changer's size cap applied to the count but not to the
+      // per-overlay tally — so the numerator counted every opener whose
+      // map differed while the denominator counted only the lean ones,
+      // and pct_of_changers came out at 974 %. A percentage above 100
+      // is the shape of that bug: the two populations were not the
+      // same population.
+      const openers: Array<{ m: Map<string, number>; changer: boolean }> = [];
+      let changers = 0;
+      for (const [sid, m] of sessions) {
+        if (m.size > MAX_OPENER_OVERLAYS) continue;
+        // The base layer, when the preset names one, must agree — see
+        // the schema note: it is the one feature that separates two
+        // presets sharing most of their overlays.
+        if (p.base && baseOf.get(sid) !== p.base) continue;
+        if (seed.size) {
+          let hit = 0;
+          for (const s of seed) if (m.has(s)) hit++;
+          if (hit / seed.size < OPENER_RECALL) continue;
+        }
+        // A reader who ended on the shipped list exactly has not told
+        // us anything — that is the boot doing its job.
+        let same = m.size === seed.size;
+        if (same) for (const s of seed) if (!m.has(s)) { same = false; break; }
+        // …and neither has a reader running MORE layers than the
+        // measured minimum. That is not a minimal choice, it is the
+        // map they were handed — which is exactly what a freshly
+        // replaced showcase looks like for one transition window, and
+        // counting it would have every old layer re-added on the
+        // strength of having once been inherited.
+        const changer = !same && m.size <= budget;
+        openers.push({ m, changer });
+        if (changer) changers++;
+      }
+
+      // Every overlay any opener ended up with, with the three numbers.
+      const stat = new Map<string, { open: number; changed: number; pcts: number[] }>();
+      for (const { m, changer } of openers) {
+        for (const [slug, pct] of m) {
+          let st = stat.get(slug);
+          if (!st) { st = { open: 0, changed: 0, pcts: [] }; stat.set(slug, st); }
+          st.open++;
+          st.pcts.push(pct);
+          if (changer) st.changed++;
+        }
+      }
+
+      const overlays = Array.from(stat.entries())
+        .map(([slug, st]) => ({
+          slug,
+          name: names.get(slug) || slug,
+          pct_of_openers: openers.length ? Math.round((100 * st.open) / openers.length) : 0,
+          pct_of_changers: changers ? Math.round((100 * st.changed) / changers) : null,
+          median_pct: median(st.pcts),
+          in_seed: seed.has(slug),
+        }))
+        .sort((a, b) => b.pct_of_openers - a.pct_of_openers || a.slug.localeCompare(b.slug))
+        .slice(0, 40);
+
+      return {
+        id: p.id,
+        openers: openers.length,
+        changers,
+        explicit: explicitByPreset.get(p.id)?.size ?? 0,
+        budget,
+        overlays,
+      };
+    });
+
+    const body = {
+      window_days: data.days,
+      sessions: sessions.size,
+      // `budgets.overall` is always a number; `phone`/`desktop` are
+      // null until that segment has enough sessions to mean anything.
+      budgets,
+      presets: out,
+    };
+    presetAffinityCache.set(cacheKey, body);
+    return c.json(body);
+  },
+);
+
+function median(values: number[]): number {
+  if (!values.length) return 0;
+  const s = values.slice().sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : Math.round((s[mid - 1] + s[mid]) / 2);
+}
 
 // ── POST /api/analytics/perf ────────────────────────────────────────────
 // What a real reader's browser actually did (2026-11-14).

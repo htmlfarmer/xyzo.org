@@ -53,9 +53,22 @@ def main():
         ctx = browser.new_context(viewport={"width": 1440, "height": 900})
         page = ctx.new_page()
         page.on("pageerror", lambda e: errors.append(str(e)[:200]))
+        # ONLY THE PAGE'S OWN REQUESTS COUNT.
+        #
+        # The service worker answers every /api/ URL with
+        # networkFirst(), and networkFirst() calls fetch(request)
+        # ITSELF to reach the network. The browser records that as a
+        # SECOND request with resource_type="other" — so a listener
+        # that counts every request sees TWO for one logical fetch.
+        #
+        # MEASURED: the pre-existing build counts 2 as well (4/4 runs
+        # with this session's changes stashed), and the live page makes
+        # exactly ONE window.fetch (proved by wrapping window.fetch and
+        # reading the stack: the single call is loadPins()). The
+        # service worker's own network leg is not a second fetch.
         page.on("request",
                 lambda r: pins_fetches.__setitem__("n", pins_fetches["n"] + 1)
-                if "/api/pins/map" in r.url else None)
+                if "/api/pins/map" in r.url and r.resource_type == "fetch" else None)
 
         def wait_js(expr, timeout=15000):
             try:

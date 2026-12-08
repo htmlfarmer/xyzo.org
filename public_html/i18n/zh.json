@@ -27,6 +27,9 @@
 
   "explore.button": "探索",
   "explore.title": "发现此区域的新闻来源",
+  "default_map.button": "清除",
+  "default_map.title": "清除地图 — 卫星视图，无叠加图层",
+  "default_map.menu": "默认地图",
 
   "location.placeholder": "城市、地址、国家…",
   "location.use_my": "使用浏览器定位",

@@ -27,6 +27,9 @@
 
   "explore.button": "Explore",
   "explore.title": "Discover news sources in this area",
+  "default_map.button": "Clear",
+  "default_map.title": "Clear the map — satellite view, no overlays",
+  "default_map.menu": "Default map",
 
   "location.placeholder": "City, address, country…",
   "location.use_my": "Use your browser's location",

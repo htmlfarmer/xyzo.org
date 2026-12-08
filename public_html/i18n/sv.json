@@ -27,6 +27,9 @@
 
   "explore.button": "Utforska",
   "explore.title": "Upptäck nyhetskällor i detta område",
+  "default_map.button": "Rensa",
+  "default_map.title": "Rensa kartan — satellitvy, utan lager",
+  "default_map.menu": "Standardkarta",
 
   "location.placeholder": "Stad, adress, land…",
   "location.use_my": "Använd webbläsarens plats",

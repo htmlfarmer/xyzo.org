@@ -413,7 +413,7 @@ function showQuickFlagDialog(prefill) {
     window.XyzoFlagQuality.showQuickFlagDialog(prefill);
     return;
   }
-  loadChunk('flag-quality.js?v=202612061923').then(() => {
+  loadChunk('flag-quality.js?v=202612081849').then(() => {
     if (window.XyzoFlagQuality && window.XyzoFlagQuality.showQuickFlagDialog) {
       window.XyzoFlagQuality.showQuickFlagDialog(prefill);
     }
@@ -425,7 +425,7 @@ function showReportDialog(pin) {
     window.XyzoFlagQuality.showReportDialog(pin);
     return;
   }
-  loadChunk('flag-quality.js?v=202612061923').then(() => {
+  loadChunk('flag-quality.js?v=202612081849').then(() => {
     if (window.XyzoFlagQuality && window.XyzoFlagQuality.showReportDialog) {
       window.XyzoFlagQuality.showReportDialog(pin);
     }
@@ -437,7 +437,7 @@ function openPinAiChat(pin) {
     window.XyzoAiStoryChat.open(pin);
     return;
   }
-  loadChunk('ai-story-chat.js?v=202612061923').then(() => {
+  loadChunk('ai-story-chat.js?v=202612081849').then(() => {
     if (window.XyzoAiStoryChat && window.XyzoAiStoryChat.open) {
       window.XyzoAiStoryChat.open(pin);
     }
@@ -2974,6 +2974,53 @@ function getLayerSlug(fullName) {
 // measures a layer that is not the one the map draws).
 window.__xyzoLayerSlug = (name) => getLayerSlug(name);
 
+// Every slug the map can ACTUALLY switch on, as a Set — built from the
+// explicit table AND from every registered overlay's own display name,
+// because both routes resolve a hash slug ("geology" and
+// "geology-macrostrat" are one layer, and the telemetry records the
+// second while a preset may say the first).
+//
+// map-presets.js reads this to decide which usage-driven ADDITIONS it
+// is allowed to make. A slug outside this set is a checkbox that does
+// nothing, so the tuner refuses to introduce one — see its
+// knownSlugSet(): with no vocabulary it still drops, but never adds.
+window.__xyzoKnownLayerSlugs = () => {
+  const s = new Set(Object.keys(LAYER_SLUGS));
+  const names = new Set(Object.values(LAYER_SLUGS));
+  try {
+    for (const n of Object.keys(WEATHER_OVERLAYS)) names.add(n);
+  } catch (_) { /* no overlay table yet — the explicit keys still stand */ }
+  if (typeof ISOBAR_LAYER_NAME !== "undefined") names.add(ISOBAR_LAYER_NAME);
+  for (const n of names) { const sl = getLayerSlug(n); if (sl) s.add(sl); }
+  return s;
+};
+
+// EVERY SLUG THAT NAMES ONE LAYER, as a list.
+//
+// A layer has several valid slugs — "transport", "transportation",
+// "human-transportation" and "anthropocene" are all keys of
+// LAYER_SLUGS pointing at the same name — and a preset hash may use
+// any of them while the layers dropdown shows the NAME. Matching a
+// preset slug against a slug DERIVED from the display name therefore
+// misses: scripts/preset_visual_check.py reported three presets with
+// their opacities "not applied" when every one of them was applied,
+// because it compared `transport` with `human-transportation`.
+//
+// This hands back the whole alias set for a display name, built from
+// the same two tables the URL grammar uses, so a caller can index by
+// every spelling without reimplementing the resolution.
+window.__xyzoLayerAliases = (name) => {
+  const out = new Set();
+  const sl = getLayerSlug(name);
+  if (sl) out.add(sl);
+  try {
+    for (const [slug, n] of Object.entries(LAYER_SLUGS)) {
+      if (n === name) out.add(slug);
+    }
+  } catch (_) { /* no table yet — the derived slug still stands */ }
+  return Array.from(out);
+};
+
 function resolveLayerName(name) {
   if (!name) return null;
   let decoded = name;
@@ -3258,7 +3305,43 @@ function getMapHash() {
   const time = (timeFilter && timeFilter !== '24h') ? `/time=${timeFilter}` : '';
   // Include density so shared links preserve the pin density setting
   const density = (pinDensity && pinDensity !== 'medium') ? `/density=${pinDensity}` : '';
-  return `#${c.lat.toFixed(4)},${c.lng.toFixed(4)},${map.getZoom()}${time}${density}${search}${pin}${base}${overlays}${iso}${isoSrc}${delta}${wind}${rivers}${riverWidth}${basins}`;
+  // The story markers, on/off — the SAME segment the globe writes, so
+  // the two views speak one grammar.
+  //
+  // It is written ALWAYS (not only when it differs from the default),
+  // for the reason the isobar step is: omitting it hands the READER's
+  // stored choice to the sender's receiver. A reader who turned the
+  // pins off must not have them turned back on by opening somebody
+  // else's link — and a reader who LEFT them on must not have them
+  // switched off by one.
+  //
+  // The globe already writes this segment, so the flat map writing it
+  // too is what makes the round trip symmetric: 2D → 3D → 2D keeps
+  // the pins as the reader left them.
+  const markers = `/markers=${markersVisible ? "on" : "off"}`;
+  // The magnetic chart's COMPONENT and MODE — which of the eight fields
+  // (D/F/H/I × main field / change per year) is being drawn.
+  //
+  // It has to travel in the URL, because the two views draw different
+  // charts: the flat map persists its choice in "xyzo.magComponent" /
+  // "xyzo.magMode", while the globe persisted its own copy inside
+  // "xyzo.globe.settings" — so a reader who set "Total force" in 2D
+  // opened the globe on DECLINATION, a different chart on the same map.
+  //
+  // Written only when the magnetic overlay is ON (the same rule the
+  // isobar step and the basin level follow: a setting that describes
+  // something not on screen says nothing).
+  let magField = "";
+  try {
+    if (window.MagLayer && typeof window.MagLayer.isEnabled === "function" &&
+        window.MagLayer.isEnabled() && typeof window.MagLayer.getView === "function") {
+      const mv = window.MagLayer.getView();
+      if (mv && mv.component && mv.mode) {
+        magField = `/magfield=${encodeURIComponent(mv.component)}:${encodeURIComponent(mv.mode)}`;
+      }
+    }
+  } catch (_) {}
+  return `#${c.lat.toFixed(4)},${c.lng.toFixed(4)},${map.getZoom()}${time}${density}${search}${pin}${base}${overlays}${iso}${isoSrc}${delta}${wind}${rivers}${riverWidth}${basins}${markers}${magField}`;
 }
 
 // A river thickness may only be written into — or read back from — a
@@ -3321,6 +3404,34 @@ function parseMapHash(hash) {
 
     const densityMatch = p.match(/^density=(.+)$/);
     if (densityMatch) res.density = decodeURIComponent(densityMatch[1]);
+
+    // The story markers, on/off — the SAME segment the globe writes.
+    //
+    // The globe has always written `markers=on|off` (and reads it
+    // strictly), but the flat map did not know the segment AT ALL: it
+    // parsed nothing, so a link saying "markers=off" opened a map with
+    // every pin on — and then getMapHash() REWROTE the URL without the
+    // segment, so the setting was gone within milliseconds of the page
+    // loading. The reader's own pins-off choice simply did not survive
+    // a trip through the globe.
+    //
+    // Strict, like the globe's parser: an unknown value is ignored
+    // rather than guessed, so a hand-edited link cannot switch the
+    // reader's markers by accident.
+    const markersMatch = p.match(/^markers=(on|off)$/);
+    if (markersMatch) res.markers = markersMatch[1] === "on";
+
+    // The magnetic chart's component and mode: magfield=d:main.
+    //
+    // The two views draw different charts — the flat map persists its
+    // choice in "xyzo.magComponent" / "xyzo.magMode", the globe kept
+    // its own copy — so this travels in the link, or a reader who set
+    // "Total force" in 2D opens the globe on Declination.
+    const magFieldMatch = p.match(/^magfield=([a-z]+):([a-z]+)$/);
+    if (magFieldMatch) {
+      res.magComponent = magFieldMatch[1];
+      res.magMode = magFieldMatch[2];
+    }
 
     const climateMatch = p.match(/^climate=(.+)$/);
     if (climateMatch) res.climate = decodeURIComponent(climateMatch[1]) === "1";
@@ -4561,6 +4672,26 @@ window.addEventListener('hashchange', () => {
         break;
       }
     }
+    // The STORY MARKERS, for the same reason the isobar settings are
+    // applied above: a pasted link is a SAME-DOCUMENT navigation, so
+    // the boot-time restore never runs and this handler is the only
+    // thing that can apply it. Without it the address bar would promise
+    // an empty map while the map drew every pin.
+    //
+    // persist: false - a link is a VIEW, not a settings change.
+    if (typeof hashView.markers === "boolean") {
+      try { setMarkersVisible(hashView.markers, { persist: false }); } catch (_) {}
+    }
+    // The magnetic chart's COMPONENT and MODE, on the same segment
+    // (magfield=d:main). Applied before the overlay is enabled, for
+    // the same reason the isobar step is: the field decides WHICH
+    // FILE is fetched.
+    if (hashView.magComponent && hashView.magMode &&
+        window.MagLayer && typeof window.MagLayer.setView === "function") {
+      try {
+        window.MagLayer.setView(hashView.magComponent, hashView.magMode, { persist: false });
+      } catch (_) {}
+    }
     // The hydrological basins' DETAIL LEVEL, for the same reason the
     // isobar settings are applied above: a pasted link is a
     // SAME-DOCUMENT navigation, so the boot-time restore never runs and
@@ -5058,6 +5189,28 @@ const layersControl = L.control.layers(TILE_LAYERS, WEATHER_OVERLAYS, {
 // all there is to undo at boot: nothing has set an inline `display` on
 // the list yet (that is what setLayersPanelOpen() exists to clear).
 layersControl.collapse();
+
+// ── THE READER'S OWN LAYERS ───────────────────────────────────────────
+//
+// Owner ask: *"can we make it so people can put overlay maps on top of
+// ours if they want to add additional data."* The module owns its pane
+// (a literal name and literal z, so overlay-contracts' source scan can
+// see it) and registers with layersControl.addOverlay(), which appends
+// to the control's own _layers array and therefore SURVIVES the rebuild
+// Leaflet does on every layer change — a DOM row would not.
+//
+// It is deliberately NOT added to WEATHER_OVERLAYS: getMapHash() would
+// try to slugify a URL into an overlay= segment, and
+// OverlayOpacity.mount()'s positional key↔label matching would lose
+// alignment. The cost — Clear and saved styles do not remove a reader's
+// layer — is recorded in README Q-N95.
+try {
+  if (window.CustomLayer && typeof window.CustomLayer.init === "function") {
+    window.CustomLayer.init(map, layersControl);
+  }
+} catch (e) {
+  if (window.XLog) XLog.warn("custom layer init", e);
+}
 
 // ── THE SCALE BAR: how far is a screen-width at this zoom? ─────────────
 //
@@ -5696,6 +5849,16 @@ function remountOverlaySliders() {
   try { mountLinksRow(); } catch (_) {}
   try { mountMarkersRow(); } catch (_) {}
   try { mountMapPresetRow(); } catch (_) {}
+  // The reader's own layers row is a sibling of the overlay list too,
+  // so Leaflet's rebuild wipes it. The module re-renders its list as
+  // well, or a layer added before a toggle would vanish from the panel
+  // while still drawing on the map.
+  try {
+    if (window.CustomLayer && typeof window.CustomLayer.mountRow === "function") {
+      window.CustomLayer.mountRow();
+      if (typeof window.__xyzoRenderCustomLayers === "function") window.__xyzoRenderCustomLayers();
+    }
+  } catch (_) {}
   try { if (typeof window.__syncLinksToggle === "function") window.__syncLinksToggle(); } catch (_) {}
   try { if (typeof window.__syncMarkersToggle === "function") window.__syncMarkersToggle(); } catch (_) {}
 }
@@ -5846,6 +6009,36 @@ function _restoreMapView() {
       }
     }
 
+    // The story markers. The globe writes markers=on|off into every
+    // link it builds, so the flat map has to HONOUR it — otherwise the
+    // round trip through the globe silently turns the pins back on, and
+    // then getMapHash() rewrites the URL without the segment, so the
+    // reader's own choice is erased a moment after the page loads.
+    //
+    // Applied as a VIEW, not a settings change: the reader's stored
+    // preference is left alone (the snapshot above restores it), so a
+    // link cannot silently rewrite what they chose for themselves.
+    //
+    // It runs BEFORE the first pin fetch — the same rule the globe
+    // follows ("a markers=off link draws an empty globe without paying
+    // for the pins"), because fetchPinsForViewport() no-ops when every
+    // marker-ish mode is off.
+    if (typeof hashView.markers === "boolean") {
+      try { setMarkersVisible(hashView.markers, { persist: false }); } catch (_) {}
+    }
+
+    // The magnetic chart's component and mode, from magfield=d:main.
+    // Applied WITHOUT persisting (a link is a view), and BEFORE the
+    // overlay is enabled — the field decides WHICH FILE is fetched, so
+    // it has to be in place first, the same ordering the basin level
+    // and the isobar step follow.
+    if (hashView.magComponent && hashView.magMode &&
+        window.MagLayer && typeof window.MagLayer.setView === "function") {
+      try {
+        window.MagLayer.setView(hashView.magComponent, hashView.magMode, { persist: false });
+      } catch (_) {}
+    }
+
     applyLayersFromParsedHash(hashView);
 
     // A URL that ENUMERATES overlays is AUTHORITATIVE: it must show
@@ -5979,6 +6172,20 @@ function _restoreMapView() {
   try {
     if (window.MapPresets && typeof window.MapPresets.bootPlan === "function") {
       const plan = window.MapPresets.bootPlan(navigator);
+      // WHICH PRESET THIS VISIT OPENED, recorded before the apply.
+      //
+      // bootPlan() is the only path that knows: it is what picks the
+      // showcase on a first visit, and until this line existed its
+      // `presetId` was computed and then thrown away — so the usage
+      // table had no idea which preset a session started from, and the
+      // per-preset "what do people add to it" question had nothing to
+      // join against. Measured: 4 preset sessions in 32 days, against
+      // 63 % of sessions that are the showcase.
+      //
+      // A shared link, a ⭐ saved default and a last-used map all return
+      // a plan with NO presetId, so they leave the field null — which is
+      // right: those maps were chosen, not opened from a chip.
+      if (plan && plan.presetId) _lastPresetId = plan.presetId;
       // boot: true — the boot plan is consulted AFTER the
       // "?base=&overlay=" query params, which are staged in the same
       // breath. Cancelling the staging queue here would take those with
@@ -6549,8 +6756,21 @@ mountLinksRow();
 // the network churn. Turning it back on re-fetches for the viewport.
 let markersVisible = true;
 
-function setMarkersVisible(on) {
+// opts.persist === false applies the state WITHOUT writing the reader's
+// stored preference. A shared link is a VIEW, not a settings change —
+// the same rule every other layer follows (setTimeFilter, setSource,
+// setLevel, setView all take it).
+//
+// The flat map's master toggle is persisted under "xyzo.markers" so a
+// BARE revisit restores it; without that, turning the pins off was
+// undone by the next reload. It is a NEW xyzo.* key, so the boot
+// snapshot in _restoreMapView() would delete it as "not present
+// before" — hence the exemption list below.
+const MARKERS_STORE_KEY = "xyzo.markers";
+
+function setMarkersVisible(on, opts) {
   const want = !!on;
+  const persist = !(opts && opts.persist === false);
   if (want === markersVisible) return;
   markersVisible = want;
 
@@ -6580,7 +6800,17 @@ function setMarkersVisible(on) {
       : activeModes.has("markers") ? "Markers"
       : "Off";
   }
+  // The reader's OWN choice is remembered, so a BARE revisit restores
+  // it — the globe already does this (its settings.markers).
+  if (persist) {
+    try { localStorage.setItem(MARKERS_STORE_KEY, want ? "1" : "0"); } catch (_) {}
+  }
   window.__syncMarkersToggle?.();
+  // The URL carries this state (the globe writes the same segment), so
+  // a reader who shares their map must not send "markers=on" for a map
+  // with no pins on it. updateUrlHash() no-ops until the view is
+  // restored, so the boot path is unaffected.
+  try { if (typeof updateUrlHash === "function") updateUrlHash(); } catch (_) {}
 }
 
 // Injected into the layers dropdown as a sibling of the overlay list —
@@ -6708,6 +6938,83 @@ function applyDefaultMap() {
   }
 })();
 
+// ── the presets as they are RIGHT NOW ───────────────────────────────────
+//
+// The curated hashes until the usage evidence lands, the tuned ones
+// after it (MapPresets.tunePresets). Chips resolve through this at
+// CLICK time rather than capturing the preset when they are built, so
+// a chip rendered a moment before the evidence arrived still applies
+// the tuned map — only its tooltip has to catch up.
+let _presetList = null;
+
+function currentPresets() {
+  const MP = window.MapPresets;
+  if (!MP || typeof MP.presets !== "function") return [];
+  if (!_presetList) _presetList = MP.presets();
+  return _presetList;
+}
+
+function presetFor(id) {
+  const found = currentPresets().find((p) => p.id === id);
+  if (found) return found;
+  const MP = window.MapPresets;
+  return (MP && MP.presetById && MP.presetById(id)) || null;
+}
+
+// The tooltip, including what the evidence changed. Owner decision
+// 2026-12-07: tuned, and NOTED in the chip — a preset that quietly
+// becomes a different map is a preset you cannot reason about.
+function presetTitle(p) {
+  let t = p.name + " — " + p.desc;
+  const MP = window.MapPresets;
+  const note = MP && MP.tuneNote ? MP.tuneNote(p) : "";
+  if (note) t += " · " + note;
+  return t;
+}
+
+function refreshPresetTitles() {
+  for (const chip of document.querySelectorAll(".leaflet-preset-chip")) {
+    const p = presetFor(chip.getAttribute("data-preset"));
+    if (p) chip.title = presetTitle(p);
+  }
+}
+
+// Ask what readers actually do with each preset, then re-point the
+// chips at the tuned maps. A FOOTNOTE on the map: any failure leaves
+// the curated hashes in force and says nothing to the reader.
+function loadPresetAffinity() {
+  const MP = window.MapPresets;
+  if (!MP || typeof MP.tunePresets !== "function") return;
+  const defs = MP.presets().map((p) => {
+    const st = MP.presetState(p) || {};
+    return {
+      id: p.id,
+      slugs: (st.overlays || []).map((o) => o.slug),
+      // The base layer is what separates two presets that share most
+      // of their overlays — 🛣️ Street mode IS its street basemap.
+      base: st.base || undefined,
+    };
+  });
+  if (!defs.length) return;
+  fetch("/api/analytics/preset-affinity", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ days: 30, presets: defs }),
+    cache: "no-store",
+  })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => {
+      if (!d || !Array.isArray(d.presets)) return;
+      _presetList = MP.tunePresets(d, {
+        knownSlugs: window.__xyzoKnownLayerSlugs
+          ? window.__xyzoKnownLayerSlugs() : null,
+        device: isPhoneViewport() ? "phone" : "desktop",
+      });
+      refreshPresetTitles();
+    })
+    .catch(() => {});
+}
+
 function mountMapPresetRow() {
   const list = document.querySelector(".leaflet-control-layers-list");
   if (!list) return;
@@ -6730,16 +7037,18 @@ function mountMapPresetRow() {
 
   const chips = document.createElement("div");
   chips.className = "leaflet-presets-chips";
-  for (const p of MP.presets()) {
+  for (const p of currentPresets()) {
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "leaflet-preset-chip";
     chip.setAttribute("data-preset", p.id);
     chip.textContent = p.icon || "\u2728";
-    chip.title = p.name + " — " + p.desc;
+    chip.title = presetTitle(p);
     chip.setAttribute("aria-label", "Apply preset " + p.name);
     chip.addEventListener("click", () => {
-      const preset = MP.presetById(p.id);
+      // Resolved at CLICK time, so the chip applies whatever the map
+      // is currently offering — curated or tuned.
+      const preset = presetFor(p.id);
       const state = preset && MP.presetState(preset);
       // keepView: swap layers, not the camera
       if (state) applyMapState(state, { keepView: true });
@@ -6776,6 +7085,175 @@ function mountMapPresetRow() {
   anchor.insertAdjacentElement("afterend", row);
 }
 mountMapPresetRow();
+
+// ── The layers panel is filed into collapsible sections ────────────────
+//
+// Owner report: "when the screen shrinks it hides the leaflet-right
+// under the search bar … lets make the leaflet width smaller and also
+// move the search to the far left … organize it better with drop downs
+// and more compact". Three pieces, one per clause:
+//
+//   1. the search pill moved to the far left  (styles.css #top-bar),
+//   2. the panel became a fixed 300px column  (styles.css
+//      .leaflet-control-layers-expanded),
+//   3. THIS — the flat 914px-tall scroll (≈5,000px of content: base
+//      radios, Cool-maps chips, four chip switches, ~40 overlay rows
+//      and twenty legends) becomes five <details> sections. Base map
+//      and Overlays start OPEN; Cool maps, Pressure settings and Keys
+//      & legends start COLLAPSED, which is where the compactness comes
+//      from.
+//
+// Leaflet EMPTIES `.leaflet-control-layers-base` and
+// `.leaflet-control-layers-overlays` on every layer change, so those
+// two divs are MOVED into a section, never recreated — and every mount
+// in this file and in the layer modules resolves them with a deep
+// querySelector, so a move breaks no call site.
+//
+// Everything a layer module appends LATER (every legend does
+// `section.appendChild(host)`, on a 250ms retry loop) is filed by a
+// MutationObserver with subtree: true — a row inserted relative to an
+// already-moved node (`overlays.insertAdjacentElement("afterend", host)`
+// is the pattern several legends use) lands inside the WRONG section
+// and has to be re-filed, which is why the observer watches subtrees
+// and not just the list's own children.
+const PANEL_SECTIONS = [
+  { id: "base",     title: "\u{1F5FA}\uFE0F Base map",   open: true  },
+  { id: "presets",  title: "\u2728 Cool maps",          open: false },
+  { id: "overlays", title: "\u{1F9E9} Overlays",        open: true  },
+  { id: "pressure", title: "\u26C5 Pressure settings",  open: false },
+  { id: "keys",     title: "\u{1F511} Keys & legends",  open: false },
+];
+
+// Which section a direct child of the list belongs to. Anything
+// unrecognised goes to Keys — the legends are the only other things
+// ever mounted in there, and a future legend with a new class name must
+// land somewhere sensible without a code change here.
+function panelSectionFor(el) {
+  if (!el || el.nodeType !== 1) return null;
+  if (el.dataset && el.dataset.xyzoSection) return null;  // our own <details>
+  if (el.classList.contains("leaflet-control-layers-base")) return "base";
+  if (el.classList.contains("leaflet-presets-row")) return "presets";
+  // The isobar layer's four chip switches (detail, analysis, colour,
+  // change window) — recognised by the CONTAINER CLASS the isobar layer
+  // itself chooses, never by their ids: app.js must not re-implement
+  // the chips (isobar-step.bun.test.js pins that). They are the only
+  // `.soil-prop-switch` rows mounted at list level; every other chip
+  // row lives INSIDE its legend host, which is filed as one piece.
+  if (el.classList.contains("soil-prop-switch")) return "pressure";
+  // The isobar CHECKBOX is an `.leaflet-overlay-row` like any other
+  // toggle, so it sits with the toggles; only its chip switches are
+  // filed under Pressure settings.
+  if (el.classList.contains("leaflet-control-layers-overlays") ||
+      el.classList.contains("leaflet-overlay-row") ||
+      el.classList.contains("leaflet-control-layers-separator")) {
+    return "overlays";
+  }
+  return "keys";
+}
+
+// Open one section by id. A no-op until the sections exist — this is a
+// hoisted function declaration, so the mounts that run EARLIER in the
+// file (mountIsobarRow at line ~5782) can call it safely.
+function openPanelSection(id) {
+  const box = document.getElementById("xyzo-section-" + id);
+  if (box && !box.open) box.open = true;
+}
+
+function mountPanelSections() {
+  const list = document.querySelector(".leaflet-control-layers-list");
+  if (!list || document.getElementById("xyzo-section-base")) return;
+
+  for (const s of PANEL_SECTIONS) {
+    const box = document.createElement("details");
+    box.className = "leaflet-control-layers-group";
+    box.id = "xyzo-section-" + s.id;
+    box.dataset.xyzoSection = s.id;
+    if (s.open) box.open = true;
+    const sum = document.createElement("summary");
+    sum.textContent = s.title;
+    box.appendChild(sum);
+    list.appendChild(box);
+  }
+
+  const file = (el) => {
+    const want = panelSectionFor(el);
+    if (!want) return;
+    const host = document.getElementById("xyzo-section-" + want);
+    if (!host || el.parentElement === host) return;
+    host.appendChild(el);
+  };
+
+  // File everything already mounted. All the synchronous mounts run
+  // before this call site (mountIsobarRow, mountLinksRow,
+  // mountMarkersRow, mountMapPresetRow); the legends arrive on their
+  // own timers and are filed by the observer below.
+  for (const el of Array.from(list.children)) file(el);
+
+  // A section's content just changed, so the height cap computed
+  // against the OLD content is stale: closing "Keys & legends" would
+  // leave the panel taller than what it holds. capLayersListHeight
+  // deliberately never clears `height` on the expanded path (clearing
+  // resets scrollTop — the trap its own test pins), so the clear lives
+  // HERE, where the reader has clicked a header rather than a row, and
+  // the position is restored across the re-cap.
+  for (const s of PANEL_SECTIONS) {
+    const box = document.getElementById("xyzo-section-" + s.id);
+    box.addEventListener("toggle", () => {
+      const keep = list.scrollTop;
+      list.style.height = "";
+      capLayersListHeight();
+      list.scrollTop = keep;
+    });
+  }
+
+  // Ticking an overlay should show its KEY, or the reader watches the
+  // map change and never finds the legend (the exact trap hwsd's
+  // revealLegend was written for). The key goes in "Keys & legends" —
+  // open it. A layer with no legend of its own opens it too; erring
+  // toward showing information is the right side to err on.
+  map.on("overlayadd", () => openPanelSection("keys"));
+
+  // …and the pressure chips are configured from a section no overlayadd
+  // ever names: the isobar row is OUR row (it calls
+  // IsobarLayer.setEnabled directly), so its own toggle and the restore
+  // path open the section instead (see mountIsobarRow).
+  if (window.IsobarLayer && typeof window.IsobarLayer.isEnabled === "function" &&
+      window.IsobarLayer.isEnabled()) {
+    openPanelSection("pressure");
+  }
+
+  // File whatever is mounted from here on. Only DIRECT children of the
+  // list or of a section are candidates: rows added inside the overlay
+  // list are Leaflet's own rebuild (and the usage-based re-order), which
+  // is not ours to move. Moving a node re-fires this observer, but the
+  // second pass finds it already in its section and stops.
+  const obs = new MutationObserver((muts) => {
+    for (const m of muts) {
+      for (const n of m.addedNodes) {
+        if (n.nodeType !== 1) continue;
+        const p = n.parentElement;
+        if (!p) continue;
+        if (p === list || p.classList.contains("leaflet-control-layers-group")) file(n);
+      }
+    }
+  });
+  obs.observe(list, { childList: true, subtree: true });
+}
+mountPanelSections();
+
+// ASK WHAT READERS DO WITH EACH PRESET — but DELIBERATELY LATE.
+//
+// The affinity question is a table scan server-side (cached ten
+// minutes) and it is a FOOTNOTE: the chips are correct and clickable
+// from the first paint, they simply start CURATED. Four seconds in,
+// once the pins have had the network to themselves, they become the
+// tuned maps and their tooltips say so.
+//
+// The two can never disagree, because a chip resolves its preset at
+// CLICK time (presetFor) rather than capturing it when it is built —
+// before the evidence lands a reader sees the curated title and gets
+// the curated map; after it, the tuned title and the tuned map.
+setTimeout(loadPresetAffinity, 4000);
 
 // Wire the per-pin ✕ dismiss (capture-phase, once — pins are re-created
 // constantly, so a delegated handler on the map container is the only
@@ -6830,6 +7308,11 @@ function mountIsobarRow() {
     window.IsobarLayer.setEnabled(on);
     if (on) _activeOverlayNames.add(name);
     else _activeOverlayNames.delete(name);
+    // The chips that configure this layer (detail, colour, change
+    // window) live in the collapsed "Pressure settings" section — open
+    // it when the layer goes on, or the reader switches the lines on
+    // and cannot find the detail switch.
+    if (on) openPanelSection("pressure");
     if (typeof updateUrlHash === "function") updateUrlHash();
   };
 
@@ -6837,7 +7320,14 @@ function mountIsobarRow() {
 
   // Keep the checkbox in sync when the layer is switched on elsewhere
   // (a shared link, the restore path).
-  window.__syncIsobarToggle = () => { cb.checked = !!window.IsobarLayer.isEnabled(); };
+  window.__syncIsobarToggle = () => {
+    const on = !!window.IsobarLayer.isEnabled();
+    cb.checked = on;
+    // The restore paths (a shared link, the saved style) enable the
+    // layer WITHOUT going through apply() above — the section has to
+    // open for them too.
+    if (on) openPanelSection("pressure");
+  };
   cb.checked = !!window.IsobarLayer.isEnabled();
 }
 
@@ -17700,7 +18190,60 @@ function loadStoredModes() {
 const stored = loadStoredModes();
 activeModes.clear();
 for (const m of stored) activeModes.add(m);
+
+// THE STORY MARKERS — decided here, at boot, before the first pin
+// fetch.
+//
+// A LINK says markers=on|off (the globe writes that segment into
+// every link it builds, so the flat map has to understand it), and the
+// reader's OWN choice lives in "xyzo.markers".
+//
+// WHY HERE AND NOT IN _restoreMapView(): fetchPinsForViewport() no-ops
+// when every marker-ish mode is off, so a markers=off link must be
+// honoured BEFORE the first fetch or it pays for 2,000 pins it will
+// throw away. This block runs SYNCHRONOUSLY during the script's
+// evaluation, while _restoreMapView() runs from a setTimeout(0) — so
+// this one is first.
+//
+// THE LINK WINS — a link is a VIEW, not a settings change — and the
+// reader's stored choice stands when the link says nothing.
+let _linkMarkers = null;
+try {
+  const _hv = parseMapHash(window.location.hash);
+  if (_hv && typeof _hv.markers === "boolean") _linkMarkers = _hv.markers;
+} catch (_) {}
+let _storedMarkers = null;
+try {
+  const _raw = localStorage.getItem(MARKERS_STORE_KEY);
+  if (_raw === "0") _storedMarkers = false;
+  else if (_raw === "1") _storedMarkers = true;
+} catch (_) {}
+const _markersOn = (_linkMarkers !== null) ? _linkMarkers
+                  : (_storedMarkers !== null ? _storedMarkers : true);
+
+// applyLayers() writes the mode set back to "xyzo.mapMode". When the
+// LINK turned the markers off, that write would overwrite the
+// reader's own stored choice — so it is put back afterwards. The
+// stored master switch ("xyzo.markers") is what the reader's own
+// toggle writes, and it is never touched by a link.
+const _modeKeyBefore = (() => {
+  try { return localStorage.getItem(MODE_STORAGE_KEY); } catch (_) { return null; }
+})();
+if (!_markersOn) {
+  // setMarkersVisible() rather than a hand-rolled delete: it clears the
+  // three marker-ish modes, repaints, and tells the dropdown's label
+  // and checkbox — all of which a hand-rolled delete would leave
+  // stale. persist: false — a link is a view, and the reader's own
+  // stored choice is put back below.
+  try { setMarkersVisible(false, { persist: false }); } catch (_) {}
+}
 try { applyLayers(); } catch (e) { XLog.warn("applyLayers failed during boot", e); }
+if (_linkMarkers !== null && _modeKeyBefore !== null) {
+  try { localStorage.setItem(MODE_STORAGE_KEY, _modeKeyBefore); } catch (_) {}
+}
+// The checkbox in the layers dropdown was painted before this point,
+// so it has to be told.
+try { window.__syncMarkersToggle?.(); } catch (_) {}
 
 window.setRenderMode = window.setMode = function(mode) {
   if (!VALID_MODES.has(mode)) return;
@@ -19332,12 +19875,46 @@ document.addEventListener("click", (e) => {
       menuOpen = false;
       menu.style.display = "none";
       btn.setAttribute("aria-expanded", "false");
+      // THE FLAG IS CLEARED HERE, NOT ONLY BY THE OUTSIDE-CLICK
+      // LISTENER. That listener skips any click INSIDE a dropdown — and
+      // the ✕ in the header is inside this one — so closing with it left
+      // body[data-dropdown-open] set and the Help Me pill hidden until
+      // the reader happened to click somewhere else. The gear toggle
+      // stopPropagation()s its own click, so it never reached that
+      // listener either: close() is the one place every exit agrees on.
+      // …UNLESS ANOTHER dropdown is open: closeOtherMenus() hides this
+      // menu by hand (display/hidden/aria) without going through
+      // close(), so a stale menuOpen here must not clear the flag that
+      // the time or markers menu is still using.
+      const otherOpen = ["time-dropdown-menu", "markers-dropdown-menu"]
+        .some((id) => { const el = document.getElementById(id);
+                        return el && el.style.display !== "none"; });
+      if (!otherOpen) setDropdownOpen(false);
     }
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       if (menuOpen) { close(); return; }
       closeOtherMenus("control-menu");
       open();
+    });
+    // The ✕ in the header. Until it existed the menu's only exits were
+    // an outside click and the ⚙ — neither of which tells a reader how
+    // to close it (owner, 2026-12-07). Delegated from the menu, the
+    // button is static, but querySelector keeps it next to close().
+    const closeBtn = menu.querySelector("#control-menu-close");
+    if (closeBtn) {
+      closeBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        close();
+        // Focus goes back to the control that opened the menu, so the
+        // next Tab starts from where the reader came from.
+        btn.focus();
+      });
+    }
+    // Escape closes it too — the ✕ advertises "Close (Esc)" in its
+    // tooltip, so the key has to actually do it.
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && menuOpen) close();
     });
     document.addEventListener("click", (e) => {
       if (menuOpen && !menu.contains(e.target) && e.target !== btn && !btn.contains(e.target)) close();

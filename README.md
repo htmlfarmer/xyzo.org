@@ -52,9 +52,53 @@ A close-out is **"the docs match the code and the tests are green"** —
 not "I remember what I did". The README is written *during* the change,
 not reconstructed afterwards.
 
-**Latest run (2026-12-07, THE NEON-GREEN AGONIC LINE + THE 2D <-> 3D
-ROUND TRIP — the close-out):** frontend **2093 pass / 0 fail** (121 files),
-including the new **view-round-trip.bun.test.js (20)** — the shared
+**Latest run (2026-12-08, THE LAYERS PANEL, THE FAR-LEFT SEARCH AND THE
+FIVE DROPDOWNS — the close-out):** frontend **2178 pass / 0 fail** (124
+files), including the new **layers-panel-sections.bun.test.js (14)** —
+which EXECUTES the section classifier against stub elements rather than
+grepping for it, because a source-shape assertion passes against a
+classifier that files everything into the wrong section. Live-verified
+with Playwright at **1440×900, 1000×800, 950×700 and 393×844**: search
+pill at left 60 (8 on a phone), panel exactly **300px**, **zero
+search/panel overlap at every width** (the reported bug), five sections
+with the right two open, legends/chips/rows filed where they belong, a
+summary click toggling, and ticking 🌡️ Temperature both keeping the
+checkbox checked AND opening the Keys section — which is only possible
+if Leaflet actually added the layer (overlayadd fired). Also re-ran
+**legend_contrast_check.py: 22/22 keys readable** — the keys now live
+in a CLOSED `<details>`, and `getComputedStyle` still answers for it,
+so the audit did not need a change. **`?v=` bumped** (styles.css,
+app.js, hwsd-layer.js — all in bump_frontend.sh's ASSETS). The traps are
+in the System Health row: the z-index stacking context that hid the
+panel, the `min-width: 0` label that printed text THROUGH the slider,
+and why the classifier recognises the pressure chips by CLASS and never
+by id.
+
+**Latest run (2026-12-07, THE "CLEAR" LABEL ON THE DEFAULT-MAP BUTTON
+— the close-out):** frontend **2125 pass / 0 fail** (122 files),
+including `default-map-button.bun.test.js` **17** (+5) and the new
+`scripts/default_map_label_check.py` **exit 0** across five runs
+(desktop, the 600 px band, a phone, `?lang=es`, `?lang=de`). The owner
+asked for the word "clear" on the button that clears the map, and for
+the translator to carry it: the broom glyph is gone,
+`default_map.button` / `default_map.title` / `default_map.menu` are in
+**all 20** dictionaries, and the ⚙ → MAP row — the only path to this
+action on a phone — went with it. **THE TRAP IS THE CLASS**
+(`bar-btn--icon-label` is blanked at ≤720 px while the button survives
+to 559 px — see the System Health row). **No `?v=` bump**: no `.js` or
+`.css` changed, so no cached reader is left behind. New known issue
+**Q-N96** (JS-built preset tooltips stay English).
+
+**Latest run (2026-12-08, THE ⚙ MENU'S ✕ — the close-out):** frontend
+**2130 pass / 0 fail** (122 files), including 5 new tests in
+**mobile-close-affordances.bun.test.js** for the control menu's close
+button (sibling header above the scroll region, wiring through
+`close()`, Escape, the `data-dropdown-open` clear + its sibling-dropdown
+guard, and the id-selector CSS), mutation-checked.
+
+**Previous run (2026-12-07, THE NEON-GREEN AGONIC LINE + THE 2D <-> 3D
+ROUND TRIP):** frontend **2094 pass / 0 fail** (121 files),
+including the new **view-round-trip.bun.test.js (21)** — the shared
 `#39ff14` ink read from `ramp-styles.js` by BOTH views (and asserted to
 exist in NEITHER of them), the flat map's `special === "agonic"` test and
 the globe's `["==", ["get","special"], "agonic"]`, the
@@ -64,6 +108,16 @@ own choice), the `magfield=<component>:<mode>` grammar (parse, write
 only when the overlay is ON, apply BEFORE the overlay is enabled, one
 store shared by both views), and the globe's story-popup link going
 through the same `XYZO_HANDOFF.flatHref` bridge as the back button.
+**(3) AND THE OWNER THEN SAID THE WORD ITSELF WAS TOO MUCH** — the
+agonic line's permanent **"Agonic"** tooltip is gone: the LINE stays
+(neon green), the WORD does not. The client skips the label for
+`special === "agonic"` before the published `p.label`, and
+`worker/magmap.py::isogonic_label()` now publishes an **empty** label
+so a rebuild cannot reintroduce it — **the magnetic data was re-cut**
+(`python3 -m worker.magmap`, 12-07). **MEASURED live: 30 labels on
+screen, none of them "Agonic"**, and the agonic stroke still paints
+in the neon ink (1 green stroke among 174).
+**AND ONE AUDIT WAS FIXED FOR THE SAME REASON:** `globe_markers_check.py`'s *"exactly one fetch on re-enable"* counted the SERVICE WORKER's own network leg (`networkFirst()` calls `fetch()` itself; the browser records it as a second request with `resource_type="other"`) as a second fetch. **The same double-count happens on the build WITHOUT this session's changes (4/4 runs with the changes stashed)** — it is the audit that was wrong, not the code. It now counts `resource_type == "fetch"` only: **18/18, three runs in a row**.
 **One existing gate changed in the same edit it had to change in:**
 `view-handoff.bun.test.js`'s exact-literal `GLOBE_OWNED_PREFIXES`
 assertion (`magfield=` joined the list — AGENTS asks for that one
@@ -763,7 +817,7 @@ only reads the source proves the wiring, not the behaviour.
 
 | The change | The test | What it proves |
 |---|---|---|
-| **The first visit opens the owner's 15-overlay map** | `map-presets.bun.test.js`, `new-features.bun.test.js` | **behavioural** — the preset module is RUN and its hash parsed; plus the live check |
+| **The first visit opens the owner's showcase — 5 overlays since 12-08, was 14** | `map-presets.bun.test.js`, `new-features.bun.test.js` | **behavioural** — the preset module is RUN and its hash parsed; plus the live check. The overlay list was cut on the usage data (57 % of sessions sat at it untouched, 19 % dismantled it) — see *Cool Maps Presets — measured, not hand-sized*; the **view** (centre, zoom, density, `iso=`/`wind=`) is still theirs byte-for-byte |
 | **The Pacific wind (the fixed longitude window)** | `wind-physics.bun.test.js` | **behavioural** — the module is run in a Web-Mercator sandbox centred west of the dateline and the DRAWN TRAILS are read back: with the old guard **nothing is painted west of the antimeridian** (mutation-checked) |
 | **The Firefox `mozPressure` patch** | `console-guard.bun.test.js` | **behavioural** — the guard is run against a fake `MouseEvent` whose deprecated getters are enumerable, and the property's enumerability is checked afterwards (mutation-checked) |
 | **The river names are OFF by default** (both layers) | `fao-rivers-layer.bun.test.js`, `river-layer.bun.test.js` | **behavioural** — the layer is loaded with an empty store (no names) and with the reader's stored choice (names) (mutation-checked) |
@@ -806,11 +860,16 @@ Full-codebase review was completed 2026-09-26. See:
 - **`docs/FIX_NOTES_2026-09-26.md`** — master actionable checklist + **fix-session status log**
 - **`docs/SESSION_NOTES_2026-10-22-BAMAKO_PILEUP.md`** — the placement-pileup incident and its repair
 
-### What changed (2026-10-21 → 2026-12-05)
+### What changed (2026-10-21 → 2026-12-08)
 
 | Area | Status | What it was |
 |---|---|---|
-| 🧭 **THE ZERO-DECLINATION LINE WAS NOT NEON GREEN, AND A 2D ↔ 3D ROUND TRIP LOST THE SETTINGS** | ✅ fixed (12-07) | Two owner asks. **(1) THE AGONIC LINE.** "make the zero magnetic-declination line bright neon green like NOAA's historical-declination chart" — https://www.ncei.noaa.gov/maps/historical-declination/ (NOAA uses green for agonic/zero, red for positive/east, blue for negative/west). The line is now **`#39ff14` in BOTH views**. **THE INK IS A LINE INK, NOT A RAMP STOP** — the wash ramp must stay green-free, because a neon-green PLATEAU in a diverging ramp reads as "green on both sides of zero" and the ΔD plateau covers 52 % of the globe (the map looked like a green ball); the worker's `test_no_stop_on_the_ramp_is_green` gate still owns that rule and is untouched. **ONE hex, in the module both pages load** (`ramp-styles.js` → `RampStyles.MAG_AGONIC_INK`): two copies would be two answers to "what colour is the agonic line?" and they would drift. **ONLY the agonic line** — the aclinic line (inclination zero) and the no-change line (ΔD zero) are landmarks of DIFFERENT fields, so they keep their cyan zero-glow. The 2D paints it on `special === "agonic"`; the 3D globe keys on the GeoJSON's own `special` property (it used to key on `level === 0`, which is not the same thing) and falls back to the old expression if the shared module is absent. **(2) THE ROUND TRIP.** "when we click 'back to the map' (meaning 2d view) it should keep the same settings as the 3d or if we click 2d to 3d it should keep the same settings". **THREE SETTINGS WERE LOST, each for a different reason.** **`markers=on|off`** — the globe had ALWAYS written this segment and the flat map did not know it AT ALL: it parsed nothing, so a link saying `markers=off` opened a map with every pin on, and then `getMapHash()` rewrote the URL without the segment, so the setting was gone within milliseconds of the page loading. The flat map now parses it **strictly** (`/^markers=(on|off)$/`), **always writes it**, and applies it **BEFORE the first pin fetch** — `fetchPinsForViewport()` no-ops when every marker-ish mode is off, so a `markers=off` link must be honoured before the fetch or it pays for 2,000 pins it will throw away. The reader's OWN toggle is persisted under `xyzo.markers` so a bare revisit restores it, and a link is applied with `persist: false` (a LINK IS A VIEW, not a settings change). **`magfield=<component>:<mode>`** (D/F/H/I × main field | change per year) — the two views draw DIFFERENT CHARTS: the flat map persisted its choice in `xyzo.magComponent`/`xyzo.magMode`, the globe kept its own copy inside `xyzo.globe.settings`, so the two stores could never see each other and a reader who set "Total force" in 2D opened the globe on DECLINATION. The field now travels in the link (like the isobar step and the basin level), is applied **BEFORE the overlay is enabled** (it decides WHICH FILE is fetched), and both views share the flat map's own store keys — the same pattern the soil property follows — with the globe writing them back so a 3D choice becomes the 2D choice. The globe reads the link's field **at module scope**: read after the `meta.json` fetch, the hash writer could win the race and stamp `d:main` into a link that had asked for `f:sv`. **THE GLOBE'S STORY POPUP DROPPED EVERY OVERLAY** — its "Open on the flat map" link was a hard-coded `https://xyzo.org/#lat,lng,8/pin=id`, so a reader who set up a magnetic chart in 3D and clicked a story arrived at a bare flat map. It now goes through the SAME bridge the back button uses (`XYZO_HANDOFF.flatHref`), with the pin's position and id on top, and flushes the globe's hash first (the writer is debounced 250 ms). Pinned by **`view-round-trip.bun.test.js` (20, new)** — the agonic ink in both views, the shared store, the segment grammar, the ordering — and `view-handoff.bun.test.js`'s exact-literal `GLOBE_OWNED_PREFIXES` assertion updated for `magfield=`. Frontend **2093 pass / 0 fail**. |
+| 🎛️ **THE PRESETS WERE HAND-SIZED — AND THE DATA SAID A FIFTH OF READERS WERE THROWING THEM AWAY** | ✅ shipped (12-08) | Owner: *"lets redo all the 'presets' to be more dynamic and based on what users actually use and are fast... i think we are adding too many overlays.. we just need to keep track of what other overlays peopel do when they look at each 'primary' preset"* — and on size, *"it shouldn't be a fixed value.. but for most users we need it to be minimal"*. **THE USAGE TABLE ALREADY HELD THE ANSWER** (`map_settings_usage`, 37,250 rows / 2,248 sessions since 11-05) and said: **57 % of sessions sat at exactly the showcase's overlay count untouched, 19 % had stripped the map to ONE or TWO layers**, median 10, and **preset chips had been clicked FOUR times in 32 days** — because `bootPlan()` returns `presetId` for the showcase it picks and **app.js never read it**, so 63 % of sessions were the Earth portrait with nothing in the table saying so and the per-preset question had nothing to join against. One line in `_restoreMapView()` records it now; that is what makes every number below possible. **CUT: 66 overlays → 34** (🌍 portrait 14→5, ⛈️ storm 11→5, 👥 population 9→3, 🧭 forces 5→3, 🪨 geology 6→3, 🌬️ wind 6→3, 🛣️ street 5→3, 🌱 climate 2→1; 🦠 ocean, 🌌 lights and 🛰️ satellite unchanged — each layer *is* the theme). IVT and CAPE went on the evidence: **4 sessions each in 30 days** against lightning's 6 and temperature's 7. **Every preset's VIEW is byte-identical to what the owner pasted** — centre, zoom, density and all the `iso=`/`isoSrc=`/`wind=` style segments; only `overlay=` moved. **🧭 Hidden forces and 🪨 Geological were the SAME MAP**: both carried magnetic, relief, geology, basins and rivers, and `geology`/`geology-macrostrat` are one layer under two slugs, so the only real difference was soil — they share **no** layer now. **THE BUDGET IS MEASURED, NOT TYPED**: `POST /api/analytics/preset-affinity` (the client sends the preset definitions — they live in `map-presets.js` on purpose, a second copy server-side would be a second source of truth) returns `budgets = {overall: 8, desktop: 8, phone: 10}` — and it **moved from 9/9 in forty minutes** as sessions rotated, which is the property rather than a wobble. It is the **30th percentile of how many overlays real sessions carry**; an unmeasured device segment answers `null` and the client falls back to the overall figure, because *an unmeasured segment must not invent a budget*. **ADDITIONS ARE MEASURED AGAINST THE CHANGERS, NOT EVERYONE** — a preset is applied wholesale on boot, so among all openers every shipped layer reads ~100 % (it arrived that way); only a reader who ended on a DIFFERENT map can say what is wanted, and only if they are running **at or under the budget** (a bigger map is still what they were handed) with **≥ 10 changers** (*"one reader's map is not a mandate"*). Drops use openers (<50 % retained), opacity inherits at ≥20 points, and the trim has an **8-point noise floor** — retention 99 vs 100 is one reader in a hundred, and acting on it would have removed the wind animation from the wind portrait; when every candidate ties **the trim stops**, because an arbitrary removal is worse than a preset one layer over a guideline. **Two chips are exempt** (`tune: false`) because their weight is a PROMISE: 🛰️ Satellite (*"the basemap alone"*) and 🌱 Climate skin — whose one-slug seed shape-matches **1,135 of 1,445 sessions**, evidence about the map rather than the chip. **The tooltip says `tuned from 1,023 sessions (+4)`** — "sessions" because that is what the table counts — and reports **layers only** (an opacity nudge is not a change of contents, and a tooltip that fires for a colour nudge teaches the reader to ignore it); a chip resolves its preset **at click time**, so before the evidence lands a reader sees the curated title and gets the curated map, and after it the tuned title and the tuned map — **the two can never disagree**. **SPEED: `scripts/preset_speed_check.py`** measured all eleven on the wire — 🛰️ 1.94 MB baseline · 🌱 3.82 · 🛣️ 4.05 · 👥 4.43 · 🦠 4.49 · 🧭 4.73 · 🌬️ 5.33 · 🌌 7.95 · 🌍 **8.66** · ⛈️ 9.14 · 🪨 **10.91** — ceilings set *from* that table (≤320 requests, ≤13 MiB = max + two 0.8 MB noise widths, ≤45 s, **0 console errors**), with the **top six downloads per preset** printed so a heavy preset is actionable rather than merely alarming. **TWO MEASUREMENT TRAPS, EACH COSTING A FULL DEBUG CYCLE:** **(1) Resource Timing LIES about the `.bin` grids** — `transferSize || encodedBodySize` reported **transferSize 0 and encodedBodySize equal to the RAW file** (18,662,400 for `lightning/grid_annual.bin`, which curl proves goes out at **2,867,401** of zstd), so the first run measured **storm at 28.2 MB** and six of eleven failing on numbers no reader pays; **(2) but CDP reports ZERO for a response the SERVICE WORKER answered**, so the second run measured **storm at 1.71 MB** while the truth sits between. `service_workers="block"` removes the question and is the honest frame anyway — the worker installs during a visit and controls the NEXT one. **THE FINDING THE GATE WAS BUILT FOR: `etopo/grid.bin` is 12,960,000 bytes raw and 10,974,135 ON THE WIRE even after zstd** (terrain does not compress, where the SOIL layer's *identically sized* grid goes out at 535 KB because classified values repeat) — a 3600×1800 Int16 **probe** grid that **nothing that paints the map reads**, pulled by `onLayerToggled(true)` purely to mount the LEGEND. Split the way temp/climate/lightning already were in the 11-07 sweep (relief missed it): `ensureMeta()` at enable (14 KB), `ensureGrid()` on first probe, `sampleM` returning `null` meanwhile (the sampler contract — a MISSING reading, never a wrong one), one request per enable rather than per mousemove, re-enable as the retry. **AFTER: 🌍 portrait 19.63 → 8.55 MB, 🧭 forces 15.71 → 5.56 MB.** **THE VISUAL GATE `scripts/preset_visual_check.py`** checks it PAINTS (screenshot diff vs the same view bare), every opacity the hash promised is **actually on the slider**, the picture is not a flat sheet, and **no two chips render the same picture** — its first run reported forces at **0.005 %**, which was TWO bugs in the gate: a `goto()` differing only by hash is a **same-document navigation** (no reload), and a second navigation in the same context **inherits the preset's layers from localStorage** (the field-layer family restores itself before the layers control exists). A fresh context per screenshot is both a real navigation and an empty store; **forces went 0.005 % → 88.2 %**. Pinned by **`public_html/tests/preset-affinity.bun.test.js` (28, every rule EXECUTED against synthetic payloads)** and **`etopo-layer.bun.test.js` (23, +4)**. Frontend **2,186 pass / 0 fail**. Full write-up: *Cool Maps Presets — measured, not hand-sized* below. |
+| 🗂️ **THE LAYERS PANEL HID UNDER THE SEARCH BAR WHEN THE SCREEN SHRANK — AND IT WAS A 900-PIXEL-AND-GROWING FLAT LIST** | ✅ shipped (12-08) | Owner: *"when the screen shrinks it hides the leaflet-right under the search bar we cant have that... lets make the leaflet width smaller and also move the search to the far left side... we can maybe shrink the size to only about 1 or 2 inches.. and also organize it better with drop downs and more compact"*. **(1) WHY THE PANEL WAS HIDDEN, AND IT WAS NOT A WIDTH PROBLEM.** `#map` is `position: fixed; z-index: 0`, which makes it a STACKING CONTEXT, so Leaflet's `z-index: 1000` corner lives INSIDE a z-0 box — while `#top-bar` is `z-index: 500` on `<body>`, above the whole map. The centred pill (`left: 50%`, styles.css) therefore won EVERY geometric overlap against the top-right panel, and between ~900 and ~1100px the two boxes genuinely crossed. **The search moved to the far LEFT: `left: 60px`** — the corner already belongs to the zoom/globe bar (26–30px buttons + 10px control margin = a right edge near 44px, so 60 clears it even for `.leaflet-touch`'s 34px bar) — and **`left: 8px` below 900px**, where `--zoom-top` has dropped the zoom bar under the top band so the corner is free. The centred `translateX(-50%)` is gone, `align-items` is `flex-start` so the hint/filtered-indicator children left-align under the pill, and `.wiki-search-results` followed it off the screen centre. With the pill on the left and the panel capped at 300px the overlap is arithmetically impossible at every width (verified live at four viewports, including the two that used to collide). **(2) THE PANEL IS A FIXED 300px COLUMN, NOT SHRINK-TO-FIT.** It used to size to its WIDEST ROW (335–418px measured) and grew with every row and legend added; `width: 300px` (box-sizing is border-box globally) with the `max-width: calc(100vw - 20px)` viewport cap kept for tiny screens — **`layers-panel-tap.bun.test.js` pins that exact `max-width` line, so it stays verbatim inside the same rule**. **THE TRAP IN NARROWING IT: `min-width: 0` IS WHAT LETS A FLEX LABEL SHRINK — AND IT LETS IT SHRINK PAST ITS TEXT.** In the 300px column a row whose label + slider + palette select exceeded the column crushed the label to ~40px, and the text then OVERFLOWED the label box straight through the slider — measured on the Population density row: **"density" printed underneath the slider knob**. `flex-wrap: wrap` on `.leaflet-overlay-row` fixes the class of bug, not just that row: a row that cannot fit puts the NAME on its own full-width line and the controls beneath it. Line-breaking runs BEFORE shrinking, so a row whose name is long wraps even where it would fit after shrinking — that is correct, and it costs the same height the old label-wrapping did. The slider also went **58 → 46px** on fine pointers (touch keeps its 68px / 88px targets): the opacity block measured 102px, which put a 144px name at 270 against a 257px row — **8px over, so a name that fits on one line wrapped anyway**; 46 buys the margin back. **(3) FIVE `<details>` SECTIONS REPLACE ONE 5,000px SCROLL.** `mountPanelSections()` (app.js, called right after the last synchronous mount) files the flat list — base radios, Cool-maps chips, four chip switches, ~40 overlay rows and twenty legends — into **🗺️ Base map (open) · ✨ Cool maps (closed) · 🧩 Overlays (open) · ⛅ Pressure settings (closed) · 🔑 Keys & legends (closed)**; the compactness is the three collapsed sections. **LEAFLET EMPTIES `.leaflet-control-layers-base` AND `.leaflet-control-layers-overlays` ON EVERY LAYER CHANGE, SO THOSE DIVS ARE MOVED, NEVER REBUILT** — and every call site resolves them with a deep `querySelector`, so nothing breaks. A **subtree MutationObserver** files everything mounted later (every legend does `section.appendChild(host)` on a 250ms retry loop) AND catches a row inserted relative to an already-moved node (`overlays.insertAdjacentElement("afterend", host)` is the pattern several legends use — it lands inside the wrong section); anything unrecognised goes to Keys, so a future legend can never fall out of the panel. Leaflet's own hairline separator is hidden with `!important` (Leaflet rewrites its inline display on every layer change). **A SECTION'S CONTENT CHANGED, SO THE HEIGHT CAP IS RE-RUN ON `toggle`** — closing Keys would otherwise leave the panel taller than its content, and the clear+re-cap+restore lives in the section code because `capLayersListHeight` must never clear on the EXPANDED path (its own test counts exactly one clear, in the collapsed branch). **TICKING A LAYER OPENS ITS KEY** (`overlayadd` → open Keys) or the reader watches the map change and never finds the legend — the trap hwsd's `revealLegend` was written for, which now opens the ancestor `<details>` first, since `scrollIntoView` on a closed section does nothing (no rect). **THE ISOBAR ROW OPENS PRESSURE SETTINGS FROM BOTH PATHS** — the click (`apply(on)`) and the shared-link restore (`__syncIsobarToggle`) — because that row is OUR row and no `overlayadd` ever names it. **THE CLASSIFIER RECOGNISES THE PRESSURE CHIPS BY CLASS (`.soil-prop-switch`), NEVER BY ID**: `isobar-step.bun.test.js` fails app.js on the string `isobar-step-switch` — app.js must not re-implement the chips — and they are the only chip rows at list level (every other chip row lives inside its legend host, filed as one piece). Verified in the browser: base+overlays open, the other three closed, `#climate-legend`/`#hwsd-legend` inside Keys, `.xyzo-isobar-row` inside Overlays, `#isobar-step-switch` inside Pressure, no flat leftovers, summaries toggle, and the list height stays inside the viewport. **`?v=` bumped** (styles.css, app.js, hwsd-layer.js). Pinned by **`public_html/tests/layers-panel-sections.bun.test.js` (14)** and gated by the new **`scripts/layers_panel_check.py` (exit 0, four viewports: 1440×900, 1000×800, 950×700, 393×844)** — a permanent gate, because these are geometric facts no source-shape test can see (the audit had to use `touchscreen.tap` on the phone: a MOUSE click synthesises `mouseenter`, Leaflet's `_expandSafely` opens the panel before the click lands, and the click is intercepted — the documented tap dance). |
+| ❌ **THE ⚙ CONTROL MENU HAD NO WAY TO CLOSE IT THAT YOU COULD SEE** | ✅ fixed (12-08) | Owner: *"there needs to be an x or something to close the popup… so people know how to close it"*. The menu opened from the ⚙ and its only exits were clicking somewhere else or pressing the gear again — neither of which SAYS anything on screen. It now has a **header row with a ✕ button** (`#control-menu-close`) pinned above the scrolling sections: the header is a **sibling** of `.control-menu-inner`, not a child, because the inner is the scroll region — a ✕ inside it scrolls away, and a close button you have to scroll to find is not a close button (measured: header top stays at 61.6 px while the inner scrolls 400 px). It is a real `<button>` with `aria-label` + a "Close (Esc)" tooltip, focus returns to the ⚙ on close, and **Escape closes the menu too** (the tooltip promises it, so the key had to do it). **`close()` now clears `body[data-dropdown-open]` itself** — the outside-click listener that owns that flag deliberately skips any click INSIDE a dropdown, and the ✕ is inside this one; the gear toggle `stopPropagation()`s its own click, so it never reached that listener either, meaning **both** exits used to leave the flag set and the Help Me pill hidden until the reader happened to click elsewhere. The clear is guarded: `closeOtherMenus()` hides this menu by hand (display/hidden/aria) without going through `close()`, so a stale `menuOpen` must not clear the flag a sibling dropdown is still using. **THE CSS NEEDS THE ID SELECTOR**: `.bar-dropdown button` gives every menu button `width:100%`/`text-align:left`, which would render the ✕ as a full-width empty row — `#control-menu-close` outranks it without `!important`, and it grows to the 44 px touch floor under `@media (pointer: coarse)` (WCAG 2.5.5, same as the notice dismiss buttons). **MEASURED in Chromium**, phone profile (393×852) and desktop: the ✕ is on-screen when the menu opens (50.6 px = 44 px × the 1.15 text zoom), clicking it hides the menu, sets `aria-expanded=false`, clears the flag and restores the Help Me pill to `opacity: 1`; Escape does the same; **zero page errors**. Pinned by **`mobile-close-affordances.bun.test.js` (5 new, 34 total)** — the header being a sibling above the scroll region, the ✕ wiring going through `close()` (never a hand-rolled hide), Escape, the flag clear plus its sibling-dropdown guard, and the id-selector CSS — **mutation-checked**: deleting the flag clear fails 1 test, deleting the header markup fails 2. Tokens **202612080709** for every frontend asset (`bump_frontend.sh` — a partial `bump_asset_token.sh app.js styles.css` desynced app.js from `climate-layer.js` and failed `climate-layer.bun.test.js`'s *"app.js cache-buster is bumped with the app.js changes"*, so the full stamp is the one that works). Frontend **2130 pass / 0 fail**. |
+| 🛰️ **THE "CLEAR THE MAP" BUTTON WAS AN ICON NOBODY COULD READ** | ✅ shipped (12-07) | Owner: *"… with the word 'clear' so people know what it does … and make sure the translator works on it"*. `#default-map-btn` carried a broom-erasure glyph and nothing else; it says the word now, and the word is translated. **THE CLASS NAME IS THE TRAP, AND IT IS THE WHOLE CHANGE.** The button must NOT carry `bar-btn--icon-label`: that class's span is blanked at ≤720 px (`#bottom-bar .bar-btn--icon-label > span { display: none }`) while the button itself is only hidden below 559 px — so between **560 and 720 px** the class would leave an **empty 44 px box**, exactly where the label is the only thing on screen. It is plain `.bar-btn` now, which is also the honest name: there is no icon left to be "icon-only" about. **THREE STRINGS, ALL TRANSLATED:** `default_map.button` (the word), `default_map.title` (the button's `aria-label` **and** `title` — a label that translates and a tooltip that does not has merely moved the English onto the second line), `default_map.menu` (the ⚙ → MAP row, which is the **only** path to this action on a phone, the bar button being `display:none` below 560 px). Keys added to **all 20** `/i18n/*.json` — a key that exists only in `en.json` is not translated: `t()` returns the KEY and `applyTranslations()` then leaves the markup alone, so the reader gets English in every language and nothing says so. Insertion was a **targeted line insert, not a `json.dumps` re-dump** (round-trip is *not* byte-identical to these files — checked first — so a re-dump would have rewritten formatting across 20 files and buried the two real lines; `git diff --numstat` reads **20 files, 60 insertions, 0 deletions**). **MEASURED live** by the new `scripts/default_map_label_check.py` (**5 runs, exit 0**): desktop `Clear` **66×33** · **the 600 px band `Clear` 66×44** (the band the wrong class would have blanked) · phone **0×0** as designed with the ⚙ still on screen · `?lang=es` → `Limpiar` + `Limpiar el mapa — vista de satélite, sin capas` + `Mapa predeterminado` on the gear row · `?lang=de` → `Löschen` + `Karte zurücksetzen — Satellitenansicht, keine Ebenen` + `Standardkarte` — and **de is one of the four dictionaries missing 24 OTHER keys**, which is what proves these three are *present* rather than silently falling back to English. A click applies `#19.9733,0.0000,2/density=max` in English, Spanish and German; **zero page errors** in every run; the bar never has to scroll and the gear never leaves the screen. Pinned by `default-map-button.bun.test.js` (**17**, +5: no `<svg>`/`<path>` left in the button, the three `data-i18n` hooks, **all 20 dictionaries carrying all three keys**, the class must NOT be `bar-btn--icon-label` beside the two CSS rules it must not trip, and the gear row). **NO `?v=` BUMP NEEDED**: nothing under `*.js`/`*.css` changed — `index.html` is served `no-cache` and `/i18n/*.json` is excluded from Caddy's immutable rule. Frontend **2125 pass / 0 fail** (122 files). |
+| 🌐 **COMPANIES AND AI COULD NOT ASK FOR A COUNTRY — AND THE FILE THEY READ LIE ABOUT THE API** | ✅ shipped (12-07) | Three owner asks together: *"do we have geojson or other data available for them"*, *"a way to make specific requests based on country region or search type"*, and *"can we make it so people can put overlay maps on top of ours"*. **(1) COUNTRY / REGION FILTERING.** `GET /api/pins` and `GET /api/pins/map` now take **`country=`** (ISO-2, English name, or a common spelling — "PK", "Pakistan", "USA", "UK", "Holland", "Burma", "Ivory Coast") and **`region=`** ("South Asia", "southeast-asia", "MENA", "Latin America", "Europe", "Scandinavia"), each accepting a comma-separated list; **both given → INTERSECTION** (`country=PK,IN,DE&region=South Asia` → PK, IN). **A word that resolves to nothing is a 400 naming it** (`{"error":"invalid_scope","unknown":["Atlantis"]}`) — never a silently unfiltered answer, which would hand "country=Atlantis" the whole world labelled as Atlantis. **ONE SOURCE OF TRUTH: `ref_countries`** (Natural Earth 50m, loaded by the new `scripts/ref_countries_build.py`) — the codes the resolver matches and the polygons the SQL tests are the same rows, so they cannot disagree; the table is read once and cached, so resolution costs no round trip. **TWO LEGS, TWO MECHANISMS, because the schema forces it**: the ARTICLES leg already carries `news_locations.country` (indexed, plain comparison) while the PINS leg — community + editorial submissions — has **no country column at all**, only a geography point, so it must test point-in-polygon. The articles leg ALSO falls back to geometry when the country column is empty (**~4 % of a 7-day window**: articles geolocated by `extracted_lat/lng` but never given a `news_locations` row) — without it a country filter quietly drops those stories. **MEASURED: `country=PK` returns 2,053 rows with a country + 390 that only the geometry can place, and a 30-day window goes from 58–69 s unfiltered to ~3.6 s filtered — the filter is a 16× SPEEDUP, not a cost.** **THE BUILDER SHIPPED THREE COUNTRIES MISSING**, all found by the tests: Natural Earth stores `ISO_A2 = '-99'` for **France, Norway and Kosovo** and **`'CN-TW'` for Taiwan** — so "country=France" answered *"unknown country"* until the load used `ISO_A2_EH` behind a **regex shape test** (`^[A-Z]{2}$`, not `length = 2`: a length check fixes France and still drops Taiwan). `ISO_A2_EH` also carries codes for dependencies that are **not** countries (Indian Ocean Territories → AU), so rows with a genuine `ISO_A2` load first and `ON CONFLICT` keeps them — **the sovereign country wins its own code**. **THE NAME FOLD FOLDS DIACRITICS**: without NFD folding, "Türkiye" folds to "trkiye" and "Côte d'Ivoire" to "ctedivoire", so the unaccented spelling most keyboards produce answered "unknown country". Pinned by **`api/tests/geoscope.test.ts` (23)** — resolution, the intersection, every failure path, the two SQL fragments differing, and Taiwan. **(2) THE FILE AI CRAWLERS READ WAS WRONG.** `public_html/llms.txt` advertised **`GET /api/articles`** and **`GET /api/search`** (neither exists), listed three **admin-key-gated** analytics endpoints as public, and pointed "API Docs" at `https://xyzo.org/api`, which **404s**. It now documents the endpoints that exist with their real parameters and rate limits, the **17 GeoJSON datasets** and the gridded/tiled ones under `/data/`, an explicit **"Not public"** list, and a **Terms of use** section (stories are linked never republished; CC BY needs attribution, CC BY-SA needs share-alike). **(3) CORS WAS ACCIDENTAL.** Only `/api/agent/*` and the tile proxies set `Access-Control-Allow-Origin`, so a browser on another origin could read the agent API but **not** `/api/pins` — while curl, Python and every AI client were unrestricted. The restriction only ever bit on the one class of client with no way around it. Public GETs now send `ACAO: *` + `Vary: Origin`; **preflight is answered by the middleware itself** (a preflight 404s if no OPTIONS route matches, and the real request never goes out); the **X-Admin-Key prefixes are exempt** — CORS is not authorisation, and advertising admin routes to every origin is needless surface. `/api/health` and `/api/version` verified carrying the header; admin routes verified carrying none. **(4) THREE DATASETS PUBLISHED DATA WITH NO LICENCE NEXT TO IT** — `transport/` and `salinity/` had no `meta.json` at all (the credit lived only inside the layer module) and **`cities.10k.json` — GeoNames, CC BY 4.0, attribution REQUIRED — had none anywhere**. All three now carry one, and the three are registered in `data-licences.bun.test.js`'s `META_OVERLAYS`: the tree walk only matches files literally named `meta.json`, so `cities.meta.json` (which sits beside its data, not in a directory) would otherwise never be checked. **(5) THE READER'S OWN OVERLAY LAYERS — `public_html/custom-layer.js` (new).** The owner's third ask: *"can we make it so people can put overlay maps on top of ours if they want to add additional data."* **Two kinds, chosen by risk: a TILE URL (XYZ template or WMS) and a DROPPED GeoJSON FILE.** A tile is an `<img>` source — no CORS header needed, and the only CSP here is `frame-ancestors`, so nothing blocks a third host. A dropped file is read by the browser and **never leaves it**: no request, no CORS, no SSRF surface at all. The row sits in the layers dropdown (`.leaflet-control-layers-list`, a SIBLING of the overlays list — the list is emptied on every layer change) with a URL field, an **Add** button and a **GeoJSON file** picker, and re-mounts from `remountOverlaySliders()`. **VALIDATION IS THE FEATURE**: a template with no `{z}/{x}/{y}` and no WMS signature is rejected with a reason (*"not a tile template — it needs {z}/{x}/{y}, or to be a WMS URL"*) rather than added as a layer that draws nothing; a WMS without `layers=` is rejected because it can only ever 404; non-JSON and JSON-that-isn't-GeoJSON are both rejected; the file is capped at **1.5 MB** (localStorage is ~5 MB shared with every other key — past the cap the write throws and the layer would silently vanish on reload) and the layer count at **12**. **THE LAYER IS REGISTERED WITH `layersControl.addOverlay()` AND DELIBERATELY NOT WITH `WEATHER_OVERLAYS`** — `addOverlay()` appends to the control's own `_layers` array so it **survives** the rebuild Leaflet does on every layer change (a DOM row would not), while keeping it out of `WEATHER_OVERLAYS` stops `getMapHash()` slugifying a URL into an `overlay=` segment and keeps `OverlayOpacity.mount()`'s **positional** key↔label matching aligned. **THE PANE IS `userOverlayPane` AT z 372** (a free slot, below the pin canvas at 400), declared with **literal arguments** so `overlay-contracts.bun.test.js`'s source scan can see it — `createPane("user" + i)` with a variable z is invisible to that gate, which is a gap rather than a pass — and it is **`pointer-events: none`**, because a full-map element with pointer events on swallows every click on the map. **THE GEOJSON IS DRAWN `interactive: false`, including the circle markers**: an interactive polygon captures the click that opens the submitter, which is the same rule the basin and languages layers follow. `blocksClick()` returns **false** — it never arms a click handler, so it must never join app.js's hardcoded probe list. Pinned by **`public_html/tests/custom-layer.bun.test.js` (26)** — the URL validator's five rejection paths, the pane's literal name and z (and that **no other file in the tree claims 372**), `interactive: false` on both the layer and its markers, the caps, the persistence round-trip, and that it is **not** in `WEATHER_OVERLAYS` (asserted on code with comments stripped — the module's own header names the table it avoids). **NOT BUILT, DELIBERATELY: GeoJSON BY URL.** `fetch()` needs the third party's `Access-Control-Allow-Origin`, and the usual fix — a generic ``?url=`` proxy — is a **NEW SSRF surface**: every existing proxy here (`tileProxy`, `faoRiversProxy`, `tileMirror`, `imageProxy`) builds its upstream URL **server-side from a whitelist**, by explicit design. `api/src/lib/ssrf.ts::safeFetch()` is the ready-made guard if it is ever built. **Also open: no URL-hash segment** (a shared link does not carry a reader's own layer — see Q-N95) **and no opacity slider** for them. **THE BROWSER GATE IS `scripts/custom_layer_check.py` (12 checks)** — it drives the live page, opens the dropdown, refuses a non-tile URL, adds a real one, reloads and confirms it survived `localStorage`, then removes it, asserting **zero page errors**; **MUTATION-CHECKED** (renaming the row's class takes it to exit 1 with 2 failures, restoring it returns exit 0). Its first draft only exited on page errors, so a row that failed to mount would have printed `row present: False` and exited green — **a gate that prints False and exits 0 is not a gate.** |
+| 🧭 **THE ZERO-DECLINATION LINE WAS NOT NEON GREEN, AND A 2D ↔ 3D ROUND TRIP LOST THE SETTINGS** | ✅ fixed (12-07) | Two owner asks. **(1) THE AGONIC LINE.** "make the zero magnetic-declination line bright neon green like NOAA's historical-declination chart" — https://www.ncei.noaa.gov/maps/historical-declination/ (NOAA uses green for agonic/zero, red for positive/east, blue for negative/west). The line is now **`#39ff14` in BOTH views**. **THE INK IS A LINE INK, NOT A RAMP STOP** — the wash ramp must stay green-free, because a neon-green PLATEAU in a diverging ramp reads as "green on both sides of zero" and the ΔD plateau covers 52 % of the globe (the map looked like a green ball); the worker's `test_no_stop_on_the_ramp_is_green` gate still owns that rule and is untouched. **ONE hex, in the module both pages load** (`ramp-styles.js` → `RampStyles.MAG_AGONIC_INK`): two copies would be two answers to "what colour is the agonic line?" and they would drift. **ONLY the agonic line** — the aclinic line (inclination zero) and the no-change line (ΔD zero) are landmarks of DIFFERENT fields, so they keep their cyan zero-glow. The 2D paints it on `special === "agonic"`; the 3D globe keys on the GeoJSON's own `special` property (it used to key on `level === 0`, which is not the same thing) and falls back to the old expression if the shared module is absent. **(2) THE ROUND TRIP.** "when we click 'back to the map' (meaning 2d view) it should keep the same settings as the 3d or if we click 2d to 3d it should keep the same settings". **THREE SETTINGS WERE LOST, each for a different reason.** **`markers=on|off`** — the globe had ALWAYS written this segment and the flat map did not know it AT ALL: it parsed nothing, so a link saying `markers=off` opened a map with every pin on, and then `getMapHash()` rewrote the URL without the segment, so the setting was gone within milliseconds of the page loading. The flat map now parses it **strictly** (`/^markers=(on|off)$/`), **always writes it**, and applies it **BEFORE the first pin fetch** — `fetchPinsForViewport()` no-ops when every marker-ish mode is off, so a `markers=off` link must be honoured before the fetch or it pays for 2,000 pins it will throw away. The reader's OWN toggle is persisted under `xyzo.markers` so a bare revisit restores it, and a link is applied with `persist: false` (a LINK IS A VIEW, not a settings change). **`magfield=<component>:<mode>`** (D/F/H/I × main field | change per year) — the two views draw DIFFERENT CHARTS: the flat map persisted its choice in `xyzo.magComponent`/`xyzo.magMode`, the globe kept its own copy inside `xyzo.globe.settings`, so the two stores could never see each other and a reader who set "Total force" in 2D opened the globe on DECLINATION. The field now travels in the link (like the isobar step and the basin level), is applied **BEFORE the overlay is enabled** (it decides WHICH FILE is fetched), and both views share the flat map's own store keys — the same pattern the soil property follows — with the globe writing them back so a 3D choice becomes the 2D choice. The globe reads the link's field **at module scope**: read after the `meta.json` fetch, the hash writer could win the race and stamp `d:main` into a link that had asked for `f:sv`. **THE GLOBE'S STORY POPUP DROPPED EVERY OVERLAY** — its "Open on the flat map" link was a hard-coded `https://xyzo.org/#lat,lng,8/pin=id`, so a reader who set up a magnetic chart in 3D and clicked a story arrived at a bare flat map. It now goes through the SAME bridge the back button uses (`XYZO_HANDOFF.flatHref`), with the pin's position and id on top, and flushes the globe's hash first (the writer is debounced 250 ms). **(3) AND THE OWNER THEN SAID THE WORD ITSELF WAS TOO MUCH**: *"please dont lable anything 'agonic' it just makes the map worse"*. The agonic line carried a permanent tooltip reading **"Agonic"** — printed on the map as often as the line, and the neon-green stroke already says what the reader is looking for. **The LINE stays; the WORD goes.** The client now skips the label for `special === "agonic"` (checked BEFORE the published `p.label`, which still carried the word), and `worker/magmap.py::isogonic_label()` publishes an **empty** label for the zero line so a rebuild does not reintroduce it — the magnetic data was re-cut (`python3 -m worker.magmap`, 12-07). **MEASURED on the live map after the rebuild: 30 permanent labels on screen, none of them "Agonic"**, and the agonic stroke still paints in the neon ink (1 green stroke among 174 distinct strokes in `magPane`). Pinned by **`view-round-trip.bun.test.js` (21, new)** — the agonic ink in both views, the shared store, the segment grammar, the ordering, **and the absence of the label** — and `view-handoff.bun.test.js`'s exact-literal `GLOBE_OWNED_PREFIXES` assertion updated for `magfield=`. Frontend **2094 pass / 0 fail**; worker `test_magmap.py` **94 pass**. **(4) AND ONE AUDIT WAS COUNTING A SERVICE-WORKER REQUEST AS A SECOND FETCH.** `scripts/globe_markers_check.py`'s *"exactly one fetch on re-enable"* check counted **every** request whose URL contained `/api/pins/map` — and the service worker answers every `/api/` URL with `networkFirst()`, which calls `fetch(request)` **itself** to reach the network. The browser records that as a **second** request with `resource_type="other"`, so one logical fetch read as two. **MEASURED: the same double-count happens on the build WITHOUT this session's changes (4/4 runs with the changes stashed)**, and the live page makes exactly **one** `window.fetch` (proved by wrapping `window.fetch` and reading the stack: the single call is `loadPins()`). The audit now counts `resource_type == "fetch"` only — **18/18, three runs in a row**. **MEASURED ON THE GLOBE, not read from source:** the magnetic source carries **41 agonic features** and the `line-color` expression is `["case",["==",["get","special"],"agonic"],"#39ff14",…]` — and the rendered PNG carries **1,685 neon-green pixels** (MapLibre has no `preserveDrawingBuffer`, so `readPixels()` returns zeros and the screenshot is the only honest verdict — the trap `globe_audit.py` documents). **Globe audits: `globe_audit` 22/22 overlays · `globe_handoff_check` 7/7 · `globe_markers_check` 18/18 · `globe_settings_parity_check` 10/10 · `globe_satellite_check` 19/19 · `globe_wind_audit` clean · `scripts/roundtrip_check.py` (new) 14/14** — the last one round-trips the markers, the magnetic field AND the neon ink end to end. |
 | 🗑️ **"↺ CLEAR" LEFT THE WIND-SPEED FIELD, CAPE, THE POPULATION WASH AND THE CITY NAMES ON THE MAP — while the URL said the map had no overlays at all** | ✅ fixed (12-05) | Owner, on their own fifteen-overlay link: *"when i have this map … and click clear.. for some reason 'wind speed' is still kept as an option even though i wanted to clear it to the base map??? or sometimes it keeps the others"*. **TWO defects, both reproduced with Playwright against the live page.** **(1) THE REMOVAL HALF READ THE WRONG SET.** `applySavedStyle()`'s removal half asked `_activeOverlayNames` — the tracking Set the layers control's `overlayadd` event fills. But **nine layer modules restore THEMSELVES** from their own `localStorage` key inside `init()` (the field-layer family — wind-speed, CAPE, IVT, wave, relief, population, HWSD — plus city-labels), and `init()` runs **BEFORE the layers control exists**, so `overlayadd` never fires for them and the Set never learns they exist. **MEASURED** with `xyzo.windSpeedLayer=1`, `xyzo.capeLayer=1`, `xyzo.populationLayer=1` and `xyzo.cityLabels=1`: a Clear left **all four** on the map while the hash read `#14.6048,10.8984,3/density=max` — **the picture and the link disagreed**, and the reader was told the map was clear while four layers were still drawing over it. The fix reads **THE MAP** (`map.hasLayer`) — the rule the boot-time enumeration gate in `_restoreMapView()` already followed. **(2) THE BOOT'S STAGED OVERLAYS OUTLIVED THE CLEAR.** The boot stages a link's overlays so the MARKERS paint first (the pin query can take 30–90 s to settle); a Clear while that queue still held the fifteen removed nothing — they were not on the map yet — and the queue then **released them a minute later**: the map said "clear" and then was not. **MEASURED: Clear 3 s into the load → every overlay came back**, in Chromium and in Firefox. Every state apply now cancels the queue (`cancelStagedOverlayAdds()`); the boot plan is the ONE caller that leaves it alone, because the `?base=&overlay=` query params are staged in the same breath. Pinned by `clear-overlays.bun.test.js` (**9**, mutation-checked: the pre-fix code fails 3 of them). |
 | 🔇 **THE PERFORMANCE PROBE PRINTED TWO FIREFOX WARNINGS IN EVERY READER'S CONSOLE** | ✅ fixed (12-05) | Owner: *"WEBGL_debug_renderer_info is deprecated in Firefox and will be removed. Please use RENDERER. perf-report.js:142:22 / WebGL context was lost. perf-report.js:147:22"*. Both are Firefox's, and both are **our** file's lines in the reader's console on **every page load**: Firefox prints the first the moment the deprecated extension is **REQUESTED**, and the second for `WEBGL_lose_context.loseContext()`. The probe now reads **`gl.getParameter(gl.RENDERER)`** — the replacement the warning itself names — and asks for the unmasked extension **only where the browser still answers it without a warning** (Chrome masks `gl.RENDERER` to "WebKit WebGL" but still answers the extension), **never in Firefox**, which has deprecated it. The context is released by **dropping it** (the canvas is resized to 0×0) instead of being force-lost — a reader's console must not carry our housekeeping — and it is created **ONCE per page load** (the renderer does not change), so a machine with no WebGL at all prints one line instead of four. Pinned by `perf-report.bun.test.js` (**22**, mutation-checked: the pre-fix code fails 3 of them). |
   | 💥 **A READER'S BROWSER CRASHED ON THE FIRST VISIT — and anyone with an older browser got a dead screen** | ✅ fixed (12-05) | Owner: *"my friend has an old mac … chromium crashes when it asks for location"*. Two defects: `resolveLiveHome()` called `getCurrentPosition` **one second after load, with no gesture**, and accepting that prompt on **Chromium ≥117 running macOS ≤10.14** (an unofficial build — Chrome 116 was the last official one for 10.13/10.14) reaches `-[CLLocationManager requestWhenInUseAuthorization]`, an API macOS only gained in **10.15** (Apple docs) → SIGILL; and app.js is **ES2020** (350 `?.` + 128 `??`), so a browser that predates it cannot even parse the map. **The passive prompt is gone** (geolocation is the "Set my location" BUTTON's job — a real gesture, which is what both the crash and the reader needed), and an **ES5 probe in `<head>`** compiles one ES2020 expression: on SyntaxError it sets `window.__xyzoLegacy` + the `xyzo-legacy` class, an **inline** stylesheet (styles.css is async — only an inline sheet dresses the first paint) keeps `#text-fallback` visible, hides every piece of map chrome and shows an honest `#legacy-notice`. Three runtime-API guards for the cohort that PASSES the probe and still predates the API: `AbortSignal.timeout` (Chrome 80–115 — the throw sat inside ApiHealth's `try`, so the catch COUNTED it as a health-check failure: a false *"Live data is unavailable"* banner on a healthy site), `crypto.randomUUID` (Safari 13.1–15.3 — the bare call at module load killed ALL analytics, not one event), `createImageBitmap` (Safari <15.4 — the Köppen overlay blanked silently inside its try). `console-guard.js` rewritten **ES5 with XLog defined FIRST**; `offline.js`'s boot probe stands down in legacy mode, or it would announce *"The map didn't load"* over a page that deliberately shows its text edition. **Measured live** by the new `scripts/legacy_browser_check.py` (3 runs): control → map boots, **0 geolocation calls**; legacy sim → text edition + notice, chrome hidden, **no** false boot notice; app.js blocked WITHOUT the flag → the boot notice **appears** (so run 2's pass cannot be a broken notice). Pinned by `legacy-browser.bun.test.js` (21). |
@@ -837,6 +896,11 @@ Full-codebase review was completed 2026-09-26. See:
 | 📉 **THE CANVAS PIN PATH NEVER RECORDED ANALYTICS — so the ranking label did not exist** | ✅ fixed (12-06) | `trackPinView` and the dwell→`trackPinClick` pair lived **only on the `L.marker` handler**, and canvas pins are what readers actually get. Measured: **`pin_view` stopped 2026-11-30, `pin_click` stopped 2026-09-07**, while `source_click` — wired inside the popup *content*, hence shared by both paths — kept firing to 12-05. So the strongest "reader chose this" signal had produced **no rows for three months**, and every attempt to build a ranking eval from it was building on nothing. The canvas `tmpMarker` handlers now mirror the DOM ones exactly: same `trackPinView` on open, same `_popupDwellMap`, same 4-second floor, same `_fireSearchJourney('popup_dwell')` — **one definition of "read", not two that drift**. Note `pin_id` being NULL on 270 rows is *correct*, not a bug: the INSERT guards it with `EXISTS (SELECT 1 FROM pins …)` because an RSS pin's id is a `news_articles.id`; the batch's LATERAL resolves that to `article_id` instead. |
 
 | 🧪 **T1.3 — THE EVALUATION SET IS BUILT, AND IT SAYS THE LABELS ARE THIN** | ✅ shipped, gate RED (12-06) | `eval/ranking.jsonl` + `eval/baseline.json` + `worker/ranking_metrics.py` (NDCG@10, MRR@10) + `scripts/build_eval_set.py` + `tests/test_eval_baseline.py`. **The naive attribution was wrong and produced a number that measured its own bug:** pairing each click with *whenever* the last search happened in the session gave 119 pairs, of which only **15 textually match the query** — because the session id persists in localStorage for weeks, so a 12-01 click was paired with an 11-02 search. That yielded **NDCG 0.046**, which is a statement about a bad join, not about ranking. Two conditions make a pair defensible — **within 5 minutes** of the search *and* **lexically matching** it — leaving **13 pairs across 7 queries**. Baseline: **NDCG@10 0.100, MRR@10 0.046**. **The gate is deliberately RED** (`assert labels_used >= 100`, 8 passed / 1 failed / 1 skipped): a set padded with pairs that do not mean what their name claims would be worse than an honest failure, and it turns green on its own when the telemetry earns it. **Two traps hit on the way, both now in the code as comments:** psycopg runs with `dict_row`, so `fetchone()[0]` raises and the natural-looking `dict(zip(cols, row))` silently zips column names against the row's *keys*; and the candidate query blew the 5-minute statement timeout because `ai` matches **788 075 rows** and I was selecting `summary` — a TOAST column — off disk for every one, plus `plan_cache_mode` fell back to a generic plan mid-run (0.3 s → 56 s, the documented trap). |
+| 🌍 **A QUESTION ABOUT AFRICA ANSWERED WITH FOURTEEN WHATSAPP STORIES** | ✅ fixed (12-08) | Owner: *"i just asked \"whats the news in africa like today?\" ⚠️ Empty stream from AI"*. **THREE SEPARATE DEFECTS, ALL REPRODUCED.** **(1) THE STOPWORD TEST NEVER SAW THE WORD IT WAS TESTED FOR.** `groundingTerms` documented that *"Whats stems to what, and what is a stopword"* — but `stem()` **refuses to return anything shorter than `MIN_USEFUL_STEM` (5)**, so `whats → what` (4 chars) is *rejected* and the function hands back `whats` unchanged. `whats` is not in the stopword set, so it sailed through as a retrieval term — and **`ILIKE '%whats%'` matches "Wha**t**s**ap**p"**. The topic pass for a continent therefore retrieved a messaging app. **(2) THE LEADERS ATE THE SLOTS.** `GENERAL_QUESTION` includes the word `today`, so the question took **10 of 14** slots from the world-wide leaders before the topic pass ran, leaving 4 — which the broken term then filled with more WhatsApp. **(3) THE STREAM HAD NO CONTENT HANDLER FOR `degraded`.** When the AI budget is spent the API emits `sources` + `degraded` + `[DONE]` — a perfectly good reply built from real stories — but the client handled only `sources` and `error`, so the frame fell through to the delta parser, `fullText` stayed empty, and the reader saw **"Empty stream from AI"** about a message the server had just written. Now handled, and an upstream that genuinely returns nothing is **retried once** and then reported as a real `error` frame instead. |
+
+| 🗺️ **96 % OF A REGION'S NEWS DOES NOT NAME THE REGION — SO KEYWORD RETRIEVAL CANNOT ANSWER A REGIONAL QUESTION** | ✅ shipped (12-08) | **MEASURED:** the sources tagged with an African region (`news_sources.region` = africa / east-africa / west-africa / north-africa / southern-africa / central-africa — **291 sources**) published **12 233 articles in the last 7 days**, of which **470 (3.8 %)** contain "africa" in the headline. The other 96 % say *Nairobi*, *Lagos*, *Cairo*. So a keyword pass on the region's own name sees four percent of what the region published — and the fix needs **no model calls and no new data**: `news_sources.region` was already there, maintained by ingest. A **region pass** now runs **before** the topic pass when a question names a region, reaching the region's *sources* rather than headlines that mention it; it takes **half the slots** when a topic is also present, so *"floods in east africa"* still finds the floods. Order matters: the keyword pass matches raw substrings, so *"southeast asia"* was retrieving a story about a bank called **Southeast** and one from the Congo. **BEFORE → AFTER:** Africa **0 of 14** regional → **14 of 14**; southeast asia *Southeast Bank* → Jakarta and Manila; leaders still serve a pure general question (*"biggest story right now"* → 8 sources). |
+
+| 🔁 **THE EMPTY-STREAM ERROR WAS A MISSING CASE, NOT A MISSING MODEL** | ✅ fixed (12-08) | `⚠️ Empty stream from AI` is thrown by `help-me-chat.js` when `fullText` is empty at the end of the SSE loop. **It did not reproduce on demand** — four runs of the reported question all returned 229–251 chars — which is exactly why the two *latent* causes mattered: the **`degraded` frame** above (guaranteed to fire the moment the budget trips, and to fire on *every* reader at once), and an upstream **200 with a stream carrying a role delta and nothing else**, which `streamUpstream` reported as success because it only *forwards* payloads. The route now **tracks whether any content actually arrived**, retries once (the owner's own words: *"it might take several requests? no problem!"*), and if it still has nothing throws a message the reader can act on. The client's own fallback now distinguishes **no text at all** from **reasoning with no content** (showing the reasoning rather than nothing). |
 
 | ⏰ **`backup.sh` RAN AT 03:00 — THE SAME MINUTE AS THE HEAVIEST CYCLE ON THE BOX** | ✅ fixed (12-03) | `xyzo-nightly.timer` fires at **03:00** and is the heaviest ingestion run here; `scripts/backup.sh` also ran at **03:00** and dumps a **158 GB** database — so the two competed for exactly the I/O the nightly needed. Moved to **05:30** (after the nightly, off every other timer's offset). The same edit removed a **hard-coded database password from the plaintext crontab** (`XYZO_DB_DSN='…:REDACTED@…'` on the health-monitor line): the DSN already lives in `/etc/xyzo/xyzo.env`, so the line now sources it. **A credential in a crontab is readable by anyone who can read the crontab**, which is a wider group than anyone who can read `/etc/xyzo/`. Crontab backed up to `/tmp/opencode/crontab.bak` before the change. |
 
@@ -1481,7 +1545,7 @@ same licence, same gate, whose tolerances are **0.4 / 0.25 / 0.6** again
 | 🟫 Soil type (HWSD v2.2) | FAO & IIASA Harmonized World Soil Database v2.2 (~1 km, 30 arc-second, 34 WRB groups) | CC BY 4.0 | Hotlinked WMTS (no local copy to gate) — but the 34-class table is pinned against the service's own `GetLegendGraphic` by `hwsd-layer.bun.test.js`, and the probe reports "unknown colour" instead of guessing when a pixel matches no published swatch |
 | 🌾 Cropland (ESA) | ESA WorldCover 10 m | CC BY 4.0 | `scripts/cropland_build.py::verify()` — North China Plain, US corn belt |
 | 🪨 Geology | Macrostrat carto tiles | CC BY 4.0 | Hotlinked polygons, probe reads unit/age/lithology |
-| 🧭 Magnetic field | NOAA/BGS WMM2025 | Public domain | `worker/magmap.py::verify()` — NOAA's own ~100 published test points across **D, I, X/Y/Z, F, H and all four annual rates** (D/I to 0.005°, F/H to 0.0007 nT), plus the relationship gates: F ≥ H ≥ 0, F ≥ \|Z\|, the ramp brackets every cell the wash paints, and no plane overflows Int16. **Line files re-cut 11-29** with the grid-aware merge tolerance (one cell, not a 0.25° floor on a 1° grid) — same source, same licence, same gate; see *The merge tolerance follows the grid* below. **THE AGONIC (ZERO-DECLINATION) LINE IS NOW NEON GREEN (`#39ff14`), in BOTH the 2D map and the 3D globe** — the ink NOAA's own historical-declination chart uses for it. **NO DATA, NO LICENCE AND NO ATTRIBUTION MOVED**: the change is a LINE INK in `ramp-styles.js` (`RampStyles.MAG_AGONIC_INK`), and the WASH ramp is deliberately untouched — a neon-green PLATEAU reads as "green on both sides of zero" and the ΔD plateau covers 52 % of the globe, so `worker/tests/test_magmap.py::test_no_stop_on_the_ramp_is_green` still fails any ramp stop with `g > r and g > b`. See *The agonic line is NEON GREEN* below. |
+| 🧭 Magnetic field | NOAA/BGS WMM2025 | Public domain | `worker/magmap.py::verify()` — NOAA's own ~100 published test points across **D, I, X/Y/Z, F, H and all four annual rates** (D/I to 0.005°, F/H to 0.0007 nT), plus the relationship gates: F ≥ H ≥ 0, F ≥ \|Z\|, the ramp brackets every cell the wash paints, and no plane overflows Int16. **Line files re-cut 11-29** with the grid-aware merge tolerance (one cell, not a 0.25° floor on a 1° grid) — same source, same licence, same gate; see *The merge tolerance follows the grid* below. **THE AGONIC (ZERO-DECLINATION) LINE IS NOW NEON GREEN (`#39ff14`), in BOTH the 2D map and the 3D globe** — the ink NOAA's own historical-declination chart uses for it. **NO DATA, NO LICENCE AND NO ATTRIBUTION MOVED**: the change is a LINE INK in `ramp-styles.js` (`RampStyles.MAG_AGONIC_INK`), and the WASH ramp is deliberately untouched — a neon-green PLATEAU reads as "green on both sides of zero" and the ΔD plateau covers 52 % of the globe, so `worker/tests/test_magmap.py::test_no_stop_on_the_ramp_is_green` still fails any ramp stop with `g > r and g > b`. See *The agonic line is NEON GREEN* and *The agonic line carries NO LABEL* below. **THE DATA WAS RE-CUT on 2026-12-07** (`python3 -m worker.magmap`) for ONE property: the agonic feature's `label` is now `""` instead of `"Agonic"` — the owner asked for the word off the map, and a rebuild would otherwise put it back. **The source, the licence, the attribution, the model and every other published property are unchanged.** |
 | 🌊 Hydrological basins | **FAO (HydroSHEDS / Hydro1K) — two sources:** the 2012 "Major hydrological basins of the world" (235 named basins) and the 2022 "Hydrological basins of the world" (**281 internally drained sub-basins**, `TO_BAS = -888` — a column only the 2022 file has) | CC BY-SA 4.0 (both) | `scripts/basin_build.py::verify()` — **per level**: major/detailed get **15** place probes and a 40–200 M km² total; internal/internal-detailed get **14** (Sahara, Aral, Balkhash, Dasht-e Kavir, Qinghai, Turpan, Lop Nur, Gobi, Great Salt Lake, Lake Frome, Borkou, Kyzylkum, Omuramba Ovambo, Egyptian desert) and — **since the internal levels became `MAJOR ∪ INTERNAL` (516 features, 140–180 M km²)** — a **500–540** feature count. The old **every-feature-is-`interior`** check could not survive a deliberately mixed level, so it is **`min_kind=("interior", 270)`**: the same teeth (a `TO_BAS` filter that selected nothing leaves 8 interior features, one that selected everything leaves 8,076 — both fail the count range, and `min_kind` independently fails "the 281 are not present"). The **place probes now accept a point contained by ANY basin**, because the union overlaps — a Sahara point sits inside both a coarse major basin and a fine endorheic one, and first-hit-wins would reject a correct build on file order alone (for the major levels nothing overlaps, so behaviour there is unchanged). **No source, no licence and no attribution moved**: still FAO/HydroSHEDS, still CC BY-SA 4.0, still two source zips — only what is published *from* them changed |
 | 🌊 **Rivers (FAO 2026)** | **FAO AQUASTAT — "Rivers (Global, edition 2026)", from HydroRIVERS (HydroSHEDS)** — every river reach on Earth with a catchment of 10 km² or an average flow of 0.1 m³/s. **The lines are rendered from our OWN copy of the network below z4** (the whole edition — 8,477,883 reaches — was paged out of the publisher's WFS and rendered into a static PNG pyramid **at each offered line thickness — `tiles/` (1×), `w2/`, `w3/`, `w5/`, 1,364 tiles and ~115 MB each, 5,456 in all**; see `scripts/river_network_fetch.py` and `scripts/river_tiles_build.py --scale`), and above z4 they come from the publisher's own WMS (`data.apps.fao.org/map/gsrv/gsrv1/aquamaps/wms`, layer `river_network`) through our caching proxy — the network is more than a million reaches and cannot be shipped as data | **CC BY 4.0** (attribution required — it is printed in the map's attribution bar) | `scripts/river_network_build.py::verify()` — the **six great rivers are probed against the SOURCE geometry** (the Amazon within 0.08°, the Nile 0.03°, the Congo 0.03°, the Yangtze 0.10°, the Danube 0.11°, the Mississippi 0.04°), the **four detail levels must draw four DIFFERENT pictures** (measured 38 KB / 73 KB / 144 KB / 226 KB over the lower Amazon), and the **published style's gap is confirmed every build**: a GetMap for the reaches of order 7 and finer comes back with **zero opaque pixels** under the publisher's own style, while our SLD draws them. **All four thickness pyramids are gated by `river_tiles_build.py --verify-only --scale 1,2,3,5`** (every tile present) and by `tests/test_river_tiles_scale.py` (the drawn stroke really is N× as thick) |
 | 🤝 Facebook friendships | NOAA SOS Explorer | Public domain | `scripts/facebook_build.py::verify()` — source + tile gates, 13 probes |
@@ -1496,6 +1560,10 @@ same licence, same gate, whose tolerances are **0.4 / 0.25 / 0.6** again
 | 🛰️ **NASA overlays** (rain rate / true-colour satellite / night lights) | NASA GIBS — GPM IMERG, VIIRS SNPP corrected reflectance, VIIRS Black Marble | **Public domain** (US Government work) | `api/src/routes/tileProxy.ts` — the proxy probes a **canary tile** (a fixed one over central Africa, covered by every one of these products) to find the most recent **PUBLISHED** date, because GIBS publishes the true-colour satellite a day or two behind and "yesterday" was a whole layer of 404s; it retries a 404 before believing it (GIBS's CDN is flaky — the same URL answered 404, 200, 200, 404 in four identical requests), and it answers a **missing** tile with a transparent PNG so the browser logs nothing |
 | 🦠 **Phytoplankton** | MIT Darwin Project / MITgcm / ECCO-2, 1994-1999 | **MIT Licence** | `scripts/phytoplankton_build.py::verify()` — 31 checks: ocean modelled and land **not**, all four types, Southern Ocean diatom-dominated, gyres at low biomass, large species carry more phosphorus |
 | 🧍 **Population density** | FAO GeoPortal WMTS `WPOP-GLOBAL2-D` (WorldPop Global 2, R2025A v1), 30 arc-second — served through our own `/api/tile/mirror/worldpop/` cache | **CC BY 4.0** (attribution only) | No builder: the tiles are pre-coloured by FAO and hotlinked, so there is no grid of ours to `verify()`. What IS gated: `api/tests/tile-mirror.test.ts` pins the mirror's ceiling to the LAYER's declared `MAX_NATIVE_ZOOM` (15) so the two cannot drift and blank the layer past z13, and `globe-attribution.bun.test.js` pins the credit to WorldPop's own wording. FAO's depth was probed at z13-z16 over Paris/Dhaka/Lagos on 2026-11-29: real varied colour through z16, one flat colour from z17. |
+
+| 🏙️ **City gazetteer** (`cities.10k.json`, `cities.min.json`) | **GeoNames** — `cities15000.zip` / `cities5000.zip` → `xyzo_cities` → the two published JSON bundles (3.9 MB / 826 KB) | **CC BY 4.0** — GeoNames asks for attribution and a link to geonames.org | **Had NO machine-readable licence anywhere** until 2026-12-07: the credit existed only inside `worker/build_cities_db.py`'s source, so a consumer downloading 3.9 MB of place names had no way to learn its terms. Now published as `public_html/data/cities.meta.json` and **registered in `data-licences.bun.test.js`'s `META_OVERLAYS`** — the tree walk only matches files literally named `meta.json`, and this file sits beside its data rather than in a directory, so it would otherwise never be checked. |
+| 🛰️ **Human Transportation** (metadata) | NOAA SOS "Anthropocene" — already a row elsewhere for the LAYER; this is its `meta.json` | Public domain (US Government work) | **Had no `meta.json` at all** — the attribution lived only in `transport-layer.js`'s `options.attribution`, so the licence was unreachable to anything that reads the data files rather than the map. Added 2026-12-07, with probes (US very dense, central Sahara near empty, North Atlantic shipping lanes blue). |
+| 🧂 **Sea surface salinity** (metadata) | NOAA GFDL CM2.6 via NOAA SOS — already a row elsewhere for the LAYER; this is its `meta.json` | Public domain (US Government work) | **Had no `meta.json` at all**, same reason as transport. Added 2026-12-07, carrying the `disclaimer` a model frame needs (*"a single frame of a model animation, not an observation"*) so nobody quotes it as an observation. |
 
 **The `verify()` gates are not decoration.** Each builder refuses to
 publish if a probe fails — a flipped axis, a broken density channel or a
@@ -3651,7 +3719,33 @@ line (ΔD zero) keep their cyan zero-glow.
 
 Both views **fall back to the old behaviour** when the shared module is
 absent (null ink → the ramp's zero glow) — never a crash, and never a
-second copy of the hex. Pinned by `view-round-trip.bun.test.js` (20).
+second copy of the hex.
+
+### The agonic line carries NO LABEL (2026-12-07)
+
+Owner, after seeing it: *"please dont lable anything 'agonic' it just
+makes the map worse"*. The line carried a permanent tooltip reading
+**"Agonic"**, printed on the map as often as the line itself — and the
+neon-green stroke already says what the reader is hunting for. **The
+LINE stays; the WORD goes.**
+
+| Where | What |
+|---|---|
+| `public_html/mag-layer.js` | `labelFor()` returns `null` for `special === "agonic"` — checked **before** `p.label`, because the published GeoJSON carried the word |
+| `public_html/mag-layer.js` | the fallback path (`kind === "isogonic"`, level 0) also returns `null`, so an OLD file cannot bring it back |
+| `worker/magmap.py` | `isogonic_label(0)` publishes an **empty** label — a rebuild does not reintroduce it |
+
+**The magnetic data was re-cut** (`python3 -m worker.magmap`, 12-07) so
+the published `isogonics.geojson` carries `"label": ""` on the agonic
+feature — the line is still `"special": "agonic"` (the client needs
+that to paint it green), it simply has no name.
+
+**MEASURED on the live map after the rebuild:** 30 permanent labels on
+screen, **none of them "Agonic"**, and the agonic stroke still paints
+in the neon ink (**1 green stroke among 174 distinct strokes** in
+`magPane`). Pinned by `view-round-trip.bun.test.js` (21) and by
+`worker/tests/test_magmap.py` (94).
+
 
 ### Blackout zones
 
@@ -6616,7 +6710,9 @@ of `parseMapHash()`:
 save-data, 2G/3G, <4 cores, <4 GB (when `deviceMemory` is reported at
 all), and demotes a <480 px screen unless it admits ≥8 GB (phones
 thermally throttle into a stuttering first impression). "high" opens
-`🌍 Earth portrait` — **the owner's own fifteen-overlay map**;
+`🌍 Earth portrait` — **the owner's own map, cut to five overlays on
+2026-12-08** (it was fourteen; the usage table said a fifth of readers
+dismantled it — see *Cool Maps Presets — measured, not hand-sized*);
 **"low" opens `🛰️ Satellite` — the bare satellite view, NO OVERLAWS**
 (it was `🌱 Climate skin` — Köppen PNG tiles and city names — until
 2026-11-14, and that was **not light**: the city names alone pull the
@@ -10002,7 +10098,353 @@ telemetry stops reaching us exactly where we would notice it.
 Commands: `bun test public_html/tests/legacy-browser.bun.test.js` ·
 `python3 scripts/legacy_browser_check.py`.
 
-## Known Issues & Next Steps (updated 2026-12-05)
+## Cool Maps Presets — measured, not hand-sized (2026-12-08)
+
+Owner: *"lets redo all the 'presets' to be more dynamic and based on
+what users actually use and are fast... i think we are adding too many
+overlays.. the general idea is ther... we just need to keep track of
+what other overlays peopel do when they look at each 'primary'
+preset.. for example 'roads' 'sattilie' 'earth at night' 'wind' all
+that"* — and, on how big a preset should be: *"it shouldn't be a fixed
+value.. but for most users we need it to be minimal"*.
+
+**Both halves of that are now true, and neither is a guess.** The
+overlay lists were cut to minimal seeds on the evidence, and what grows
+back is decided by a **budget measured off the usage table** rather
+than by a number somebody typed.
+
+### What the data said, before anything was changed
+
+`map_settings_usage` had been recording one row per session per day
+since 2026-11-05 — **37,250 rows, 2,248 sessions** — and the answer to
+*"are the presets right?"* was hiding in it:
+
+| | |
+|---|---|
+| sessions at **exactly** the showcase's overlay count, untouched | **57 %** (822 of 1,441) |
+| sessions stripped down to **one or two** overlays | **19 %** (280) |
+| median overlays per session | **10** |
+| the 30th percentile — the budget | **9** |
+| preset **chip clicks** in 32 days | **4 sessions, 7 rows** |
+
+**A showcase that a fifth of readers immediately dismantle is a
+showcase with too much in it**, and 57 % sitting at the shipped count
+untouched means nobody was *choosing* those layers — they were
+inheriting them.
+
+**THE CHIPS WERE ESSENTIALLY NEVER CLICKED**, and that was a bug, not
+a taste: `bootPlan()` returns `presetId` for the showcase it picks on
+a first visit, and **app.js never read it**. So 63 % of sessions were
+the Earth portrait with nothing in the table saying so, and the
+per-preset question — *"what do people add to this one?"* — had
+nothing to join against. One line in `_restoreMapView()` now records
+it, which is what makes every number below possible.
+
+**`rivers-fao-2026` is the clearest signal in the whole table**: on in
+**44 % of non-showcase sessions** and 21 % overall, and **in no preset
+at all**. That is exactly the *"what other overlays people do"* the
+owner asked to track.
+
+### What was cut, and on what evidence
+
+| preset | was | now | why |
+|---|---|---|---|
+| 🌍 Earth portrait | **14** | **5** | the showcase; 19 % of readers dismantled it |
+| ⛈️ Storm watch | **11** | **5** | IVT and CAPE: **4 sessions each in 30 days** |
+| 👥 Where people live | **9** | **3** | eight of the nine were the portrait's context layers |
+| 🧭 Hidden forces | **5** | **3** | diverged from 🪨 Geological (below) |
+| 🪨 Geological | **6** | **3** | ditto |
+| 🌬️ Wind map | **6** | **3** | basins/climate/relief were context |
+| 🛣️ Street mode | **5** | **3** | the street base *is* the preset |
+| 🌱 Climate skin | **2** | **1** | city-names pulls the **1.16 MB city index** on its own |
+| 🦠 Living ocean, 🌌 Night lights, 🛰️ Satellite | 4, 4, 0 | unchanged | each layer *is* the theme |
+
+**66 overlays → 34.** Every preset's **view** — centre, zoom, pin
+density and the `iso=` / `isoSrc=` / `wind=` style segments — is
+byte-identical to what the owner pasted; only the `overlay=` list
+moved.
+
+**🧭 Hidden forces and 🪨 Geological were the same map.** Both carried
+magnetic, relief, geology, basins and rivers — and `geology` and
+`geology-macrostrat` are **one layer** under two slugs, so the only
+real difference was soil. Two chips that render the same picture are
+one chip with a typo in it. They are the geophysics and the rock now,
+sharing **no** layer.
+
+### The budget is a measurement, not a constant
+
+`POST /api/analytics/preset-affinity` answers the owner's question
+directly: the client sends the **preset definitions** (they live in
+`map-presets.js` on purpose — a second copy server-side would be a
+second source of truth), and the server returns, per preset, which
+overlays the people who opened it ended up with.
+
+**WHY A POST FOR A READ.** Eleven presets × ten slugs do not fit a query
+string, and the lists change whenever an owner edits a hash. The route
+has no side effects, is rate-limited, and is cached ten minutes.
+
+**THE BUDGET IS THE 30TH PERCENTILE OF HOW MANY OVERLAYS REAL SESSIONS
+ACTUALLY CARRY** — `budgets.overall = 8`, `desktop = 8`, `phone = 10`, against 9/9/10 forty minutes earlier
+today. It moves as usage moves. It is clamped to [4, 10] only as a
+guard against a pathological window; **an unmeasured device segment
+answers `null` and the client falls back to the overall figure** — an
+unmeasured segment must not invent a budget.
+
+**ADDITIONS ARE MEASURED AGAINST THE CHANGERS, NOT EVERYONE** — and that
+distinction is the whole design. A preset is applied wholesale on boot,
+so among all of its openers **every shipped layer reads ~100 %**: it
+arrived that way, nobody chose it. Only a reader who ended on a
+**different** map than the one they were handed can say what is wanted.
+Two further gates sit on top: a changer must be running **at or under
+the budget** (a reader carrying more layers than the measured minimum
+is still carrying what they were handed — which is exactly what a
+freshly-replaced showcase looks like for one transition window), and
+additions need **≥ 10 changers** (*"one reader's map is not a
+mandate"*).
+
+**DROPS** use the openers: a seed layer kept by fewer than half of them
+goes. **OPACITY** is inherited when readers moved it **≥ 20 points** —
+a nudge is not a decision. And the trim-to-budget has a **noise floor**
+(`trimGap = 8`): retention of 99 % against 100 % is one reader in a
+hundred, and acting on it would have removed the wind animation from
+the wind portrait to save one layer. When every candidate is retained
+equally **the trim stops**, because an arbitrary removal is worse than
+a preset sitting one layer over a guideline.
+
+**Two chips are exempt**, and both for the same reason — their weight
+is a **promise**: `tune: false` on 🛰️ Satellite (*"the basemap alone"*)
+and 🌱 Climate skin (*"light enough for any device"*). Climate is also
+unmatchable in practice: its seed is one slug, so shape-matching calls
+**1,135 of 1,445 sessions** an opener of it — evidence about the map,
+not about the chip.
+
+**The chip's tooltip says what changed** — `tuned from 1,023 sessions
+(+4)` — because a preset that quietly becomes a different map is a
+preset you cannot reason about. It reports **layers only**: an opacity
+nudge is a real change to the picture but not to its contents, and a
+tooltip that fires for a colour nudge teaches the reader to ignore the
+tooltip. Wording is **"sessions"**, not "readers" — the table holds one
+row per session per day, so that is what the number counts.
+
+**The chips resolve their preset at CLICK time**, not when they are
+built, so before the evidence lands a reader sees the curated title
+and gets the curated map, and after it the tuned title and the tuned
+map — **the two can never disagree**. The fetch is deferred four
+seconds so it never competes with the pins.
+
+### THE SPEED GATE — and the finding it was built to find
+
+`scripts/preset_speed_check.py`, eleven presets, fresh context each,
+**wire bytes from CDP**:
+
+| preset | ov | requests | **on the wire** | biggest item |
+|---|---|---|---|---|
+| 🛰️ Satellite (baseline) | 0 | 133 | **1.94 MB** | — |
+| 🌱 Climate skin | 1 | 175 | 3.82 MB | koppen tiles |
+| 🛣️ Street mode | 3 | 250 | 4.05 MB | cropland grid |
+| 👥 Where people live | 3 | 250 | 4.43 MB | soil grid (0.54) |
+| 🦠 Living ocean | 4 | 152 | 4.49 MB | salinity PNG |
+| 🧭 Hidden forces | 3 | 186 | 4.73 MB | basins GeoJSON |
+| 🌬️ Wind map | 3 | 151 | 5.33 MB | **wind grid 3.03** |
+| 🌌 Night lights | 4 | 210 | 7.95 MB | cities index (1.22) |
+| 🌍 Earth portrait | 5 | 235 | **8.66 MB** | **wind grid 3.03** |
+| ⛈️ Storm watch | 5 | 179 | 9.14 MB | wind 3.03 + **lightning 2.87** |
+| 🪨 Geological | 3 | 177 | **10.91 MB** | rivers 1.95 + basins 1.55 |
+
+Ceilings are set **from this table**: ≤ 320 requests, ≤ 13 MiB
+(measured max 10.91 + two noise widths of ~0.8 MB), ≤ 45 s, **zero
+console errors**. An ignored gate is not a gate, so a ceiling below the
+noise floor would fail on a bad network day and get switched off.
+
+**MEASURE THE WIRE, AND BLOCK THE SERVICE WORKER — BOTH HALVES ARE
+LOAD-BEARING, and each was wrong without the other.** This cost a full
+debug cycle and is worth keeping:
+
+1. **Resource Timing lied about the `.bin` grids.** It reads
+   `transferSize || encodedBodySize`, and for them it reported
+   **transferSize 0 and encodedBodySize equal to the RAW file** —
+   18,662,400 for `lightning/grid_annual.bin`, which `curl` proves
+   goes out at **2,867,475** of zstd. The first run measured **storm
+   at 28.2 MB** and six of eleven presets failing, on numbers no reader
+   ever pays.
+2. **But CDP reports zero for a response the SERVICE WORKER answered**
+   — the page never opened a connection for it. The second run measured
+   **storm at 1.71 MB**, while the truth sits between: the lightning
+   grid alone is 2.87 MB.
+
+`service_workers="block"` removes the question, and it is the honest
+frame anyway: the worker installs during a visit and controls the
+**next** one, so a first-time reader's bytes are exactly these.
+
+### THE ETOPO FINDING — 11 MB to mount a legend
+
+The reduction alone did **not** make the presets fast, and the gate is
+what said so. Measured before the fix:
+
+| | wire bytes |
+|---|---|
+| 🌍 Earth portrait | **19.63 MB** |
+| 🧭 Hidden forces | **15.71 MB** |
+| …of which **`etopo/grid.bin`** | **10.97 MB** |
+
+`grid.bin` is 12,960,000 bytes raw and **10,974,135 on the wire even
+after zstd** — terrain does not compress, where the **soil** layer's
+*identically sized* grid goes out at **535 KB** because classified
+values repeat. It is a 3600×1800 Int16 **probe** grid, and **nothing
+that paints the map reads it**: the tiles do the painting. But
+`onLayerToggled(true)` called a combined `ensureData()` purely to
+mount the **legend**, so switching relief on pulled all 11 MB.
+
+**It is split now, the way temp, climate, lightning and phytoplankton
+already were in the 2026-11-07 load sweep** — relief missed that sweep:
+`ensureMeta()` at enable (14 KB), `ensureGrid()` on first probe.
+`sampleM` already returned `null` with no grid, which is exactly the
+sampler contract — a **missing** reading, never a wrong one — so the
+first hover shows no number and every one after does. A failed grid is
+**one request per enable**, not one per mousemove, and re-enabling the
+layer is the retry.
+
+**AFTER: 🌍 Earth portrait 19.63 → 8.55 MB, 🧭 Hidden forces 15.71 →
+5.56 MB**, with `etopo/grid.bin` gone from every preset's top three.
+
+### The gates
+
+- **`scripts/preset_speed_check.py`** — requests, wire bytes,
+  time-to-quiet, console errors, **and the top six downloads per
+  preset** (a 28 MB preset is only actionable when you know which file
+  did it). Writes `reports/preset_speed.json`.
+- **`scripts/preset_visual_check.py`** — does it **paint** (screenshot
+  diff against the same view with no overlays), is every opacity the
+  hash promised **actually on the slider**, is the picture **not a flat
+  sheet** (luminance spread floor), and **no two chips render the same
+  picture** — the check that would have caught 🧭/🪨. **TWO THINGS ARE
+  EXCLUDED, BOTH NAMED SO THEY CANNOT GROW QUIETLY:** our own
+  `/api/analytics/*` responses (rate-limited at 20/min and
+  validation-gated by design — a harness loading eleven presets plus
+  eleven baselines trips them; recorded and printed, never failed), and
+  `net::ERR_ABORTED` (the client cancelling its own `/api/pins/map`
+  when the view changes — the design, seen on every single run).
+- **`public_html/tests/preset-affinity.bun.test.js` (28)** — every rule
+  above **EXECUTED** against synthetic payloads: no evidence → no
+  change, the changers gate, the budget, the noise floor, the two
+  frozen chips, a slug that will not resolve is never introduced, a
+  tuned hash that will not parse falls back to the seed, tuning never
+  mutates `PRESETS`.
+- **`public_html/tests/etopo-layer.bun.test.js` (23, +4)** — the
+  enable path asks for the meta and never names `grid.bin`; a missing
+  grid arms exactly one fetch; re-enabling is the retry.
+
+- **`api/tests/preset-affinity.test.ts` (8)** — seeds
+  `map_settings_usage` rows in `xyzo_test` and drives the real route:
+  **no percentage can exceed 100** (numerator and denominator must be
+  the same population), the budget is the 30th percentile, an
+  unmeasured device segment answers `null`, an empty seed matches
+  **nothing**, the **base layer narrows the match**, recall below 75 %
+  is not an opener, and a session with everything on (the live table
+  has one with **166 overlays**) matches **nothing**. The over-budget
+  fixtures carry fourteen layers rather than six because the budget is
+  clamped to [4, 10] — an assertion must not depend on how many other
+  rows the test database happens to hold.
+
+**THE VISUAL GATE FOUND THREE OF ITS OWN BUGS BEFORE IT FOUND ANY OF
+THE SITE'S**, which is the argument for running it rather than
+reasoning about it: **(1)** a `goto()` whose URL differs only by hash
+is a **same-document navigation**, so the "baseline" screenshot was
+taken from the page still showing the preset — and **(2)** even with a
+reload it would have inherited the preset's layers, because every layer
+module writes its own `localStorage` key and the field-layer family
+**restores itself at boot before the layers control exists**. A fresh
+context per screenshot is both a real navigation and an empty store:
+**forces went 0.005 % → 88.2 %**. **(3)** it then reported three
+presets with their opacities "not applied" when all three were applied
+— `transport` against `human-transportation`, `salinity` against
+`sea-surface-salinity`, `ocean` against `ocean-currents-ecco`: **one
+layer, several valid slugs**, so the gate now indexes each row by
+**every** alias through the app's own `LAYER_SLUGS`
+(`window.__xyzoLayerAliases`) instead of re-deriving one spelling.
+
+Frontend suite: **2,186 pass / 0 fail** · API preset-affinity **8 pass**.
+
+## Known Issues & Next Steps (updated 2026-12-08)
+
+Q-N98. **THE ETOPO PROBE GRID IS DEFERRED, NOT ELIMINATED — AND
+    GEOLOGY'S TILES ARE HALF A MEGABYTE EACH.** (2026-12-08.) The
+    speed gate's own numbers, left open on purpose. **(a)** Relief's
+    `grid.bin` is 12,960,000 bytes raw / **10,974,135 on the wire**,
+    and `ensureGrid()` now fetches it on first PROBE rather than on
+    enable — so 🌍 Earth portrait went 19.63 → 8.55 MB to *switch on*,
+    but a reader who hovers still pays the full 11 MB a moment later.
+    The honest fix is at the DATA end: a 3600×1800 Int16 grid is 0.1°
+    for a global wash that is legible at ~40 km/px at zoom 3, so
+    **downsampling to 0.25° would cut it ~4×** (≈2.1 MB raw) at the cost
+    of probe precision — or a delta encoding, since bathymetry is
+    smooth. Neither is built; the layer's `verify()` and the HUD's
+    `sampleAt` contract are the things that would have to move with it.
+    **(b)** 🪨 Geological is the heaviest preset at **10.91 MB**, and
+    its top item is `/api/tile/mirror/macrostrat/3/4/2` at **0.55 MB
+    for one 256-px tile** — about a dozen of those at z3. The mirror
+    proxy is the likely lever (a PNG of a bedrock map should not be
+    half a megabyte; check whether it is sending an uncompressed or
+    over-wide image). **(c) THE FIRST-VISIT SHOWCASE IS THE CURATED
+    SEED, NOT THE TUNED ONE** — `bootPlan()` runs before the affinity
+    fetch (which is deferred four seconds so it never competes with the
+    pins), and reshuffling a reader's map mid-load would be worse than
+    either. So a returning reader who clicks 🌍 gets the tuned map while
+    a first-time reader gets the seed; the tooltip says which is which.
+    **(d) MOST PRESETS ARE UNTOUCHED BY DESIGN TODAY**: only 🌍
+    (1,023 openers / 105 changers), 🌱 (1,135 — frozen anyway) and 🪨
+   (40 openers / **1 changer**) have any shape-match at all, and
+   `population`/`street`/`plain` have **zero** because their base
+   layers (`light`, `street`) are used by 0 and 2 sessions in the
+   window. That is the honest state: **no evidence, no change** — it
+   accrues as readers click chips now that the boot records which one
+   opened. The one thing to watch is 🪨 at `changers = 1`: it clears
+   `minOpeners` easily and would take that single reader's whole layer
+   stack if `minChangers` were ever lowered.
+
+Q-N97. **THE LAYERS PANEL'S SECTION STATE IS NOT SAVED AND NOT IN THE
+    URL, AND THE KEYS AUTO-OPEN IS BLUNT.** (2026-12-08.) Shipped with
+    the five-dropdown panel, NOT fixed. Which of the five `<details>`
+    sections are open is session-only: a reload, a shared link or a
+    Cool-maps preset all come back with the defaults (Base map and
+    Overlays open, the other three closed), and there is no
+    `sections=` hash segment — deliberately so far, because a section
+    is a READING state, not a map state (the `overlay=`/`iso=`/
+    `delta=` segments describe what the map draws). The blunt half:
+    `overlayadd` opens Keys & legends for EVERY overlay, including the
+    ones that have no legend of their own (NASA Satellite, Facebook
+    Friendships, Human Transportation) — erring toward showing
+    information, but a reader who ticks three no-legend layers watches
+    the section pop open once and then collapses it again. A precise
+    fix needs a layer→legend mapping, which does not exist today (each
+    legend module mounts itself with no back-reference); either build
+    that mapping or accept the current heuristic. Also NOT persisted:
+    on touch-styled clients (`.leaflet-touch`, slider 68px) a
+    medium-length layer name still takes TWO lines at the 300px width —
+    the touch-target floor wins over the one-line layout on purpose.
+
+Q-N96. **THE PRESET CHIPS' TOOLTIPS ARE BUILT IN JAVASCRIPT, AND
+    JAVASCRIPT IS NOT TRANSLATED.** (2026-12-07.) Shipped with the
+    "Clear" label change, NOT fixed. `applyTranslations()` walks the
+    STATIC DOM once at load (`querySelectorAll('[data-i18n]')`), so
+    anything a script builds afterwards is English forever. The ✨ Cool
+    maps row is exactly that shape: `app.js` writes
+    `chip.title = p.name + " — " + p.desc` and
+    `aria-label = "Apply preset " + p.name` out of `map-presets.js`'s
+    own English strings, and the `✨ Cool maps` heading is a literal in
+    the source. A reader on `?lang=es` gets a Spanish bottom bar and an
+    English tooltip over a preset chip — the same class of gap the
+    bottom bar just closed, one layer up. Fixing it needs
+    `XyzoI18n.t()` called at chip-build time (≈10 presets × 2 strings ×
+    20 languages) or a re-apply pass after the presets mount; both are
+    a design call, not a typo, and the second one races the first paint.
+    **Also open, pre-existing and NOT touched today:** four
+    dictionaries (`de`, `fr`, `hi`, `ru`) are missing **24** keys that
+    `en.json` carries (`explore.title`, `panel.toggle`, `pin.hide`, …),
+    so those elements stay English in those languages — the three keys
+    added today are in all 20, so the "Clear" label itself is unaffected.
+    **Impact:** a partial translation that looks complete, because the
+    fallback is silent.
 
 Q-N82. **LEGACY READERS STILL DOWNLOAD THE PAYLOAD THEY CANNOT PARSE.**
     (2026-12-05.) The gate hides the map; it does not stop the ~700 KB
@@ -12542,9 +12984,9 @@ M4. **The image-proxy transient-TTL fix is committed but NOT live yet.**
    than invisible: `scripts/globe_audit.py` enumerates the toggles that
    DO exist and verifies each renders (21/21),
    `scripts/globe_handoff_check.py` round-trips a known view both ways
-   (6/6), `scripts/roundtrip_check.py` round-trips the two SETTINGS the
+   (6/6), `scripts/roundtrip_check.py` round-trips the SETTINGS the
    handoff was still losing — the markers and the magnetic field — and
-   checks the shared agonic ink in both views (**11/11**), and
+   checks the shared agonic ink in both views — and reads the globe's rendered PNG for the neon pixels (**14/14**), and
    `scripts/shared_link_parity.py` round-trips a WHOLE link
    — every overlay and every setting — and buckets what was lost.
 
@@ -12794,6 +13236,36 @@ Q-N43. **Firefox warns about the `zoom` property the text-size control
    a blob loaded before app.js would both free and make future slug
    entries free.
 
+Q-N90. **A BROWSER REQUEST AUDIT COUNTS THE SERVICE WORKER'S OWN
+    NETWORK LEG AS A SECOND FETCH.** (2026-12-07.) A Playwright
+    `page.on("request")` listener that matches on the URL sees **TWO**
+    requests for one logical `fetch()` of any `/api/` URL: the page's own
+    (`resource_type == "fetch"`) and the **service worker's** — because
+    `sw.js` answers `/api/` with `networkFirst()`, and `networkFirst()`
+    calls `fetch(request)` itself to reach the network. The browser
+    records that as a separate request with **`resource_type ==
+    "other"`**.
+
+    **It cost a real false alarm here**: `globe_markers_check.py`'s
+    *"exactly one fetch on re-enable"* went red (n=2) after this
+    session's globe changes, and looked exactly like a double-fetch bug
+    in the new code. **It is not.** MEASURED both ways:
+
+    - With the changes STASHED, the same count reads **2** (4/4 runs).
+    - The live page makes exactly **one** `window.fetch` — proved by
+      wrapping `window.fetch` and reading the stack: the single call is
+      `loadPins()`.
+
+    The audit now counts `resource_type == "fetch"` only: **18/18,
+    three runs in a row**.
+
+    **THE TRAP FOR THE NEXT AUDIT:** the service worker is not a
+    spectator — it is a second network client, and it is on EVERY `/api/`
+    URL. Any count of "how many times did the client ask the API?" must
+    either filter on `resource_type` or count the page's own
+    `window.fetch` calls. Otherwise the worker is silently multiplied
+    into every request count in the suite.
+
 Q-N88. **THE 2D <-> 3D ROUND TRIP STILL DROPS FOUR SMALLER SETTINGS — the
     overlays and the big ones now travel, these do not.** (2026-12-07.)
     The owner's report was "the same settings in both views", and the
@@ -12901,6 +13373,108 @@ Q-N89. **ONE FILE ON THIS BOX STILL HOLDS THE OLD CREDENTIAL — BY
     `logs/` and `~/backups/*.log` scrubbed, `/tmp` cleaned, live systemd
     units **0**. The only other holder is `api/.env`, mode **600** — which
     is where a database credential is supposed to live.
+
+Q-N91. **THIRD-PARTY OVERLAY LOADING IS NOT BUILT — the owner's
+    third ask (2026-12-07):** *"can we make it so people can put overlay
+    maps on top of ours if they want to add additional data."* Nothing
+    exists today: every layer on the map is a compile-time constant in
+    `WEATHER_OVERLAYS` (app.js:704), fed to the Leaflet layers dropdown
+    at boot. There is no drag-and-drop, no file input, no `?url=`
+    parameter, no GeoJSON import anywhere in `public_html/*.js`
+    (verified by search: zero hits for dropzone / FileReader /
+    `type="file"` / "import"). **THREE PHASES, IN RISK ORDER:**
+    **(1) XYZ/WMS tile URL — SAFE, and the one to build first.** Tiles
+    are `<img>` sources: no CORS header is needed, `Caddyfile` sets only
+    `frame-ancestors` so nothing blocks a third-party host, and the
+    service worker simply won't offline-cache a host absent from
+    `TILE_HOSTS` (sw.js:45 — a one-line addition). Needs: expose
+    `layersControl` (currently module-scoped, not on `window`), a new
+    hash segment so a shared link reproduces the layer (all four hash
+    readers carry `{slug, pct}` only and `getLayerSlug()` would mangle a
+    URL into garbage), and a fix to `applySavedStyle()` — its removal
+    half iterates `Object.keys(WEATHER_OVERLAYS)` and **removes every
+    layer not named in the style**, so a user layer is wiped by "↺
+    Clear" and every saved style unless carried explicitly.
+    `OverlayOpacity.mount()` matches overlay keys to `<label>` elements
+    **positionally**, so a dynamic row must append. **(2) LOCAL GeoJSON /
+    CSV UPLOAD — SAFE.** A file the reader drops never leaves the
+    browser, so there is no CORS and no SSRF surface at all.
+    **(3) GeoJSON BY URL — NOT SAFE AS SPEC'D.** `fetch()` needs the
+    third party to send `Access-Control-Allow-Origin`, and the usual
+    fix — a generic ``?url=`` proxy — is a **NEW SSRF SURFACE**: every
+    existing proxy here (`tileProxy`, `faoRiversProxy`, `tileMirror`,
+    `imageProxy`) builds its upstream URL **server-side from a
+    whitelist**, by explicit design (app.js:693-695). `api/src/lib/
+    ssrf.ts::safeFetch()` is the ready-made guard (DNS-resolves then
+    rejects any private answer, re-validates every redirect hop) if
+    this is built. **PANE:** free slots **372–378**; must stay **<
+    400** (the pin canvas), and `overlay-contracts.bun.test.js` scans
+    every `public_html/*.js` for **literal** pane-name/z pairs — a
+    pane created as `createPane("user" + i)` with a variable z is
+    invisible to the gate (a gap, not a pass). A canvas renderer must
+    be told its pane or it lands in `overlayPane` 400 and **swallows
+    every pointer event on the map**.
+
+Q-N92. **NO PUBLIC DATA / TERMS PAGE.** (2026-12-07.) `llms.txt`
+    now points readers at `https://xyzo.org/data/` for "Datasets,
+    licences and terms of use" — **that URL is the assets DIRECTORY and
+    answers 403** (directory listing is off). The licence text exists
+    in `docs/DATA_LICENSES.md` (repo-only) and per-dataset in each
+    `meta.json`, but there is no rendered page a browser can open, and
+    the repo has **no terms-of-service or privacy-policy document at
+    all** (`find . -iname "*privacy*" -o -iname "*terms*"` → zero
+    files). The honest fix is a page that reads the `meta.json` files
+    rather than restating them, so it cannot drift from what is
+    published. Until then `llms.txt` should link to a page that exists.
+
+Q-N93. **`GET /api/pins` AND `GET /api/pins/map` HAVE NO RATE
+    LIMITER.** (2026-12-07, found during the country-filter work.)
+    They are protected only by an in-RAM cache (`searchCache` 5 min /
+    `pinsCache` 20 s) and the 30 s `statement_timeout`. Every other
+    public read has one (`/api/agent/*` 60/min, `/api/locations/search`
+    60/min, `/api/weather/isobars` 240/min, SSE 100/min), and there is
+    **no global rate-limit middleware** in `server.ts`. The new
+    `country=`/`region=` filter makes a wide window CHEAPER (30-day:
+    58–69 s → ~3.6 s) but does not remove the exposure: a client that
+    skips `since` still buys a full-corpus scan per request. CORS `*`
+    on these two endpoints widens who can make that request from a
+    browser, which is why it is recorded here.
+
+Q-N94. **NO CONSUMER API-KEY TIER AND NO ToS.** (2026-12-07.) The
+    only auth mechanisms in the codebase are `X-Admin-Key` (14 route
+    files, role-gated) and `X-Internal-Key` (worker→API, fail-closed).
+    Neither applies to any read endpoint, so there is no way to offer a
+    paid or higher-volume tier, no per-key quota, and nothing that
+    states what a consumer may do with the data. `docs/DATA_LICENSES.md`
+    covers dataset licences (what WE may redistribute) but not API
+    terms (what a CALLER may do). The design question — open with CORS
+    `*` and a fair-use policy, vs. key-gated with a free tier — is
+    unresolved and is an owner decision, not an implementation gap.
+
+Q-N95. **A READER'S OWN OVERLAY IS NOT IN THE URL, AND CLEAR DOES NOT
+    REMOVE IT.** (2026-12-07, shipped with `custom-layer.js`.) Two
+    deliberate omissions, each recorded so the next person does not
+    rediscover them as bugs. **(1) NO HASH SEGMENT.** `getMapHash()`
+    writes an `overlay=` segment per `WEATHER_OVERLAYS` key, and a
+    reader's layer is deliberately NOT in that table — putting it there
+    would make `getMapHash()` slugify a tile URL into garbage and would
+    desynchronise `OverlayOpacity.mount()`'s positional key↔label
+    matching for every row after it. So a shared link reproduces our
+    overlays and not theirs; they persist through `localStorage`
+    (`xyzo.customLayers`) instead, which survives a reload but not a
+    different machine. A real fix needs a new hash segment read by
+    **all four** readers (`getMapHash` / `parseMapHash` /
+    `applyLayersFromParsedHash` / `map-presets.parseHash`), and it must
+    carry a tile URL compactly — a full GeoJSON cannot ride in a URL at
+    all, so that half would have to stay local. **(2) "↺ CLEAR" AND
+    SAVED STYLES DO NOT REMOVE A READER'S LAYER.** Both iterate
+    `Object.keys(WEATHER_OVERLAYS)`, and the reader's layer is not in
+    it. Arguably correct — "clear the map we gave you" is a different
+    promise from "delete your own data" — but a reader who expects one
+    clean map will be surprised, and there is no per-layer "remove all
+    mine" button. **(3) NO OPACITY SLIDER.** `OverlayOpacity.mount()`
+    matches positionally against `WEATHER_OVERLAYS`, so a reader's row
+    gets no slider; a tile at full opacity can bury the pins beneath it.
 
 ## Contributing
 

@@ -30,8 +30,18 @@
 (function () {
   "use strict";
 
-  const V = "202612061923";
+  const V = "202612081849";
   const q = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + V;
+
+  // The hash AS IT ARRIVED, captured before MapLibre can touch it.
+  //
+  // It is read by two boot decisions that must be known SYNCHRONOUSLY:
+  // the markers state (the first "load" handler decides whether to
+  // fetch the pins at all) and the magnetic field (the hash writer must
+  // not publish the DEFAULT field before the link's field has been
+  // read). Both are pure string reads of the URL, so they happen here
+  // — at module scope — rather than after an await.
+  const RAW_HASH = location.hash || "";
 
   // field-bake.js owns the canonical Web-Mercator bake and the ramp.
   // It is loaded by globe.html BEFORE this file. Without it the three
@@ -1484,9 +1494,67 @@
   // mag-layer.js cannot come along — and reading the published table
   // instead of keeping a second one is the only way the two views can
   // never disagree about what a field IS.
+  //
+  // The magnetic chart's COMPONENT and MODE, from a shared link:
+  // magfield=d:main.
+  //
+  // The flat map persists its choice in "xyzo.magComponent" /
+  // "xyzo.magMode"; the globe persisted its own copy inside
+  // "xyzo.globe.settings". The two stores could never see each other,
+  // so a reader who set "Total force" in 2D opened the globe on
+  // DECLINATION — a different chart on the same map — and a reader who
+  // set a field in 3D found the 2D map drawing something else.
+  //
+  // The link carries it, like the isobar step and the basin level: a
+  // shared link must mean the same thing in both views.
+  //
+  // It is read HERE, at module scope, because the hash writer runs on
+  // the first moveend and it must publish the field the globe is
+  // DRAWING — not the default one it happened to start with. Reading
+  // it after the meta.json fetch (as the loader used to) meant the
+  // writer could win the race and stamp "d:main" into a link that had
+  // asked for "f:sv".
+  function magFieldFromHash(raw) {
+    try {
+      const h = String(raw || "").replace(/^#/, "");
+      const part = h.split("/").find((p) => p.indexOf("magfield=") === 0);
+      if (!part) return null;
+      const m = part.slice(9).match(/^([a-z]+):([a-z]+)$/);
+      if (!m) return null;
+      return { component: m[1], mode: m[2] };
+    } catch (_) {
+      return null;
+    }
+  }
+  const LINK_MAG_FIELD = magFieldFromHash(RAW_HASH);
+
+  // The FLAT MAP'S OWN store keys — the shared source of truth, the
+  // same pattern the soil property follows ("xyzo.soilProp"). The globe
+  // WRITES these back when the reader picks a field in 3D, so a choice
+  // made in either view is the choice BOTH draw.
+  //
+  // The keys are mag-layer.js's own (COMP_STORE_KEY / MODE_STORE_KEY),
+  // mirrored by name here because mag-layer.js needs a Leaflet map to
+  // load and the globe is a separate page. The names are pinned by a
+  // test so the two copies cannot drift.
+  const MAG_COMP_STORE_KEY = "xyzo.magComponent";
+  const MAG_MODE_STORE_KEY = "xyzo.magMode";
+  function magSharedStore() {
+    try {
+      const c = localStorage.getItem(MAG_COMP_STORE_KEY);
+      const m = localStorage.getItem(MAG_MODE_STORE_KEY);
+      if (!c || !m) return null;
+      return { component: c, mode: m };
+    } catch (_) {
+      return null;
+    }
+  }
+
   const magState = {
     meta: null,
-    view: { component: "d", mode: "main" },
+    view: LINK_MAG_FIELD
+      ? { component: LINK_MAG_FIELD.component, mode: LINK_MAG_FIELD.mode }
+      : { component: "d", mode: "main" },
     planes: {},        // field key -> Int16Array
     planePromises: {},
     mask: null,
@@ -1766,8 +1834,36 @@
         rampExpr.push(st.c, "rgb(" + r + "," + g + "," + b + ")");
       }
       if (map.getLayer("mag-lines") && (field.ramp || []).length) {
-        map.setPaintProperty("mag-lines", "line-color",
-          ["case", ["==", ["get", "level"], 0], "rgb(102,242,255)", rampExpr]);
+        // The AGONIC line — magnetic DECLINATION zero — wears an INK,
+        // not a ramp colour, for the reason NOAA's own historical
+        // declination chart uses neon green there: it is the ONE line a
+        // reader is hunting for, and a landmark must be findable at a
+        // glance among hundreds of contours.
+        //
+        // It is an ink and NOT a ramp stop: the WASH ramp has to stay
+        // green-free (a neon-green PLATEAU reads as "green on both
+        // sides of zero", and the ΔD wash — whose plateau covers half
+        // the globe — made the map look like a green ball). A ramp is a
+        // FIELD; one stroke can carry a landmark.
+        //
+        // The ink comes from ramp-styles.js, the same place the flat
+        // map's mag-layer.js reads it, so the two views cannot answer
+        // "what colour is the agonic line?" differently.
+        //
+        // ONLY the agonic line is green. The aclinic line (inclination
+        // zero) and the no-change line (declination-rate zero) are
+        // landmarks of DIFFERENT fields, and green on this chart means
+        // one thing: "declination is zero here". The other two keep the
+        // zero glow they always had.
+        const R = window.RampStyles;
+        const agonicInk = (R && R.MAG_AGONIC_INK) || null;
+        const colourExpr = agonicInk
+          ? ["case",
+             ["==", ["get", "special"], "agonic"], agonicInk,
+             ["==", ["get", "level"], 0], "rgb(102,242,255)",
+             rampExpr]
+          : ["case", ["==", ["get", "level"], 0], "rgb(102,242,255)", rampExpr];
+        map.setPaintProperty("mag-lines", "line-color", colourExpr);
       }
     }
 
@@ -1804,7 +1900,26 @@
       });
       if (!meta || !meta.fields) return;
       magState.meta = meta;
-      const saved = settings.magView;
+      // The LINK wins over this globe's own stored view — the same
+      // order the basin level and the isobar step follow. The globe's
+      // own copy is the fallback for a reader who has only ever used
+      // 3D.
+      //
+      // LINK_MAG_FIELD was read at module scope, so magState.view is
+      // ALREADY the link's field by the time the hash writer first
+      // runs; this assignment is the fallback for a reader with no
+      // link (their own stored view).
+      // The LINK wins, then the FLAT MAP'S OWN store, then this globe's
+      // own copy.
+      //
+      // The flat map's keys ("xyzo.magComponent" / "xyzo.magMode") are
+      // the shared source of truth — the same pattern the soil property
+      // follows ("xyzo.soilProp"), and the same reason: two stores
+      // cannot see each other, so a reader who set "Total force" in 2D
+      // opened the globe on DECLINATION — a different chart on the
+      // same map.
+      const shared = magSharedStore();
+      const saved = LINK_MAG_FIELD || shared || settings.magView;
       if (saved && typeof saved.component === "string" && typeof saved.mode === "string") {
         magState.view = { component: saved.component, mode: saved.mode };
       }
@@ -1849,6 +1964,20 @@
       if (!magFieldKey()) return;
       settings.magView = { component: magState.view.component, mode: magState.view.mode };
       saveSettings(settings);
+      // A field chosen in 3D becomes the 2D choice — the same rule the
+      // soil property follows (globe.js writes "xyzo.soilProp" back so
+      // the flat map picks it up). The keys are the flat map's own
+      // ("xyzo.magComponent" / "xyzo.magMode", mag-layer.js), so the
+      // two views share ONE store instead of two that cannot see each
+      // other.
+      //
+      // The link carries the field too (magfield=), so this is what
+      // makes a 3D choice survive a trip to 2D and BACK — the link
+      // carries it, and the store carries it between visits.
+      try {
+        localStorage.setItem(MAG_COMP_STORE_KEY, magState.view.component);
+        localStorage.setItem(MAG_MODE_STORE_KEY, magState.view.mode);
+      } catch (_) { /* private mode */ }
       renderMagSelector();
       renderMagField();
     };
@@ -2036,6 +2165,49 @@
   });
 
   // ── pin popup ─────────────────────────────────────────────────────────
+  //
+  // The link to the flat map must carry the VIEW, not just the pin's
+  // coordinates. It used to be a hard-coded
+  // "https://xyzo.org/#lat,lng,8/pin=id" — so a reader who set up a
+  // magnetic chart in 3D and clicked a story arrived at a bare flat map
+  // with every overlay gone.
+  //
+  // It goes through the SAME bridge the "Back to the map" button uses
+  // (XYZO_HANDOFF.flatHref), so the two ways home cannot disagree: the
+  // overlays are translated to the flat map's own vocabulary, the
+  // overlays the globe could not draw are carried home, and the pin's
+  // own coordinates and id are put on top.
+  function flatPinHref(lng, lat, pinId) {
+    const fallback =
+      "https://xyzo.org/#" +
+      Number(lat).toFixed(4) + "," + Number(lng).toFixed(4) + ",8/pin=" +
+      encodeURIComponent(pinId);
+    try {
+      if (!window.XYZO_HANDOFF || typeof window.XYZO_HANDOFF.flatHref !== "function") {
+        return fallback;
+      }
+      // FLUSH first: writeGlobeHash() is debounced by 250 ms, so a
+      // reader who toggled a layer and immediately clicked a story
+      // would otherwise be handed the PREVIOUS view.
+      applyGlobeHash();
+      const href = window.XYZO_HANDOFF.flatHref(location.hash, INCOMING_HASH);
+      // href looks like "/#lat,lng,zoom/part/part" — replace the head
+      // with the PIN's position and add the pin segment.
+      const hashAt = String(href).indexOf("#");
+      if (hashAt < 0) return fallback;
+      const head = String(href).slice(0, hashAt);
+      const parts = String(href).slice(hashAt + 1).split("/");
+      parts[0] = Number(lat).toFixed(4) + "," + Number(lng).toFixed(4) + ",8";
+      // A pin= segment may already be there (the carried hash may have
+      // carried one); exactly one must survive.
+      const kept = parts.filter((x, i) => i === 0 || x.indexOf("pin=") !== 0);
+      kept.push("pin=" + encodeURIComponent(pinId));
+      return head + "#" + kept.join("/");
+    } catch (_) {
+      return fallback;
+    }
+  }
+
   function wirePinPopup() {
   map.on("click", "pins", (e) => {
     const f = e.features && e.features[0];
@@ -2044,11 +2216,10 @@
     const esc = (s) => String(s == null ? "" : s)
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-    const link =
-      "https://xyzo.org/#" +
-      f.geometry.coordinates[1].toFixed(4) + "," +
-      f.geometry.coordinates[0].toFixed(4) + ",8/pin=" +
-      encodeURIComponent(p.id);
+    const link = flatPinHref(
+      f.geometry.coordinates[0],
+      f.geometry.coordinates[1],
+      p.id);
     const popup = new maplibregl.Popup({ offset: 10, closeButton: true })
       .setLngLat(f.geometry.coordinates)
       .setHTML(
@@ -2904,7 +3075,7 @@
   // `hashConsumed` closes the write side. Without the gate, capturing
   // alone would still lose: the writer fires first and the reader then
   // sees its own overwritten value.
-  const INCOMING_HASH = location.hash || "";
+  const INCOMING_HASH = RAW_HASH;
   let hashConsumed = false;
 
   // The MARKERS state must be known BEFORE loadPins() runs: the first
@@ -2939,7 +3110,12 @@
   // thickness chips: the globe draws these rivers, so its writer owns
   // the segment and the carried copy must not fight the live one (the
   // same reason "basins=" is here).
-  const GLOBE_OWNED_PREFIXES = ["overlay=", "proj=", "iso=", "isoSrc=", "basins=", "markers=", "riverwidth="];
+  // "magfield=" joins this list on 2026-12-07: the globe writes the
+  // magnetic chart's component and mode itself (it reads the link's
+  // value and then writes its LIVE one), so the carried copy from the
+  // incoming hash must not fight it — and without the exemption the
+  // globe's own hash would carry BOTH, the segment twice.
+  const GLOBE_OWNED_PREFIXES = ["overlay=", "proj=", "iso=", "isoSrc=", "basins=", "markers=", "riverwidth=", "magfield="];
   function flatOnlyParts(raw) {
     const parts = String(raw || "").replace(/^#/, "").split("/").slice(1);
     const out = [];
@@ -2994,6 +3170,19 @@
       // POPULATION it draws. The flat map writes `basins=<level>`; this
       // is the same segment, and "basins=" is in GLOBE_OWNED_PREFIXES
       // so the carried copy cannot fight the live one.
+      // The magnetic chart's COMPONENT and MODE — the same segment
+      // the flat map writes, so a link means the same chart in both
+      // views. It decides WHICH FIELD is drawn (D/F/H/I × main field /
+      // change per year), so a reader who set "Total force" in 2D
+      // opened the globe on Declination without it.
+      //
+      // Written only when the magnetic overlay is ON — a setting that
+      // describes something not on screen says nothing.
+      const magStateHere = overlayState["mag"];
+      if (magStateHere && magStateHere.enabled && magState.view) {
+        h += `/magfield=${encodeURIComponent(magState.view.component)}:` +
+             `${encodeURIComponent(magState.view.mode)}`;
+      }
       const basinState = overlayState["basins"];
       if (basinState && basinState.enabled && basinLevelInUse) {
         // The SCHEME and the WEIGHT ride the same segment as on the

@@ -27,6 +27,9 @@
 
   "explore.button": "অন্বেষণ",
   "explore.title": "এই এলাকায় সংবাদ উৎস আবিষ্কার করুন",
+  "default_map.button": "পরিষ্কার করুন",
+  "default_map.title": "মানচিত্র পরিষ্কার করুন — স্যাটেলাইট দৃশ্য়، স্তর ছাড়া",
+  "default_map.menu": "ডিফল্ট মানচিত্র",
 
   "location.placeholder": "শহর, ঠিকানা, দেশ…",
   "location.use_my": "ব্রাউজারের অবস্থান ব্যবহার করুন",

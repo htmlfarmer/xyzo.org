@@ -647,6 +647,29 @@
     return "rgb(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + ")";
   }
 
+  // The AGONIC line — where magnetic DECLINATION is zero — wears an
+  // INK rather than a ramp colour, for the reason NOAA's own
+  // historical-declination chart uses neon green there: it is the ONE
+  // line a reader is hunting for, and a landmark must be findable at a
+  // glance among hundreds of contours.
+  //
+  // It is an ink and NOT a ramp stop, and that distinction is the whole
+  // point. The WASH ramp has to stay green-free (a neon-green PLATEAU
+  // in a diverging ramp reads as "green on both sides of zero", and the
+  // ΔD wash — whose plateau covers half the globe — made the map look
+  // like a green ball). A ramp is a FIELD and cannot afford to mean
+  // something special; one stroke can.
+  //
+  // The ink is shared with the 3D globe through ramp-styles.js, so the
+  // two views cannot answer "what colour is the agonic line?"
+  // differently. Null means "the shared module is not here" and the line
+  // falls back to the ramp's zero glow — the old behaviour, never a
+  // crash and never a second copy of the hex.
+  function agonicInk() {
+    const R = window.RampStyles;
+    return (R && R.MAG_AGONIC_INK) ? R.MAG_AGONIC_INK : null;
+  }
+
   function styleFor(feature) {
     const p = (feature && feature.properties) || {};
     const special = p.special;
@@ -660,8 +683,13 @@
     if (minor && zoom < 4) {
       return { color: "#111827", weight: 0, opacity: 0, interactive: false };
     }
+    // ONLY the agonic line is green. The aclinic line (inclination
+    // zero) and the no-change line (declination-rate zero) are
+    // landmarks of DIFFERENT fields, and green on this chart means one
+    // thing: "declination is zero here".
+    const ink = special === "agonic" ? agonicInk() : null;
     const base = {
-      color: lineColorFor(Number(p.level), special ? 0.2 : 0.35),
+      color: ink || lineColorFor(Number(p.level), special ? 0.2 : 0.35),
       weight: special ? 2.6 : minor ? 0.6 : 1.2,
       opacity: (special ? 1 : minor ? 0.5 : 0.8) * state.opacity,
       interactive: false,
@@ -711,11 +739,28 @@
 
   function labelFor(feature) {
     const p = (feature && feature.properties) || {};
+    // THE AGONIC LINE IS NOT LABELLED.
+    //
+    // Owner, 2026-12-07: *"please dont lable anything 'agonic' it just
+    // makes the map worse"*. The word was printed on the map as a
+    // permanent tooltip, and it made the chart busier without telling
+    // the reader anything the NEON GREEN line does not already say: on
+    // this chart green means one thing — declination is zero here.
+    //
+    // The LINE stays. Only the word goes.
+    //
+    // It is checked BEFORE p.label, because the published GeoJSON
+    // carries "label": "Agonic" — a check after it would never fire.
+    // That also means the published file needs no rebuild: the client
+    // decides the presentation, and the data stays honest about what
+    // the line IS.
+    if (p.special === "agonic") return null;
     if (p.label) return p.label;
     const lvl = p.level;
     if (lvl == null) return null;
     if (p.kind === "isogonic") {
-      if (Math.abs(lvl) < 1e-9) return "Agonic";
+      // The zero line is not labelled either — see labelFor()'s note.
+      if (Math.abs(lvl) < 1e-9) return null;
       return Math.abs(lvl) + "°" + (lvl > 0 ? "E" : "W");
     }
     if (p.kind === "isoporic") {
@@ -917,14 +962,24 @@
   // line family, a new plane for the wash, a new ramp for the legend —
   // and the wash's bake has to be dropped or it keeps painting the old
   // field.
-  function setView(component, mode) {
+  // opts.persist === false applies the choice WITHOUT writing the
+  // reader's stored preference — the rule every other layer follows for
+  // a shared link: A LINK IS A VIEW, NOT A SETTINGS CHANGE.
+  //
+  // The magnetic component/mode travels in the URL (magfield=), so the
+  // 3D globe can be told which field the 2D map was drawing — and a
+  // link must not quietly rewrite what the reader chose for THEMSELVES.
+  function setView(component, mode, opts) {
+    const persist = !(opts && opts.persist === false);
     const wantComp = COMPONENTS[component] ? component : state.component;
     const wantMode = MODES[mode] ? mode : state.mode;
     if (wantComp === state.component && wantMode === state.mode) return;
     state.component = wantComp;
     state.mode = wantMode;
-    storageSet(COMP_STORE_KEY, wantComp);
-    storageSet(MODE_STORE_KEY, wantMode);
+    if (persist) {
+      storageSet(COMP_STORE_KEY, wantComp);
+      storageSet(MODE_STORE_KEY, wantMode);
+    }
     state.bake = null;
     state.bakeKey = null;
     state.lut = null;
@@ -950,12 +1005,26 @@
     hideProbe();
   }
 
+  //
+  // The field is part of the map's identity, so the LINK has to carry
+  // it: the flat map writes "magfield=<component>:<mode>" and the
+  // globe reads the same segment. Without this a reader who picked
+  // "Total force" and shared their map sent a link that opened on
+  // Declination.
+  //
+  // It is announced from the CHIP CLICKS, not from setView(): setView
+  // is also how a LINK applies its field, and announcing there would
+  // rewrite the URL before the overlay was enabled — the hash writer
+  // only carries "magfield=" while the magnetic layer is ON, so the
+  // segment would be dropped from the very link that set it.
   function setComponent(key) {
     setView(key, state.mode);
+    notifyChange();
   }
 
   function setMode(mode) {
     setView(state.component, mode);
+    notifyChange();
   }
 
   // ── legend ────────────────────────────────────────────────────────────
@@ -1526,6 +1595,9 @@
     setComponent: setComponent,
     setMode: setMode,
     setView: setView,
+    // The field currently drawn, so the URL can carry it between the
+    // two views. See the setView() comment above.
+    getView: () => ({ component: state.component, mode: state.mode }),
     setWash: setWash,
     setProbeMode: (on) => {
       state.probeMode = !!on;

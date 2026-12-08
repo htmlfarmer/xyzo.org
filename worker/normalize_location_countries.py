@@ -127,7 +127,23 @@ EXTRA_NAMES = {
     "абхазия - аԥсны": "GE",
     "хуссар ирыстон - южная осетия": "GE",
     "rạch cái bác / ទន្លេរទី": "KH",
+    # The last 6 distinct values left after the 2026-12-07 pass — every
+    # one of them is an endonym or a compound label Nominatim returns.
+    # Without them the country filter silently drops those stories.
+    "ṃajeḷ": "MT",
+    "kūki ʻāirani": "CK",
+    "islas malvinas": "FK",
+    "schweiz / suisse / svizzera / svizra": "CH",
+    "schweiz;suisse;svizzera;svizra": "CH",
+    "belau": "PW",
+    "república árabe saharaui democrática الجمهورية العربية الصحراوية الديمقراطية": "EH",
+    "ព្រះរាជាណាចក្រកម្ពុជា": "KH",
 }
+
+# Zero-width and bidi-control characters Nominatim embeds in some names
+# ("Cambodia" arrives as "\u200b" between two Khmer words). They break
+# every exact-match lookup above, so strip them BEFORE matching.
+INVISIBLE_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
 
 # Names that are regions/organisations, never a country.
 REGIONAL_NAMES = {
@@ -146,7 +162,7 @@ def _norm_code(value) -> str | None:
     """Return a 2-letter ISO code for `value`, or None."""
     if value is None:
         return None
-    raw = str(value).strip()
+    raw = INVISIBLE_RE.sub("", str(value)).strip()
     if not raw:
         return None
     if len(raw) == 2 and raw.isalpha() and raw.isupper():

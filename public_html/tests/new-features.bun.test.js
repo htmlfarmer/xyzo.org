@@ -278,12 +278,20 @@ describe("the default map", () => {
     // starting map on 'first load' for normal 'fast computer' users
     // something like this.. or if they click [the 🌍 Earth portrait
     // chip]"* — with their link.
+    //
+    // THE OVERLAY LIST WAS REDUCED 2026-12-07 (fourteen → five) on the
+    // owner's later word that *"we are adding too many overlays"* — see
+    // map-presets.js for the evidence and the reduction. Everything
+    // that was the owner's VIEW rather than their layer stack is still
+    // there, byte for byte: the centre, the zoom, the pin density and
+    // all four style segments. Those are asserted here so a future
+    // change to the list cannot quietly take the map somewhere else.
     expect(presetsJs).toContain(
-      "#2.1967,16.8750,3/density=max/overlay=wind-gfs@100,basins@100," +
-      "koppen@100,soil-soilgrids@65,rivers@100,cropland-esa@50," +
-      "population-density-worldpop-1-km@25,land-cover-esa@60,isobars@100," +
-      "soil-type-hwsd-v2-2@30,wind-speed-gfs@30,tectonic-faults-usgs@100," +
-      "nasa-rain@30,etopo@55/iso=0.25:pressure/isoSrc=gfs/wind=particles:speed");
+      "#2.1967,16.8750,3/density=max/overlay=wind-gfs@100,isobars@100," +
+      "koppen@55,etopo@45,population-density-worldpop-1-km@25" +
+      "/iso=0.25:pressure/isoSrc=gfs/wind=particles:speed");
+    // …and the owner's own centre, zoom and density.
+    expect(presetsJs).toContain("#2.1967,16.8750,3/density=max/overlay=");
   });
 
   test("every overlay in it resolves to a real layer", () => {

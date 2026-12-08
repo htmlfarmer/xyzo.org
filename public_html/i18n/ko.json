@@ -27,6 +27,9 @@
 
   "explore.button": "탐색",
   "explore.title": "이 지역의 뉴스 소스 찾기",
+  "default_map.button": "지우기",
+  "default_map.title": "지도 지우기 — 위성 보기, 오버엔에 없음",
+  "default_map.menu": "기본 지도",
 
   "location.placeholder": "도시, 주소, 국가…",
   "location.use_my": "브라우저 위치 사용",

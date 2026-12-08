@@ -339,25 +339,36 @@
   // view."* That is exactly bootPlan()'s precedence, so all that changed
   // was this hash.
   //
-  // Superseded 2026-11-08 by the map they pasted — the hash below is
-  // now THEIRS, verbatim, FIFTEEN overlays deep: the wind animation over
-  // the wind SPEED field, the pressure lines at 0.25 hPa off GFS, the
-  // land's own systems (climate, soil, soil TYPE, population, cropland,
-  // land cover, relief), the rivers and the basins, the tectonic faults
-  // and the NASA rain.
+  // HISTORY OF THIS LIST, because it has been rewritten three times
+  // and the reasons are the only thing that stops the next rewrite
+  // from being a guess:
   //
-  // WHAT CHANGED AGAINST 2026-11-04, and why each half matters:
-  //   · the GEOLOGY and the LIVE OCEAN CURRENTS are GONE — the currents
-  //     are a 2014 altimetry field the README calls "NOT live", so a
-  //     showcase map has no business opening on it;
-  //   · the SOIL TYPE (HWSD), the RELIEF (ETOPO) and the TECTONIC
-  //     FAULTS came in, with the wind SPEED field under the animation;
-  //   · the ISOBARS went from 1 hPa to 0.25 hPa off GFS — the finest
-  //     the chip ladder offers — and the wind from "colourful" to the
-  //     published "by speed" ramp;
-  //   · the heavy washes came UP (Köppen 20 → 100, soil 20 → 65, land
-  //     cover 15 → 60, population 20 → 25) because this map is read as
-  //     a PORTRAIT OF THE LAND, not as a wind chart.
+  //   2026-11-04  the original set — geology, the (2014) ocean
+  //               currents, the isobars at 1 hPa.
+  //   2026-11-08  the owner's OWN map, pasted verbatim: FOURTEEN
+  //               overlays. Geology and the currents out (a 2014
+  //               altimetry field has no business in a showcase), the
+  //               soil TYPE, the relief and the tectonic faults in,
+  //               isobars to 0.25 hPa off GFS, the wind on the
+  //               published speed ramp, the heavy washes raised
+  //               (Köppen 20 → 100, soil 20 → 65, land cover 15 → 60)
+  //               because the map is read as a PORTRAIT OF THE LAND.
+  //   2026-12-07  REDUCED TO FIVE on the owner's word that *"we are
+  //               adding too many overlays"*, with the usage table
+  //               behind it: 57 % of sessions sat at exactly the
+  //               shipped count untouched while 19 % had stripped the
+  //               map to one or two layers. The five keep what the
+  //               NAME promises (wind, pressure, climate, relief,
+  //               people); the other nine are what tunePresets() adds
+  //               back on evidence. The opacities came down with the
+  //               count — they had been tuned for a fourteen-layer
+  //               stack, where a Köppen wash at 100 % sat under nine
+  //               other things.
+  //
+  // WHAT DOES NOT CHANGE BETWEEN REWRITES: the centre, the zoom, the
+  // density and the four style segments (iso=, isoSrc=, wind=). Those
+  // are the owner's VIEW, not their layer stack, and they have been
+  // byte-stable since 2026-11-08.
   //
   // ZOOM 3, not a closer one: the guard test requires every cool map to
   // be a GLOBAL view (zoom ≤ 3), and this hash is already zoom 3, so
@@ -365,120 +376,107 @@
   // world's wind, not a third of it.
   const PRESETS = [
     {
-      // Owner's showcase (2026-11-08) — THEIR map, verbatim. Fifteen
-      // overlays: the wind pair (animation + the speed field it sits
-      // on), the isobars at 0.25 hPa off GFS, the land's own systems
-      // (climate, soil, soil TYPE, population, cropland, land cover,
-      // relief), the rivers and the basins, the faults and the rain.
-      // Hash kept verbatim so it is a real, shareable app hash like
-      // every other preset.
+      // 🌍 EARTH PORTRAIT — the first-visit showcase (COOL_ID.high).
       //
-      // `population-density-worldpop-1-km`, `soil-type-hwsd-v2-2` and
-      // `tectonic-faults-usgs` are NOT explicit LAYER_SLUGS keys (see
-      // the population preset's note): they resolve through
-      // getLayerSlug()'s EXACT comparison against the module's
-      // LAYER_NAME — deterministic, not a substring scan.
+      // REDUCED 2026-12-07 from FOURTEEN overlays to five, on the
+      // owner's word: *"i think we are adding too many overlays"*, and
+      // on the evidence behind it — 57 % of sessions sat at exactly the
+      // shipped count without touching it, while 19 % of sessions had
+      // stripped the map down to ONE or TWO layers. A showcase that a
+      // fifth of readers immediately dismantle is a showcase with too
+      // much in it.
+      //
+      // The five are what the name promises: the WIND over the world,
+      // the PRESSURE beneath it, the CLIMATE and the RELIEF of the
+      // land, and where the people are. Everything else — soil type,
+      // faults, rain, the second river network, land cover — is what
+      // tunePresets() adds back when readers actually reach for it,
+      // bounded by the measured budget rather than by this list.
+      //
+      // The opacities came DOWN with the count. They were tuned for a
+      // fourteen-layer stack, where a Köppen wash at 100 % sat under
+      // nine other things; over five layers the same 100 % is a flat
+      // climate map that hides the satellite underneath it.
+      //
+      // ZOOM 3 — every Cool map is a GLOBAL view (owner rule,
+      // 2026-11-01), and the centre is the owner's own Gulf of Guinea
+      // view, where the Congo basin's rivers, the equatorial rain and
+      // the continental shelf's faults all show at once.
       id: "portrait", tier: "high", name: "🌍 Earth portrait", icon: "🌍",
-      desc: "The wind over the world — climate, soil, population, land cover, relief, faults and the pressure lines beneath it",
-      // Owner spec 2026-11-08 — the map they pasted, VERBATIM:
-      //   https://xyzo.org/#2.1967,16.8750,3/density=max/overlay=wind-gfs@100,
-      //   basins@100,koppen@100,soil-soilgrids@65,rivers@100,cropland-esa@50,
-      //   population-density-worldpop-1-km@25,land-cover-esa@60,isobars@100,
-      //   soil-type-hwsd-v2-2@30,wind-speed-gfs@30,tectonic-faults-usgs@100,
-      //   nasa-rain@30,etopo@55/iso=0.25:pressure/isoSrc=gfs/wind=particles:speed
-      //
-      // The centre is 2.20 N, 16.88 E — the Gulf of Guinea, where the
-      // Congo basin's rivers, the equatorial rain and the continental
-      // shelf's faults all show at once.
-      hash: "#2.1967,16.8750,3/density=max/overlay=wind-gfs@100,basins@100,koppen@100,soil-soilgrids@65,rivers@100,cropland-esa@50,population-density-worldpop-1-km@25,land-cover-esa@60,isobars@100,soil-type-hwsd-v2-2@30,wind-speed-gfs@30,tectonic-faults-usgs@100,nasa-rain@30,etopo@55/iso=0.25:pressure/isoSrc=gfs/wind=particles:speed",
+      desc: "The wind over the world — climate, relief and the pressure lines beneath it",
+      hash: "#2.1967,16.8750,3/density=max/overlay=wind-gfs@100,isobars@100,koppen@55,etopo@45,population-density-worldpop-1-km@25/iso=0.25:pressure/isoSrc=gfs/wind=particles:speed",
     },
     {
-      // Owner's own favourite (2026-11-01) — the map they pasted as
-      // "a population overlay default". Nine overlays on a LIGHT base:
-      // population density over soil, cropland, land cover, climate and
-      // relief, tied together by basins and rivers. Hash kept verbatim
-      // so it is a real, shareable app hash like every other preset.
-      //
-      // Its slug (`population-density-worldpop-1-km`) is NOT an explicit
-      // LAYER_SLUGS key: that table lives in app.js, which sits at
-      // 849,992 bytes against the 850,000 runaway ceiling (10 bytes of
-      // headroom at the time of writing) — adding it would fail CI for a
-      // reason unrelated to the change. It instead resolves through
-      // getLayerSlug()'s EXACT comparison against the module's
-      // LAYER_NAME, which is deterministic (see the test that pins it),
-      // not the substring scan the explicit-key rule exists to avoid.
-      // The layer registers through generic-layers.js for the same
-      // byte-ceiling reason.
+      // Reduced 2026-12-07 from nine overlays to three. The nine were
+      // the showcase's context layers wearing a different name — eight
+      // of them appeared in 🌍 Earth portrait too, which is why the
+      // two chips were indistinguishable in the data.
       id: "population", tier: "high", name: "👥 Where people live", icon: "👥",
-      desc: "Population density over soil, cropland, climate, relief and rivers",
-      hash: "#14.0087,14.9414,3/density=max/base=light/overlay=soil-soilgrids@45,population-density-worldpop-1-km@100,isobars@100,cropland-esa@45,koppen@30,basins@100,rivers@100,land-cover-esa@10,etopo@30",
+      desc: "Population density over cropland and soil",
+      hash: "#14.0087,14.9414,3/density=max/base=light/overlay=population-density-worldpop-1-km@100,cropland-esa@45,soil-soilgrids@45",
     },
     {
-      // Owner's wind map (2026-11-03). The wind animation over the wind
-      // SPEED field — the speed wash is the ground the streaks lie on
-      // and the two together are the whole picture — with the isobars
-      // at their finest (iso=1) for the pressure pattern under it, and
-      // relief, climate and the basins for the land itself.
+      // Reduced 2026-12-07 from six to three. The three are the whole
+      // point of the chip — the animation, the speed field it lies on,
+      // and the pressure pattern underneath. Basins, climate and
+      // relief were context, and context is what the budget is for.
       //
-      // The wind's STYLE and COLOUR travel in the hash too
-      // (`wind=flow:colourful`): a curated wind map that rendered
-      // differently on every reader would not be a curated wind map.
-      //
-      // Zoom 3, like every other chip — "cool maps are GLOBAL views,
-      // never zoomed in" (owner rule, 2026-11-01). The centre is the
-      // owner's own South Atlantic view, pulled back to the global zoom
-      // the rule asks for.
+      // Zoom 3, the owner's own South Atlantic view pulled back to the
+      // global zoom the rule asks for.
       id: "wind", tier: "high", name: "🌬️ Wind map", icon: "🌬️",
-      desc: "Wind over the speed field, with isobars, relief and climate",
-      hash: "#23.1202,-34.1895,3/density=max/overlay=basins@100,wind-speed-gfs@35,wind-gfs@100,koppen@25,etopo@20,isobars@100/iso=1/wind=flow:colourful",
+      desc: "Wind over its own speed field, with the pressure lines beneath",
+      hash: "#23.1202,-34.1895,3/density=max/overlay=wind-gfs@100,wind-speed-gfs@35,isobars@100/iso=1/wind=flow:colourful",
     },
     {
+      // Reduced 2026-12-07 from five to three: the street base is the
+      // preset, so only the layers that change how the streets READ
+      // stay — the relief under them and the land on them.
       id: "street", tier: "high", name: "🛣️ Street mode", icon: "🛣️",
-      desc: "Street map under relief, soil, cropland, land cover and a light climate wash",
-      hash: "#30.2211,-22.3242,3/density=max/base=street/overlay=etopo@45,soil-soilgrids@30,cropland-esa@45,land-cover-esa@20,koppen@5",
+      desc: "Street map under relief, cropland and land cover",
+      hash: "#30.2211,-22.3242,3/density=max/base=street/overlay=etopo@45,cropland-esa@45,land-cover-esa@20",
     },
     {
-      // Owner's fuller weather view (2026-11-01) — replaces the original
-      // four-layer storm chip. Eleven overlays: the GFS trio plus
-      // lightning, NASA rain and satellite, a Köppen wash, moisture
-      // transport, and the terrain pair (rivers, basins) for context.
-      // Two of its slugs (moisture-transport-ivt,
-      // convective-instability-cape) reach LAYER_NAME through the
-      // field-layer factory's `layerName:` argument rather than a
-      // direct declaration — see the test's slug scan.
+      // Reduced 2026-12-07 from eleven to five. The moisture-transport
+      // and instability fields were dropped on the evidence: four
+      // sessions in thirty days carried either of them, against six
+      // for lightning and seven for temperature — nobody was opening
+      // them, so they were weight on every storm watch.
       id: "storm", tier: "high", name: "⛈️ Storm watch", icon: "⛈️",
-      desc: "Temperature, wind, lightning, rain, moisture transport and instability",
-      hash: "#3.4257,15.9961,3/density=high/overlay=temperature@30,wind-gfs@100,lightning@60,isobars@90,nasa-rain@100,nasa-sat@100,koppen@35,moisture-transport-ivt@45,rivers@100,basins@100,convective-instability-cape@45",
+      desc: "Temperature, wind, lightning and rain over the pressure beneath",
+      hash: "#3.4257,15.9961,3/density=high/overlay=temperature@30,wind-gfs@100,lightning@60,nasa-rain@100,isobars@90",
     },
     {
+      // Four layers, unchanged 2026-12-07 — already the lightest of
+      // the themed chips, and each of the four IS the theme.
       id: "ocean", tier: "high", name: "🦠 Living ocean", icon: "🦠",
       desc: "Salinity, currents, waves and the plankton that drift in them",
       hash: "#0,-150,3/density=medium/overlay=salinity@70,ocean@85,waves@60,phytoplankton@85",
     },
     {
+      // Reduced 2026-12-07 from five to three, and DIVERGED from
+      // 🪨 Geological — the two chips used to differ by a single slug
+      // (both carried magnetic, relief, geology, basins and rivers;
+      // "geology" and "geology-macrostrat" are the SAME layer, so the
+      // real difference was soil). This one is the geophysics: the
+      // field, the relief it reads over, the basins it helps carve.
       id: "forces", tier: "high", name: "🧭 Hidden forces", icon: "🧭",
-      desc: "Magnetic field, relief, geology and the basins they carve",
-      hash: "#25,10,3/density=medium/overlay=magnetic@100,etopo@55,geology@60,basins@80,rivers@100",
+      desc: "The magnetic field over the relief and the basins it carves",
+      hash: "#25,10,3/density=medium/overlay=magnetic@100,etopo@55,basins@80",
     },
     {
-      // Owner's geological view (2026-11-01), revised twice for weight
-      // and once for ZOOM. First draft was geology@75 at zoom 3 over the
-      // Sahara; "we might need to go slightly lighter" → geology@40 at
-      // zoom 7 over the Congo basin. Then: "we don't want the geological
-      // maps or any of the cool maps to zoom in — we just want global
-      // views" → pulled back to a global zoom 3 like every other chip.
-      //
-      // Four of its six overlays overlap 🧭 Hidden forces; the
-      // differences that earn it its own chip are soil-soilgrids@100 and
-      // the much lighter geology.
-      //
-      // All six slugs are explicit LAYER_SLUGS keys, so it passes the
-      // deterministic-slug rule without needing the derived route.
+      // Reduced 2026-12-07 from six to three, and DIVERGED from
+      // 🧭 Hidden forces (see that chip). This one is the rock and the
+      // water: the geology wash with the basins and rivers that cut
+      // through it. Kept the owner's own revised geology opacity (40,
+      // from "we might need to go slightly lighter").
       id: "geology", tier: "high", name: "🪨 Geological", icon: "🪨",
-      desc: "Magnetic field, relief, a light geology wash, soil, basins and rivers",
-      hash: "#0.1923,15.5896,3/overlay=magnetic@100,etopo@55,geology-macrostrat@40,basins@80,rivers@100,soil-soilgrids@100",
+      desc: "A light geology wash with the basins and rivers carved into it",
+      hash: "#0.1923,15.5896,3/overlay=geology-macrostrat@40,basins@80,rivers@100",
     },
     {
+      // Four layers, unchanged 2026-12-07 — each of the four IS the
+      // theme (the night side, what moves over it, and who talks to
+      // whom).
       id: "lights", tier: "high", name: "🌌 Night lights", icon: "🌌",
       desc: "Night lights, flights, shipping and the friendships between cities",
       hash: "#25,10,3/density=high/overlay=nasa-night@100,transport@45,facebook@70,city-names@100",
@@ -494,23 +492,41 @@
       // honest about what "low rez" means.
       //
       // IT WAS NOT LIGHT AFTER ALL: the city-name layer alone pulls the
-      // 1.16 MB city index, and the Köppen wash is a tile pyramid of its
-      // own. A bare satellite view is the basemap the reader was going
-      // to look at anyway.
+      // 1.16 MB city index, and the Köppen wash is a tile pyramid of
+      // its own. A bare satellite view is the basemap the reader was
+      // going to look at anyway.
+      //
+      // tune: false — this chip PROMISES an empty map, so usage
+      // evidence may never grow it. See TUNE.
       //
       // The pin density is MEDIUM, not the default map's max: the pins
       // are the heaviest thing a slow machine fetches (3,000 at max,
       // 1,500 at medium), and the density is a separate axis from the
-      // overlays — the two views are the same MAP with a different number
-      // of pins on it.
+      // overlays — the two views are the same MAP with a different
+      // number of pins on it.
+      tune: false,
       id: "plain", tier: "low", name: "🛰️ Satellite", icon: "🛰️",
       desc: "The satellite basemap alone — light enough for any device",
       hash: "#19.9733,0.0000,2/density=medium",
     },
     {
+      // Reduced 2026-12-07 from two layers to one. The city-name layer
+      // pulls the 1.16 MB city index on its own — it was the reason
+      // this chip was called "light enough for any device" while not
+      // being light at all — and four sessions in thirty days had it
+      // on. The chip's own description never mentioned it.
+      //
+      // tune: false — TWO reasons, and the second is the interesting
+      // one. It is a LOW-TIER chip, so its weight is a promise rather
+      // than a preference, exactly like 🛰️ Satellite's. And its seed is
+      // a SINGLE slug, so matching by shape calls every session that
+      // has the Köppen wash on an "opener" of it — measured: 1,135 of
+      // 1,445 sessions. A population that broad is not evidence about
+      // this chip, it is evidence about the map.
+      tune: false,
       id: "climate", tier: "low", name: "🌱 Climate skin", icon: "🌱",
       desc: "The Köppen climate wash — light enough for any device",
-      hash: "#10,20,3/density=medium/overlay=koppen@35,city-names@100",
+      hash: "#10,20,3/density=medium/overlay=koppen@35",
     },
   ];
 
@@ -582,6 +598,294 @@
     if (!state) return null;
     if (!state.base) state.base = DEFAULT_MAP.base;
     return state;
+  }
+
+
+  // ── TUNING — what a preset BECOMES, from what readers actually do ────
+  //
+  // Owner spec 2026-12-07: "lets redo all the presets to be more
+  // dynamic and based on what users actually use and are fast...
+  // we just need to keep track of what other overlays people do when
+  // they look at each 'primary' preset" — and, on size: "it
+  // shouldn't be a fixed value.. but for most users we need it to be
+  // minimal".
+  //
+  // THE SHAPE OF THE ANSWER: a preset is a small SHIPPED seed plus
+  // whatever the evidence supports, bounded by a BUDGET THAT IS
+  // MEASURED rather than typed (the API returns the 30th percentile
+  // of how many overlays real sessions actually carry — see
+  // /api/analytics/preset-affinity). Nothing here hard-codes how many
+  // layers a map should have.
+  //
+  // WHY ADDITIONS ARE MEASURED AGAINST THE CHANGERS, NOT EVERYONE.
+  // A preset is applied wholesale on boot, so among all of its openers
+  // every shipped layer reads ~100% — it arrived that way, nobody
+  // chose it. Only the readers who ended on a DIFFERENT map than the
+  // one they were handed can say what is wanted. That is why the API
+  // reports pct_of_changers beside pct_of_openers, and why this
+  // function adds on the former and drops on the latter.
+  //
+  // NOTHING HERE MUTATES PRESETS. Every result is a copy carrying its
+  // own hash and tune note, so a failed or unevidenced tune leaves the
+  // curated hash exactly as the owner wrote it.
+  const TUNE = {
+    // Below this many opener sessions a preset's numbers are noise, so
+    // the curated hash stands untouched.
+    minOpeners: 12,
+    // …and below this many CHANGERS there is nobody to add a layer ON
+    // BEHALF OF. Openers tell you what people kept; only changers tell
+    // you what they chose, and one reader's map is not a mandate — a
+    // preset with forty openers and a single adjuster would otherwise
+    // take that one person's whole layer stack.
+    minChangers: 10,
+    // A NON-seed layer joins when this share of the readers who
+    // actually adjusted the map turned it on.
+    addAt: 30,
+    // A SEED layer leaves when fewer than this share of openers ended
+    // up with it — most people who opened this preset took it off.
+    dropAt: 50,
+    // A median opacity overrides the shipped one only after it has
+    // moved this far: a nudge is not a decision.
+    opacityShift: 20,
+    // Absolute rails on a budget read off the wire. The measured value
+    // decides; these only stop a pathological answer from shipping a
+    // map with one layer or with forty.
+    budgetMin: 4,
+    budgetMax: 10,
+    // The NOISE FLOOR the trim works above. Retention of 99 % against
+    // 100 % is one reader in a hundred, not a preference, and a trim
+    // that acted on it would remove the wind animation from the wind
+    // portrait to save one layer. A layer may only be trimmed for the
+    // budget when it sits at least this far below the best-retained
+    // layer still standing.
+    trimGap: 8,
+  };
+
+  /**
+   * The vocabulary a tuned preset may ADD from, or null when there is
+   * none.
+   *
+   * app.js supplies it (a Set of every slug its layer table resolves).
+   * With no vocabulary this function still DROPS — a seed slug is by
+   * definition a layer the map already knows — but it never ADDS: a
+   * slug nobody can resolve is a checkbox that does nothing, which is
+   * worse than leaving the preset alone.
+   */
+  function knownSlugSet(explicit) {
+    if (explicit instanceof Set) return explicit;
+    if (Array.isArray(explicit)) return new Set(explicit);
+    try {
+      const fromWindow = G.__xyzoKnownLayerSlugs;
+      if (typeof fromWindow === "function") {
+        const s = fromWindow();
+        if (s instanceof Set) return s;
+      }
+    } catch (_) { /* no vocabulary, no additions */ }
+    return null;
+  }
+
+  /** The overlay list a preset ships, as fresh {slug, pct} objects. */
+  function presetSeed(preset) {
+    const st = presetState(preset);
+    if (!st || !Array.isArray(st.overlays)) return [];
+    return st.overlays.map((o) => ({ slug: o.slug, pct: o.pct }));
+  }
+
+  /**
+   * Replace ONLY the overlay= segment of a preset's hash, leaving the
+   * coordinates, the base, the density and every style segment (iso=,
+   * wind=, basins= ...) exactly as they were.
+   *
+   * The tuned hash must still be a real app hash — it goes through the
+   * same parse/apply path a shared link does, which is the whole reason
+   * presets are stored as hashes in the first place.
+   */
+  function withOverlays(hash, overlays) {
+    const parts = String(hash == null ? "" : hash).replace(/^#/, "").split("/");
+    const seg = overlays && overlays.length
+      ? "overlay=" + overlays.map((o) =>
+          Number.isFinite(o.pct) ? o.slug + "@" + o.pct : o.slug).join(",")
+      : null;
+    for (let i = 1; i < parts.length; i++) {
+      if (parts[i].indexOf("overlay=") === 0) {
+        if (seg) parts[i] = seg;
+        else parts.splice(i, 1);
+        return "#" + parts.join("/");
+      }
+    }
+    if (seg) parts.push(seg);
+    return "#" + parts.join("/");
+  }
+
+  /** The measured budget, or null when the evidence does not support one. */
+  function budgetFor(affinity, opts) {
+    if (!affinity) return null;
+    const budgets = affinity.budgets || null;
+    if (budgets) {
+      // A device segment with too little evidence answers null, and an
+      // unmeasured segment must NOT invent a budget — it falls back to
+      // the overall figure, which is always measured.
+      const device = opts && opts.device;
+      const specific = device && Number.isFinite(budgets[device]) ? budgets[device] : null;
+      const v = specific != null ? specific : budgets.overall;
+      if (Number.isFinite(v)) {
+        return Math.max(TUNE.budgetMin, Math.min(TUNE.budgetMax, Math.round(v)));
+      }
+    }
+    if (Number.isFinite(affinity.budget)) {
+      return Math.max(TUNE.budgetMin, Math.min(TUNE.budgetMax, Math.round(affinity.budget)));
+    }
+    return null;
+  }
+
+  /**
+   * Apply the usage evidence to every preset.
+   *
+   * @param {object|null} affinity  the /api/analytics/preset-affinity body
+   * @param {object} [opts]  { knownSlugs: Set, device: "phone"|"desktop" }
+   * @returns {Array<object>} copies of PRESETS, each with tune set to
+   *   null (untouched) or to { openers, added, dropped, shifted, budget }.
+   */
+  function tunePresets(affinity, opts) {
+    const options = opts || {};
+    const known = knownSlugSet(options.knownSlugs);
+    const list = affinity && Array.isArray(affinity.presets) ? affinity.presets : null;
+    const budget = budgetFor(affinity, options);
+
+    return PRESETS.map((p) => {
+      const copy = Object.assign({}, p);
+      copy.tune = null;
+
+      // A preset that promises an EMPTY map must not grow one. The
+      // satellite chip is advertised as "the satellite basemap alone",
+      // and tuning it against readers who happen to run nine overlays
+      // would quietly break that promise — the absence of layers IS
+      // the feature there.
+      if (p.tune === false) return copy;
+
+      if (!list || budget == null) return copy;
+      const a = list.find((x) => x && x.id === p.id);
+      if (!a) return copy;
+      if (!Number.isFinite(a.openers) || a.openers < TUNE.minOpeners) return copy;
+
+      const stats = new Map();
+      for (const ov of (a.overlays || [])) if (ov && ov.slug) stats.set(ov.slug, ov);
+
+      // Enough people to have actually ADJUSTED this map. Drops and
+      // opacity still run off the openers below; only the additions
+      // wait for a crowd.
+      const canAdd = Number.isFinite(a.changers) && a.changers >= TUNE.minChangers;
+
+      const seed = presetSeed(p);
+      const seedSlugs = new Set(seed.map((o) => o.slug));
+      const retain = (slug) => {
+        const st = stats.get(slug);
+        return st && Number.isFinite(st.pct_of_openers) ? st.pct_of_openers : 100;
+      };
+
+      // 1. DROP — a seed layer most openers took off again.
+      let kept = [];
+      const dropped = [];
+      for (const o of seed) {
+        if (retain(o.slug) < TUNE.dropAt) dropped.push(o.slug);
+        else kept.push(o);
+      }
+
+      // 2. ADD — what the readers who actually adjusted the map chose,
+      //    best-evidenced first, stopping at the measured budget.
+      const added = [];
+      if (known && canAdd) {
+        const candidates = [];
+        for (const st of stats.values()) {
+          if (st.in_seed || seedSlugs.has(st.slug)) continue;
+          if (!known.has(st.slug)) continue;
+          // No changers means no opinion: every opener is still on the
+          // map they were handed, so nothing has been chosen yet.
+          if (!Number.isFinite(st.pct_of_changers)) continue;
+          if (st.pct_of_changers < TUNE.addAt) continue;
+          candidates.push(st);
+        }
+        candidates.sort((x, y) =>
+          (y.pct_of_changers - x.pct_of_changers) ||
+          (y.pct_of_openers - x.pct_of_openers) ||
+          String(x.slug).localeCompare(String(y.slug)));
+        for (const st of candidates) {
+          if (kept.length + added.length >= budget) break;
+          // A median at (or near) zero means the readers who had it
+          // were looking through it — not a layer to switch on.
+          const pct = Number.isFinite(st.median_pct) && st.median_pct >= 5
+            ? st.median_pct : null;
+          added.push({ slug: st.slug, pct: pct });
+        }
+      }
+
+      // 3. TRIM to the budget, least-retained seed layer first.
+      //
+      //    It stops the moment the remaining candidates are all
+      //    retained EQUALLY: with no evidence to choose between them,
+      //    dropping one would be arbitrary, and an arbitrary removal
+      //    is worse than a preset sitting one layer over a guideline.
+      while (kept.length + added.length > budget && kept.length > 1) {
+        kept.sort((x, y) => retain(x.slug) - retain(y.slug));
+        const lowest = kept[0];
+        const best = retain(kept[kept.length - 1].slug);
+        if (best - retain(lowest.slug) < TUNE.trimGap) break;
+        dropped.push(lowest.slug);
+        kept = kept.slice(1);
+      }
+
+      // 4. OPACITY — inherit the choice somebody actually made.
+      const shifted = [];
+      const finalList = kept.map((o) => {
+        const st = stats.get(o.slug);
+        if (st && Number.isFinite(st.median_pct) && Number.isFinite(o.pct) &&
+            Math.abs(st.median_pct - o.pct) >= TUNE.opacityShift) {
+          shifted.push(o.slug);
+          return { slug: o.slug, pct: st.median_pct };
+        }
+        return o;
+      }).concat(added);
+
+      if (!dropped.length && !added.length && !shifted.length) return copy;
+
+      const hash = withOverlays(p.hash, finalList);
+      // A tuned hash that will not PARSE is a preset that does not
+      // apply — the seed is strictly better than that, so ship it.
+      if (!parseHash(hash)) return copy;
+
+      copy.hash = hash;
+      copy.tune = {
+        openers: a.openers,
+        changers: Number.isFinite(a.changers) ? a.changers : 0,
+        budget: budget,
+        added: added.map((o) => o.slug),
+        dropped: dropped,
+        shifted: shifted,
+      };
+      return copy;
+    });
+  }
+
+  /**
+   * The chip's tooltip tail for a tuned preset, or "" when untouched.
+   *
+   * It reports LAYERS ONLY. An opacity inherited from the evidence is
+   * a real change to the picture but not to the map's CONTENTS, and a
+   * tooltip that fires for a colour nudge teaches the reader to ignore
+   * the tooltip — so a tune whose only effect was opacity says nothing.
+   */
+  function tuneNote(preset) {
+    const t = preset && preset.tune;
+    if (!t) return "";
+    const bits = [];
+    if (t.added.length) bits.push("+" + t.added.length);
+    if (t.dropped.length) bits.push("-" + t.dropped.length);
+    if (!bits.length) return "";
+    // "sessions", not "readers": the number IS sessions (the table
+    // holds one row per session per day), and a tooltip that rounds a
+    // measurement up to a nicer word is a tooltip lying by one.
+    const sessions = t.openers.toLocaleString("en-US");
+    return "tuned from " + sessions + " sessions (" + bits.join(" ") + ")";
   }
 
   function presets() { return PRESETS.slice(); }
@@ -696,6 +1000,8 @@
   const api = {
     DEFAULT_KEY, LAST_KEY, MODE_KEY, MODES,
     presets, presetById, presetState, coolPreset, deviceTier, parseHash,
+    // What the presets BECOME once the usage evidence is applied.
+    tunePresets, tuneNote, presetSeed, withOverlays, TUNE,
     sanitizeState,
     DEFAULT_MAP, defaultMap, defaultMapState,
     saveDefault, getDefault, clearDefault,

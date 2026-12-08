@@ -28,7 +28,12 @@
  * Run: cd /var/www/vhosts/xyzo.org/api && bun test tests/ai-grounding.test.ts
  */
 import { describe, test, expect, beforeAll } from "bun:test";
-import { groundingTerms, groundingBlock, type GroundedSource } from "../src/lib/grounding";
+import {
+  groundingTerms,
+  groundingBlock,
+  detectRegion,
+  type GroundedSource,
+} from "../src/lib/grounding";
 
 const API_BASE = process.env.XYZO_API_BASE ?? "http://localhost:3008";
 
@@ -175,3 +180,65 @@ describe("/api/ai/chat with ground:true", () => {
   }, { timeout: 140000 });
 });
 
+
+// ── REGIONS ────────────────────────────────────────────────────────────────
+//
+// A reader asks about a REGION, and the headline rarely names it: the
+// sources tagged with an African region published 12 233 articles in the
+// last 7 days and only 470 (3.8 %) contain "africa" in the headline — the
+// rest say "Nairobi", "Lagos", "Cairo". So the retrieval has to know
+// which region a question names, and then reach that region's SOURCES.
+describe("detectRegion — the region a question names", () => {
+  test("finds the obvious regions", () => {
+    expect(detectRegion("whats the news in africa like today?")).toBe("africa");
+    expect(detectRegion("what is happening in southeast asia?")).toBe("southeast asia");
+    expect(detectRegion("news in latin america this week")).toBe("latin america");
+    expect(detectRegion("anything about oceania?")).toBe("oceania");
+    expect(detectRegion("stories from the middle east")).toBe("middle east");
+  });
+
+  test("a longer region name wins over the shorter one it contains", () => {
+    // "north america" must not be read as "america", and "southeast asia"
+    // must not be read as "asia" — the more specific region is the one the
+    // reader meant, and its source list is much smaller and more precise.
+    expect(detectRegion("north american weather")).toBe("north america");
+    expect(detectRegion("southeast asia")).toBe("southeast asia");
+    expect(detectRegion("south asia floods")).toBe("south asia");
+  });
+
+  test("does not match a region inside another word", () => {
+    // "malaysia" contains "asia" as a substring but is not the region.
+    expect(detectRegion("what happened in malaysia")).toBeNull();
+    expect(detectRegion("the european union")).not.toBe("asia");
+  });
+
+  test("returns null when the question names no region", () => {
+    expect(detectRegion("what is the biggest story right now?")).toBeNull();
+    expect(detectRegion("tell me about the flooding in California")).toBeNull();
+  });
+});
+
+describe("groundingTerms — the stopword bug that returned WhatsApp for Africa", () => {
+  // THE BUG, REPRODUCED FROM THE REPORT. Asking "whats the news in africa
+  // like today?" returned FOURTEEN WhatsApp stories and none about Africa.
+  //
+  // stem() refuses to return anything shorter than MIN_USEFUL_STEM (5), so
+  // "whats" -> "what" (4 chars) is REJECTED and the function hands back
+  // "whats" unchanged. The stopword set contains "what", so the old test
+  // — which ran on that returned value — never matched, and "whats"
+  // sailed through as a retrieval term. ILIKE '%whats%' then matches
+  // "WhatsApp": a question about a continent retrieved a messaging app.
+  test("drops the plural that cannot be shortened to its stopword", () => {
+    const terms = groundingTerms("whats the news in africa like today?").map((t) => t.raw);
+    expect(terms).toContain("africa");
+    expect(terms).not.toContain("whats");
+  });
+
+  test("still keeps a real topic word ending in s", () => {
+    // The fix must not over-correct: "stocks", "floods" and "elections"
+    // are news terms, and their stems are long enough to be used anyway.
+    const terms = groundingTerms("tell me about floods and stocks").map((t) => t.raw);
+    expect(terms).toContain("floods");
+    expect(terms).toContain("stocks");
+  });
+});

@@ -27,6 +27,9 @@
 
   "explore.button": "Esplora",
   "explore.title": "Scopri fonti di notizie in questa zona",
+  "default_map.button": "Cancella",
+  "default_map.title": "Cancella la mappa — vista satellitare, senza livelli",
+  "default_map.menu": "Mappa predefinita",
 
   "location.placeholder": "Città, indirizzo, paese…",
   "location.use_my": "Usa posizione del browser",

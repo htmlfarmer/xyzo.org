@@ -82,6 +82,31 @@
   var RAMP_ORDER = ["published", "rainbow", "viridis", "turbo", "inferno",
                     "warm", "cool", "greyscale"];
 
+  // ── the magnetic chart's ZERO-LINE INK ────────────────────────────────
+  //
+  // The AGONIC line — the contour where magnetic DECLINATION is zero, so
+  // a compass there reads true north — is a landmark, not a value. NOAA's
+  // own historical-declination chart draws it in bright neon green for
+  // exactly this reason: it is the ONE line a reader hunts for.
+  //
+  // It is an INK, not a ramp stop, and that distinction is the whole
+  // point:
+  //
+  //   * The WASH ramp must stay green-free. A neon-green PLATEAU in a
+  //     diverging ramp reads as "green on both sides of zero", and the
+  //     ΔD wash — whose plateau covers 52 % of the globe — made the
+  //     whole map look like a green ball. A ramp is a FIELD; it cannot
+  //     afford to mean something special.
+  //   * The ZERO LINE is a single stroke. It can be green without the
+  //     chart turning green, and it must be: a reader looking for "where
+  //     does declination vanish?" should find one unmistakable line.
+  //
+  // It lives HERE, not in either view, because BOTH the flat map
+  // (mag-layer.js) and the 3D globe (globe.js) draw this line. Two
+  // copies of a hex would be two answers to "what colour is the agonic
+  // line?", and they would drift.
+  var MAG_AGONIC_INK = "#39ff14";
+
   var RAMP_LABELS = {
     published: "Published",
     rainbow: "Rainbow",
@@ -221,6 +246,8 @@
 
   window.RampStyles = {
     RAMPS: RAMPS,
+    // The magnetic chart's zero-line ink — see the comment above.
+    MAG_AGONIC_INK: MAG_AGONIC_INK,
     RAMP_ORDER: RAMP_ORDER,
     RAMP_LABELS: RAMP_LABELS,
     RAMP_HINTS: RAMP_HINTS,

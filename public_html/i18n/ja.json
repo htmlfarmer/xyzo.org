@@ -27,6 +27,9 @@
 
   "explore.button": "探索",
   "explore.title": "このエリアのニュースソースを探す",
+  "default_map.button": "クリア",
+  "default_map.title": "地図をクリア — 衛星ベフィ、オーバーレイなし",
+  "default_map.menu": "デフォルトの地図",
 
   "location.placeholder": "都市、住所、国…",
   "location.use_my": "ブラウザの位置情報を使用",

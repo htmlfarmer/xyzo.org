@@ -45,6 +45,14 @@ export interface GroundedSource {
   top?: boolean;
   /** True when the story is the one the reader has open. */
   focused?: boolean;
+  /**
+   * True when the story was found by REGION rather than by keyword —
+   * i.e. it came from a source tagged as belonging to the region the
+   * reader named. See REGIONS above: 96 % of a region's headlines do not
+   * contain the region's own name, so this is the pass that actually
+   * answers a regional question.
+   */
+  region?: boolean;
 }
 
 /**
@@ -148,10 +156,23 @@ export function groundingTerms(question: string): GroundingTerm[] {
     const raw = t.trim().toLowerCase();
     if (!raw) return;
     const st = stem(raw);
-    // The STOPWORD test runs on the STEM, not on the raw word: "Whats"
-    // stems to "what", and "what" is a stopword.
     if (st.length < 3) return;
-    if (STOPWORDS.has(st)) return;
+    // THE STOPWORD TEST MUST SEE THE SHORTENED FORM TOO.
+    //
+    // The comment that used to sit here claimed the test runs on the stem
+    // because "Whats" stems to "what" and "what" is a stopword. That is
+    // FALSE: stem() refuses to return anything shorter than
+    // MIN_USEFUL_STEM (5), so "whats" -> "what" (4 chars) is REJECTED and
+    // the function hands back "whats" unchanged. "whats" is not in the
+    // stopword set, so it sailed through as a retrieval term - and
+    // ILIKE '%whats%' matches "WhatsApp". That is precisely how a question
+    // about news in Africa came back with fourteen WhatsApp stories and
+    // none about Africa: two of the three terms were useless and the third
+    // was a substring of an unrelated product name.
+    //
+    // Test the raw word, the usable stem, AND the naive singular.
+    const naive = raw.endsWith("s") ? raw.slice(0, -1) : raw;
+    if (STOPWORDS.has(st) || STOPWORDS.has(raw) || STOPWORDS.has(naive)) return;
     if (seen.has(st)) return;
     seen.add(st);
     out.push({ raw, stem: st });
@@ -260,6 +281,63 @@ function isAggregator(source: string | null, baseDomain: string | null, url?: st
  * something the index has not picked up yet should still be shown what the
  * world is doing, rather than an empty answer.
  */
+// ── REGIONS ────────────────────────────────────────────────────────────────
+//
+// A READER ASKS ABOUT A REGION; THE HEADLINES RARELY NAME IT.
+//
+// Measured on the live index: the sources tagged with an African region
+// published 12 233 articles in the last 7 days, of which **470 (3.8 %)**
+// contain the word "africa" in the headline. The other 96 % say "Nairobi",
+// "Lagos", "Cairo", "Johannesburg". So a keyword pass on the region's own
+// name - which is all the topic retrieval can do - sees four percent of
+// what the region actually published, and a question about Africa comes
+// back with whatever else happened to be new.
+//
+// The fix costs no model calls: news_sources.region already tags 291
+// sources as African (africa / east-africa / west-africa / north-africa /
+// southern-africa / central-africa), so a region question can retrieve
+// from the SOURCES of that region rather than from headlines that happen
+// to mention it.
+//
+// Matching is on news_sources.region, never on the article title - that
+// is the whole point.
+const REGIONS: Array<{ name: string; patterns: string[] }> = [
+  // Longer names first so "north america" is not read as "america".
+  { name: "north america", patterns: ["%north-america%", "%north_america%"] },
+  { name: "south america", patterns: ["%south-america%", "%south_america%"] },
+  { name: "latin america", patterns: ["%latin-america%", "%latin_america%", "%caribbean%"] },
+  { name: "middle east", patterns: ["%middle-east%", "%middle_east%", "%mena%"] },
+  { name: "south asia", patterns: ["%south-asia%", "%south_asia%"] },
+  { name: "east asia", patterns: ["%east-asia%", "%east_asia%"] },
+  { name: "southeast asia", patterns: ["%southeast-asia%", "%southeast_asia%"] },
+  { name: "central asia", patterns: ["%central-asia%", "%central_asia%"] },
+  { name: "africa", patterns: ["%africa%"] },
+  { name: "europe", patterns: ["%europe%"] },
+  { name: "asia", patterns: ["%asia%"] },
+  { name: "oceania", patterns: ["%oceania%"] },
+];
+
+/**
+ * The region a question names, or null.
+ *
+ * Word-boundary matched against the question, so "malaysia" does not read
+ * as "asia" and "the americas" does not read as "north america".
+ */
+export function detectRegion(question: string): string | null {
+  const q = question.toLowerCase();
+  for (const r of REGIONS) {
+    // LEADING boundary only. The trailing one is dropped on purpose so a
+    // region matches its own inflections — "north american", "european",
+    // "asian", "african" are all how readers phrase it, and requiring the
+    // exact noun returned null for "north american weather". The leading
+    // boundary is what keeps "malaysia" from reading as "asia": there is
+    // no word boundary before the "asia" inside it.
+    const re = new RegExp("\\b" + r.name.split(" ").join("\\s+"));
+    if (re.test(q)) return r.name;
+  }
+  return null;
+}
+
 const GENERAL_QUESTION =
   /`\b(biggest|largest|main|top|important|breaking|urgent|right now|today|tonight|this week|this month|world news|worldwide|global|happening now|going on|overview|summary|headlines|headline|most important)\b/i;
 
@@ -351,10 +429,89 @@ export async function retrieveGrounding(
   // that question the day's LEADERS are the right answer, so they are fetched
   // first and the topic results follow them.
   const generalQuestion = GENERAL_QUESTION.test(question);
-  if (generalQuestion) {
+  const region = detectRegion(question);
+  const hasSpecific = region !== null || terms.length > 0;
+
+  // LEADERS ANSWER "what is the world doing" — and they are the right
+  // answer to a question that names no topic at all.
+  //
+  // A question that names a REGION or a topic is asking about THAT. The
+  // old code added ten leaders to any question matching GENERAL_QUESTION
+  // (which includes the word "today"), so "whats the news in africa like
+  // today?" took ten world-wide leaders and left four slots for Africa —
+  // and the topic pass then filled those four with WhatsApp stories
+  // because of the stopword bug. The reader got fourteen stories about a
+  // messaging app and none about a continent.
+  //
+  // Leaders still exist for the thin case: see the fallback at the end,
+  // which fires when the topical and regional passes together produced
+  // almost nothing.
+  if (generalQuestion && !hasSpecific) {
     for (const row of await retrieveTopStories(10)) {
       if (picked.length >= limit) break;
       add(row, { top: true });
+    }
+  }
+
+  // ── THE REGION PASS (FIRST, WHEN A REGION IS NAMED) ──────────────────────
+  //
+  // A reader asking about a region is asking about the PLACES IN IT, and
+  // the headline almost never names it: measured on the live index, the
+  // sources tagged with an African region published 12 233 articles in the
+  // last 7 days and only 470 of them (3.8 %) contain "africa" in the
+  // headline. The other 96 % say "Nairobi", "Lagos", "Cairo". A keyword
+  // pass on the region's own name therefore sees four percent of what the
+  // region published.
+  //
+  // So ask which SOURCES are in the region instead — news_sources.region
+  // already tags them (africa / east-africa / west-africa / north-africa /
+  // southern-africa / central-africa, latin-america, oceania, …) and is
+  // maintained by ingest. No model calls, no new data, no second index.
+  //
+  // IT RUNS BEFORE THE TOPIC PASS, and gets HALF the slots when both are
+  // present. Order matters: the keyword pass matches raw substrings, so
+  // "southeast asia" retrieves a story about a bank called *Southeast*
+  // and one from the Congo, while "oceania" is drowned by headlines that
+  // merely mention Asia. Running the regional pass first guarantees the
+  // region is represented at all; halving it keeps room for the specific
+  // subject ("floods in east africa" must still find the floods).
+  if (region) {
+    const pats = REGIONS.find((r) => r.name === region)?.patterns ?? [];
+    if (pats.length) {
+      const regionLimit = terms.length ? Math.ceil(limit / 2) : limit;
+      try {
+        const regionClause = pats.reduce(
+          (acc: any, p: string, i: number) =>
+            i === 0
+              ? sql`(lower(coalesce(s.region, '')) LIKE ${p})`
+              : sql`(${acc} OR lower(coalesce(s.region, '')) LIKE ${p})`,
+          sql`TRUE`,
+        );
+        const rows = await sql`
+          SELECT a.id, a.title, a.summary, a.url, a.published_at,
+                 a.extracted_location AS place, a.extracted_event_type AS event_type,
+                 s.name AS source, s.base_domain
+          FROM news_articles a
+          JOIN news_sources s ON s.id = a.source_id
+          WHERE a.status = 'extracted'
+            AND a.published_at > now() - make_interval(days => ${GROUNDING_WINDOW_DAYS})
+            AND ${regionClause}
+          ORDER BY a.published_at DESC
+          LIMIT ${regionLimit * 4}
+        `;
+        let taken = 0;
+        for (const row of rows as unknown as RawArticle[]) {
+          if (taken >= regionLimit || picked.length >= limit) break;
+          const before = picked.length;
+          add(row, { region: true });
+          // add() dedups by story key and drops aggregators, so count only
+          // what actually landed — otherwise a run of duplicates exhausts
+          // the budget on nothing.
+          if (picked.length > before) taken += 1;
+        }
+      } catch (err) {
+        console.warn("[grounding] region retrieval failed:", (err as Error)?.message ?? err);
+      }
     }
   }
 
@@ -494,7 +651,14 @@ export async function retrieveGrounding(
   // A topical question whose own retrieval came back thin also gets the
   // leaders — a reader asking about something the index has not picked up
   // yet should still be shown what the world is doing.
-  if (!generalQuestion && picked.length < 3) {
+  // A topical or regional question whose own retrieval came back thin
+  // still gets the leaders — a reader asking about something the index has
+  // not picked up yet should be shown what the world is doing rather than
+  // an empty block. The condition dropped `!generalQuestion` because a
+  // general question that ALSO names a region now skips the leaders
+  // above, and would otherwise be left with nothing if the region pass
+  // found no sources.
+  if (picked.length < 3) {
     for (const row of await retrieveTopStories(10)) {
       if (picked.length >= limit) break;
       add(row, { top: true });

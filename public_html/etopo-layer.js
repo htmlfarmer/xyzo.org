@@ -38,7 +38,12 @@
     probeMode: false,
     meta: null,
     grid: null,          // Int16Array, metres
-    loadPromise: null,
+    metaPromise: null,
+    gridPromise: null,
+    // One attempt per enable: a failed grid must not be re-requested
+    // on every mousemove, and toggling the layer is the reader's own
+    // retry.
+    gridTried: false,
     legendMounted: false,
     lastProbe: null,
     opacity: OVERLAY_OPACITY,
@@ -77,43 +82,92 @@
   }
 
   // ── data ──────────────────────────────────────────────────────────────
-  function ensureData() {
-    if (state.meta && state.grid) return Promise.resolve(state.meta);
-    if (state.loadPromise) return state.loadPromise;
-    state.loadPromise = Promise.all([
-      fetch(BASE + "/meta.json?v=" + BUILD, { cache: "default" }).then((r) => {
+  //
+  // SPLIT — THE LEGEND NEEDS THE META, THE PROBE NEEDS THE GRID, and
+  // the two files are 14 KB apart and ELEVEN MEGABYTES apart.
+  //
+  // MEASURED 2026-12-08 on the live site: `grid.bin` is 12,960,000
+  // bytes raw and **10,974,135 bytes on the wire** even after zstd —
+  // terrain does not compress, where the SOIL layer's identically
+  // sized grid goes out at 535 KB because classified values repeat.
+  // It is a 3600x1800 Int16 PROBE grid, and **nothing that paints the
+  // map reads it**: the tiles do the painting. But the enable path
+  // used to call a combined `ensureData()` purely to mount the LEGEND,
+  // so switching relief on pulled the whole grid.
+  //
+  // That made it the single largest item in two presets — 11 of the
+  // 🌍 Earth portrait's 19.6 MB and of 🧭 Hidden forces' 15.7 MB — and
+  // the thing standing between the presets and being fast. Every other
+  // gridded layer here (temp, climate, lightning, phytoplankton) was
+  // split the same way in the 2026-11-07 load sweep; relief missed it.
+  function ensureMeta() {
+    if (state.meta) return Promise.resolve(state.meta);
+    if (state.metaPromise) return state.metaPromise;
+    state.metaPromise = fetch(BASE + "/meta.json?v=" + BUILD, { cache: "default" })
+      .then((r) => {
         if (!r.ok) throw new Error("meta HTTP " + r.status);
         return r.json();
-      }),
-      fetch(BASE + "/grid.bin?v=" + BUILD, { cache: "default" }).then((r) => {
-        if (!r.ok) throw new Error("grid HTTP " + r.status);
-        return r.arrayBuffer();
-      }),
-    ])
-      .then(([meta, buf]) => {
-        state.meta = meta;
-        state.grid = new Int16Array(buf);
-        const g = meta.grid || {};
-        const expect = (g.width | 0) * (g.height | 0);
-        if (state.grid.length !== expect) {
-          throw new Error("grid is " + state.grid.length + " values, expected " + expect);
-        }
-        log("[etopo] data ready,", state.grid.length, "probe cells");
-        return meta;
+      })
+      .then((m) => {
+        state.meta = m;
+        log("[etopo] meta ready");
+        return m;
       })
       .catch((e) => {
-        state.loadPromise = null;
-        warn("[etopo] data failed to load", e);
+        state.metaPromise = null;
+        warn("[etopo] meta failed to load", e);
         throw e;
       });
-    return state.loadPromise;
+    return state.metaPromise;
   }
+
+  /** The probe grid. NOT fetched on enable — see the note above. */
+  function ensureGrid() {
+    if (state.grid) return Promise.resolve(state.grid);
+    if (state.gridPromise) return state.gridPromise;
+    state.gridTried = true;
+    state.gridPromise = Promise.all([
+      ensureMeta(),
+      fetch(BASE + "/grid.bin?v=" + BUILD, { cache: "default" }),
+    ])
+      .then(([meta, r]) => {
+        if (!r.ok) throw new Error("grid HTTP " + r.status);
+        return r.arrayBuffer().then((buf) => {
+          const grid = new Int16Array(buf);
+          const g = meta.grid || {};
+          const expect = (g.width | 0) * (g.height | 0);
+          if (grid.length !== expect) {
+            throw new Error("grid is " + grid.length + " values, expected " + expect);
+          }
+          state.grid = grid;
+          log("[etopo] probe grid ready,", grid.length, "cells");
+          return grid;
+        });
+      })
+      .catch((e) => {
+        // Left SET on purpose: `sampleM` fires this on every hover, and
+        // a rejected promise cleared here would be a fetch per mousemove
+        // against an endpoint that is already failing. Re-enabling the
+        // layer is the retry.
+        warn("[etopo] grid failed to load", e);
+        throw e;
+      });
+    return state.gridPromise;
+  }
+
 
   // Nearest-neighbour sample of the probe grid, metres, or null.
   function sampleM(lat, lng) {
     const meta = state.meta;
     const grid = state.grid;
-    if (!meta || !grid) return null;
+    if (!meta || !grid) {
+      // THE GRID ARRIVES ON FIRST USE, not on enable (see ensureGrid).
+      // Fire once per enable and return null until it lands — which is
+      // exactly the sampler contract: a MISSING reading, never a wrong
+      // one. `gridTried` keeps a failing endpoint to one request.
+      if (state.enabled && !state.gridTried) ensureGrid().catch(() => {});
+      return null;
+    }
     const g = meta.grid || {};
     const w = g.width | 0;
     const h = g.height | 0;
@@ -167,7 +221,12 @@
     state.enabled = !!on;
     storageSet(STORE_KEY, state.enabled ? "1" : "0");
     if (state.enabled) {
-      ensureData().then(buildLegend).catch(() => {});
+      // Re-enabling is the retry for a grid that failed to load.
+      if (state.gridPromise && !state.grid) {
+        state.gridPromise = null;
+        state.gridTried = false;
+      }
+      ensureMeta().then(buildLegend).catch(() => {});
     } else {
       hideProbe();
     }
@@ -269,7 +328,7 @@
       });
     }
     refreshToggleButtons();
-    if (state.enabled) ensureData().then(buildLegend).catch(() => {});
+    if (state.enabled) ensureMeta().then(buildLegend).catch(() => {});
     return true;
   }
 

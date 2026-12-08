@@ -250,6 +250,14 @@
     const box = document.getElementById("hwsd-legend");
     const list = document.querySelector(".leaflet-control-layers-list");
     if (!box || !list) return;
+    // The key now lives inside the panel's "Keys & legends" <details>
+    // (app.js mountPanelSections). scrollIntoView on a key inside a
+    // CLOSED section does nothing — the box has no rect — so open the
+    // section first, or the reveal silently stops working.
+    try {
+      const grp = box.closest && box.closest("details");
+      if (grp && !grp.open) grp.open = true;
+    } catch (_) {}
     try {
       const b = box.getBoundingClientRect();
       const l = list.getBoundingClientRect();

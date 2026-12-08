@@ -27,6 +27,9 @@
 
   "explore.button": "Verkennen",
   "explore.title": "Ontdek nieuwsbronnen in dit gebied",
+  "default_map.button": "Wissen",
+  "default_map.title": "Kaart wissen — satellietweergave, zonder lagen",
+  "default_map.menu": "Standaardkaart",
 
   "location.placeholder": "Stad, adres, land…",
   "location.use_my": "Browserlocatie gebruiken",

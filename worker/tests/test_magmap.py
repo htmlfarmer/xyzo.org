@@ -586,7 +586,10 @@ class TestClipToLonRange:
 
 class TestLabels:
     def test_isogonic_labels(self):
-        assert magmap.isogonic_label(0.0) == "Agonic"
+        # The ZERO line carries NO label: owner, 2026-12-07 — *"please
+        # dont lable anything 'agonic' it just makes the map worse"*. The
+        # neon-green stroke already identifies it; the word was clutter.
+        assert magmap.isogonic_label(0.0) == ""
         assert magmap.isogonic_label(10.0) == "10°E"
         assert magmap.isogonic_label(-30.0) == "30°W"
         assert magmap.isogonic_label(180.0) == "180°W" or magmap.isogonic_label(180.0) == "180°E"
@@ -614,8 +617,12 @@ class TestLinesToGeojson:
         lines = [(0.0, [(0.0, 0.0), (1.0, 0.0)])]
         fc = magmap.lines_to_geojson(lines, "isogonic", 10.0)
         feat = fc["features"][0]
+        # It is FLAGGED (the client needs "special" to paint it neon
+        # green) but it is NOT LABELLED — the owner rejected the word
+        # on the map, and a falsy label is what tells the client to
+        # skip the tooltip.
         assert feat["properties"]["special"] == "agonic"
-        assert feat["properties"]["label"] == "Agonic"
+        assert feat["properties"]["label"] == ""
 
     def test_the_aclinic_line_is_flagged(self):
         lines = [(0.0, [(0.0, 0.0), (1.0, 0.0)])]

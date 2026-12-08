@@ -1,0 +1,78 @@
+{
+ "url": "https://xyzo.org/",
+ "baseline": {
+  "requests": 133,
+  "quiet_ms": 5850,
+  "dom_ms": 1087,
+  "bytes": 2761865,
+  "top": [
+   [
+    1223539,
+    "https://xyzo.org/api/pins/map"
+   ],
+   [
+    312039,
+    "https://xyzo.org/app.js"
+   ],
+   [
+    256093,
+    "https://xyzo.org/data/cities.min.json"
+   ],
+   [
+    67335,
+    "https://xyzo.org/styles.css"
+   ],
+   [
+    46250,
+    "https://xyzo.org/vendor/leaflet/leaflet.js"
+   ],
+   [
+    33734,
+    "https://xyzo.org/wind-layer.js"
+   ]
+  ],
+  "errors": [],
+  "error_count": 0
+ },
+ "presets": [
+  {
+   "requests": 177,
+   "quiet_ms": 5285,
+   "dom_ms": 459,
+   "bytes": 10912056,
+   "top": [
+    [
+     1947897,
+     "https://xyzo.org/data/rivers/rivers.geojson"
+    ],
+    [
+     1550842,
+     "https://xyzo.org/data/basins/basins_major.geojson"
+    ],
+    [
+     554980,
+     "https://xyzo.org/api/tile/mirror/macrostrat/3/4/2"
+    ],
+    [
+     516854,
+     "https://xyzo.org/api/tile/mirror/macrostrat/3/1/2"
+    ],
+    [
+     423722,
+     "https://xyzo.org/api/tile/mirror/macrostrat/3/4/3"
+    ],
+    [
+     399284,
+     "https://xyzo.org/api/tile/mirror/macrostrat/3/2/2"
+    ]
+   ],
+   "errors": [],
+   "error_count": 0,
+   "preset": "geology",
+   "overlays": 3,
+   "delta_bytes": 8150191,
+   "delta_requests": 44,
+   "ok": true
+  }
+ ]
+}
