@@ -111,6 +111,61 @@ const app = new Hono();
 // Response compression for large JSON payloads (40-60% reduction)
 app.use(compress());
 
+// ── CORS for public reads ────────────────────────────────────────────
+//
+// THE BOUNDARY USED TO BE ACCIDENTAL. Only /api/agent/* and the tile
+// proxies set Access-Control-Allow-Origin, so a browser on another origin
+// could read the agent API but NOT /api/pins — while curl, Python and
+// every AI client were unrestricted. That is the wrong way round: the
+// restriction only ever bit on the one class of client that has no way
+// around it, and it made "build a dashboard on our data" impossible from
+// a web page without a proxy of the reader's own.
+//
+// Public reads are public: the data is already served unauthenticated.
+// This makes the browser match everyone else.
+//
+// WHAT IS EXCLUDED, AND WHY: everything gated by X-Admin-Key. CORS is
+// not authorisation — a browser would still have to send the header, and
+// a same-origin page already can — but advertising an admin route to
+// every origin is needless surface. The list is the set of prefixes the
+// adminAuth() helper guards.
+const CORS_EXEMPT = [
+  "/api/admin/",
+  "/api/debug",
+  "/api/system/",
+  "/api/shutdown/",
+  "/api/analytics/rankings/",
+  "/api/analytics/visitors/",
+  "/api/analytics/quality-stats",
+  "/api/analytics/reported-articles/",
+  "/api/sources/discover/metrics",
+];
+
+app.use("/api/*", async (c, next) => {
+  const path = c.req.path;
+  const exempt = CORS_EXEMPT.some((p) => path.startsWith(p));
+
+  // Preflight must be answered even when no route matches the OPTIONS,
+  // or a browser's preflight 404s and the real request never goes out.
+  if (c.req.method === "OPTIONS") {
+    if (exempt) return c.text("", 403);
+    c.header("Access-Control-Allow-Origin", "*");
+    c.header("Access-Control-Allow-Methods", "GET, OPTIONS");
+    c.header("Access-Control-Allow-Headers", "Content-Type, User-Agent, X-Search-Fresh");
+    c.header("Access-Control-Max-Age", "86400");
+    return c.text("", 204);
+  }
+
+  if (!exempt && c.req.method === "GET") {
+    // "*" is correct here and NOT a mistake: these endpoints carry no
+    // cookie and no ambient credential, so a browser will never send one
+    // and the wildcard cannot be used to read a credentialed response.
+    c.header("Access-Control-Allow-Origin", "*");
+    c.header("Vary", "Origin");
+  }
+  await next();
+});
+
 // ── Global Shutdown Middleware ────────────────────────────────────────
 // If the site is shut down (community complaint threshold exceeded),
 // only allow health checks, shutdown status, and admin endpoints through.
